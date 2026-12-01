@@ -57,6 +57,18 @@ await shot(p1, 'phone-written');
 await p1.click('#btn-detail');
 await p1.waitForTimeout(350);
 await shot(p1, 'phone-detail');
+await p1.click('#btn-detail');
+await p1.click('#btn-settings');
+await p1.waitForTimeout(350);
+await shot(p1, 'phone-settings');
+
+// 切到"保留笔迹"模式再截一次，面板保持打开
+await p1.click('#segment-mode button[data-mode="keep"]');
+await p1.waitForTimeout(400);
+await shot(p1, 'phone-settings-keep');
+await p1.click('#btn-settings');
+await p1.waitForTimeout(300);
+await shot(p1, 'phone-keep');
 await phone.close();
 
 const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });

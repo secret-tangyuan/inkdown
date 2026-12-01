@@ -11,19 +11,36 @@
       <header class="topbar">
         <span class="brand">InkMath</span>
         <span class="input-badge" id="input-badge" hidden></span>
-        <button class="ghost-btn" id="btn-detail" type="button" aria-pressed="false">识别详情</button>
+        <div class="topbar-actions">
+          <button class="ghost-btn" id="btn-detail" type="button" aria-pressed="false">识别详情</button>
+          <button class="icon-btn" id="btn-settings" type="button" aria-label="设置" title="设置"></button>
+        </div>
       </header>
 
       <main class="sheet" id="sheet">
-        <div class="rec-layer" id="rec-layer"></div>
         <canvas class="ink-layer" id="ink"></canvas>
         <p class="hint" id="hint">在纸上写一个算式</p>
       </main>
 
+      <section class="settings-panel" id="settings-panel" hidden>
+        <div class="settings-row">
+          <div class="settings-label">识别后处理</div>
+          <div class="segmented" id="segment-mode" role="group" aria-label="识别后处理">
+            <button type="button" data-mode="replace">覆盖原位</button>
+            <button type="button" data-mode="keep">保留笔迹</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="settings-label">识别引擎</div>
+          <div class="backend-list" id="backend-list"></div>
+        </div>
+        <p class="settings-foot">切换识别引擎会立即重新识别当前纸面。</p>
+      </section>
+
       <aside class="detail-panel" id="detail-panel" hidden>
         <div class="detail-head">
           <strong>识别详情</strong>
-          <span class="detail-note" id="detail-note">mock 识别器</span>
+          <span class="detail-note" id="detail-note"></span>
         </div>
         <div class="detail-body" id="detail-body"></div>
       </aside>

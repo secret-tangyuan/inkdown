@@ -12,7 +12,7 @@
 | --- | --- |
 | 算式解析 / 求值 | `packages/core` |
 | 笔迹采集 | `packages/ink` |
-| 识别（分割 + 分类） | `packages/recognizer` |
+| 识别后端与分割 | `packages/recognizer` |
 | 模型训练 / 导出 | `models/` |
 | 共享 UI 组件 | `packages/ui` |
 | Web / PWA 壳 | `apps/web` |
@@ -21,13 +21,36 @@
 
 跨端共用代码一律回真源改，不在壳里手改副本。
 
+## 识别后端约定
+
+识别后端只做一件事：**把笔迹转写成式子**。求值、几何与函数的求解一律由
+`packages/core` 用确定性代码完成，任何模型都不负责给出答案。
+
+后端通过 `packages/recognizer/src/backends` 的注册表接入，模型与运行时由描述文件声明：
+
+| 字段 | 含义 |
+| --- | --- |
+| `id` | 业务代码唯一引用的标识 |
+| `label` / `note` | 界面展示 |
+| `sizeHint` | 模型体积 |
+| `available` | 当前环境是否可用 |
+| `create` | 返回实现 `Recognizer` 的实例 |
+
+**禁止在业务代码、界面代码里出现具体模型路径、文件名或推理框架。**
+换模型 = 换注册表条目 + 换权重文件，业务代码不动。
+
 ## 推理运行时
 
-识别模型统一导出为 **ONNX**，各端统一用 ONNX Runtime：
+基座候选：**Qwen3.5-0.8B**（原生多模态，GGUF `Q4_0` 537MB + `mmproj` `Q8_0` 111MB ≈ 648MB，Apache-2.0）。
 
-- Web / 移动 WebView：onnxruntime-web (WASM)
-- 桌面：onnxruntime-node (Tauri 侧) 或直接复用 WebView
-- 鸿蒙：ArkTS 侧评估可行性，必要时用 NAPI 桥接
+- 桌面与移动：llama.cpp（GGUF），Android / iOS / macOS / Linux / Windows 均有官方构建
+- 鸿蒙：NAPI 桥接 llama.cpp，或后续评估 ONNX 路线
+- 训练：Transformers + PEFT，产出 LoRA，合并后导出 GGUF
+
+备选：Qwen3-VL-2B-Instruct GGUF（Q4_K_M 1056MB + mmproj 424MB，视觉编码器更强，体积大一倍）；
+专用手写模型 `handwriting-gguf`（q4 仅 9.8MB，但权重为上游）。
+
+权重放 `models/`，不提交进 Git。
 
 ## 平台支持现状
 
