@@ -16,7 +16,7 @@ def group_by_x(strokes, gap_ratio=0.35):
         return []
     boxes = []
     for s in strokes:
-        pts = [p for st in s for p in st]
+        pts = list(s)
         xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
         boxes.append((min(xs), max(xs), min(ys), max(ys)))
     heights = sorted(b[3] - b[2] for b in boxes)
@@ -45,6 +45,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', default='models/out/symbols.onnx')
     ap.add_argument('--limit', type=int, default=0)
+    ap.add_argument('--all', action='store_true', help='评测全部样本（含上下标等复杂结构）')
     a = ap.parse_args()
 
     with open('models/out/symbols.vocab.json', encoding='utf-8') as f:
@@ -64,7 +65,9 @@ def main():
     sym_total = 0
     sym_ok = 0
     total = 0
+    seg_match = 0
     failures = []
+    ARITH = set('0123456789+-x/=().')
     for f in files:
         try:
             strokes, groups = parse_inkml(f)
@@ -73,6 +76,9 @@ def main():
         if not strokes or not groups:
             continue
         truth = ' '.join(lb for lb, _ in groups)
+        if not a.all and not set(truth.replace(' ', '')) <= ARITH:
+            continue
+        truth_count = len(groups)
         pred_tokens = []
         for sym in group_by_x(strokes):
             sub = [strokes[i] for i in sym]
@@ -84,13 +90,15 @@ def main():
             sym_total += 1
         pred = ' '.join(pred_tokens)
         total += 1
+        if len(pred_tokens) == truth_count:
+            seg_match += 1
         if pred == truth:
             exact += 1
         else:
             failures.append((os.path.basename(f), truth, pred))
 
     print(f'整式完全正确: {exact}/{total} = {exact/max(total,1):.4f}')
-    print(f'符号级准确率(未按分割对齐，仅供参考): {sym_total} 个预测')
+    print(f'分割符号数与真值个数一致: {seg_match}/{total} = {seg_match/max(total,1):.4f}')
     print('--- 前 12 条错误 ---')
     for name, truth, pred in failures[:12]:
         print(f'  {name}\n    真: {truth}\n    猜: {pred}')

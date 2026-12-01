@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { fileURLToPath, URL } from 'node:url';
-import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
@@ -26,11 +26,11 @@ function copyAssets(): Plugin {
       const ortSrc = join(repoRoot, 'node_modules', 'onnxruntime-web', 'dist');
       const ortDst = join(publicDir, 'ort');
       mkdirSync(ortDst, { recursive: true });
+      // 只拷���运行时真正用到的两个文件，其余变体加起来有 100MB
       if (existsSync(ortSrc)) {
-        for (const name of readdirSync(ortSrc)) {
-          if (name.endsWith('.wasm') || name.endsWith('.mjs')) {
-            cpSync(join(ortSrc, name), join(ortDst, name));
-          }
+        for (const name of ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']) {
+          const src = join(ortSrc, name);
+          if (existsSync(src)) cpSync(src, join(ortDst, name));
         }
       }
     },
@@ -39,7 +39,18 @@ function copyAssets(): Plugin {
 
 export default defineConfig({
   plugins: [copyAssets()],
-  server: { host: true, port: 5173 },
+  server: {
+    host: true,
+    port: 5173,
+    proxy: {
+      // 转发到本机的推理服务，避免浏览器直连时的跨域问题
+      '/vlm': {
+        target: 'http://127.0.0.1:8099',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/vlm/, '/v1'),
+      },
+    },
+  },
   resolve: {
     alias: {
       '@inkmath/core': r('../../packages/core/src/index.ts'),

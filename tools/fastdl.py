@@ -25,6 +25,23 @@ def download(url, dest, workers=16, chunk_mb=8, proxy=None, retries=5):
         print(f'已存在且完整: {dest}', flush=True)
         return True
 
+    if total < (4 << 20):
+        # 小文件直接整体拉取，Range 请求在部分 CDN 上会返回空内容
+        handlers = []
+        if proxy:
+            handlers.append(urllib.request.ProxyHandler({'http': proxy, 'https': proxy}))
+        op = urllib.request.build_opener(*handlers)
+        rq = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+        with op.open(rq, timeout=180) as resp, open(dest, 'wb') as f:
+            while True:
+                b = resp.read(1 << 20)
+                if not b:
+                    break
+                f.write(b)
+        got = os.path.getsize(dest)
+        print(f'{"完成" if got == total else "尺寸不符"} {got}/{total} bytes', flush=True)
+        return got == total
+
     part = chunk_mb * 1024 * 1024
     ranges = [(s, min(s + part, total) - 1) for s in range(0, total, part)]
     tmpdir = dest + '.parts'

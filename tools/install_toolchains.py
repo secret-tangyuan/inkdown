@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """安装桌面与移动端构建所需的工具链。"""
-import os, subprocess, sys, time
+import os, subprocess, sys, time, zipfile, urllib.request
 
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding='utf-8', errors='replace')
     except Exception:
-        pass, zipfile, urllib.request
+        pass
 
 PROXY = 'http://127.0.0.1:PROXY_PORT'
 TOOLS = os.path.abspath('data/raw/toolchains')

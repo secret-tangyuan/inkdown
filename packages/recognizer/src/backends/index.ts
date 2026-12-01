@@ -9,6 +9,18 @@ import { createMockRecognizer } from './mock.js';
  */
 const DESCRIPTORS: BackendDescriptor[] = [
   {
+    id: 'vlm-local',
+    label: '本地多模态模型',
+    note: '本机推理服务，全程不联网',
+    sizeHint: '0.8B / 9B',
+    available: true,
+    create: () => import('../vlm/backend.js').then((m) =>
+      m.createVlmRecognizer({
+        endpoint: '/vlm/chat/completions',
+        fallbackEndpoint: 'http://127.0.0.1:8099/v1/chat/completions',
+      })),
+  },
+  {
     id: 'symbols-onnx',
     label: '端侧符号模型',
     note: '本地推理，不联网',
