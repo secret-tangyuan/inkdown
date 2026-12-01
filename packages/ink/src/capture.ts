@@ -3,6 +3,8 @@ import type { InputSource, Point, Stroke } from './types.js';
 
 export interface InkCaptureOptions {
   onChange?: (strokes: Stroke[]) => void;
+  /** 正在书写的笔画发生变化时回调，用于实时呈现笔迹 */
+  onActiveStroke?: (stroke: Stroke | null) => void;
   onStrokeEnd?: (stroke: Stroke) => void;
   onErase?: (removed: Stroke[]) => void;
   /** 返回 true 时当前输入按橡皮处理 */
@@ -101,12 +103,14 @@ export class InkCapture {
     if (erasing) {
       this.active = { id: nextId(), source, points: [this.toPoint(e)] };
       this.activePointerId = e.pointerId;
+      this.opts.onActiveStroke?.(this.active);
       this.eraseAt(this.active.points[0]!);
       return;
     }
 
     this.active = { id: nextId(), source, points: [this.toPoint(e)] };
     this.activePointerId = e.pointerId;
+    this.opts.onActiveStroke?.(this.active);
   };
 
   private onMove = (e: PointerEvent): void => {
@@ -119,6 +123,7 @@ export class InkCapture {
       this.active.points.push(point);
       if (this.opts.isErasing?.()) this.eraseAt(point);
     }
+    this.opts.onActiveStroke?.(this.active);
   };
 
   private onUp = (e: PointerEvent): void => {
@@ -129,6 +134,7 @@ export class InkCapture {
     this.pointerMap.delete(e.pointerId);
     this.el.releasePointerCapture?.(e.pointerId);
 
+    this.opts.onActiveStroke?.(null);
     if (finished.points.length < 2) return;
     if (this.opts.isErasing?.()) return;
 

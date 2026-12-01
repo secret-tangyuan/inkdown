@@ -7,32 +7,47 @@ import { pointsBox, type Box, type Stroke } from '@inkmath/ink';
  * 同一符号的多笔画（如 4、横线、加号）在 x 上互相重叠，会被合并。
  */
 export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.35): Box[] {
-  if (strokes.length === 0) return [];
-  const boxes = strokes.map((s) => pointsBox(s.points));
-  const sorted = boxes.slice().sort((a, b) => a.x - b.x);
+  return groupStrokesByX(strokes, gapRatio).map((g) => pointsBox(g.flatMap((s) => s.points)));
+}
 
-  const medianHeight = median(sorted.map((b) => b.h));
+/**
+ * 与 clusterStrokesByX 相同的分组规则，但返回笔画本身。
+ */
+export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.35): Stroke[][] {
+  if (strokes.length === 0) return [];
+  const boxes = strokes.map((s) => ({ s, box: pointsBox(s.points) }));
+  const sorted = boxes.slice().sort((a, b) => a.box.x - b.box.x);
+
+  const medianHeight = median(sorted.map((b) => b.box.h));
   const minGap = Math.max(6, medianHeight * gapRatio);
 
-  const clusters: Box[] = [];
-  let current: Box | null = null;
-  for (const b of sorted) {
-    if (!current) { current = { ...b }; continue; }
-    const currentRight = current.x + current.w;
-    if (b.x - currentRight <= minGap) {
-      const right = Math.max(currentRight, b.x + b.w);
-      const bottom = Math.max(current.y + current.h, b.y + b.h);
-      current.x = Math.min(current.x, b.x);
-      current.y = Math.min(current.y, b.y);
-      current.w = right - current.x;
-      current.h = bottom - current.y;
+  const groups: Stroke[][] = [];
+  let current: Stroke[] = [];
+  let currentBox: Box | null = null;
+
+  for (const { s, box } of sorted) {
+    if (!currentBox) {
+      current = [s];
+      currentBox = { ...box };
+      continue;
+    }
+    const currentRight = currentBox.x + currentBox.w;
+    if (box.x - currentRight <= minGap) {
+      const right = Math.max(currentRight, box.x + box.w);
+      const bottom = Math.max(currentBox.y + currentBox.h, box.y + box.h);
+      currentBox.x = Math.min(currentBox.x, box.x);
+      currentBox.y = Math.min(currentBox.y, box.y);
+      currentBox.w = right - currentBox.x;
+      currentBox.h = bottom - currentBox.y;
+      current.push(s);
     } else {
-      clusters.push(current);
-      current = { ...b };
+      groups.push(current);
+      current = [s];
+      currentBox = { ...box };
     }
   }
-  if (current) clusters.push(current);
-  return clusters;
+  if (current.length) groups.push(current);
+  return groups;
 }
 
 /**
@@ -66,6 +81,28 @@ export function clusterStrokesByRows(strokes: readonly Stroke[], toleranceRatio 
   }
   if (current) rows.push(current);
   return rows;
+}
+
+/** 把笔画分配到行，返回每行的笔画。 */
+export function groupStrokesByRows(strokes: readonly Stroke[], toleranceRatio = 0.6): Stroke[][] {
+  if (strokes.length === 0) return [];
+  const rows = clusterStrokesByRows(strokes, toleranceRatio);
+  const groups: Stroke[][] = rows.map(() => []);
+  for (const s of strokes) {
+    const box = pointsBox(s.points);
+    let best = -1;
+    let bestOv = 0;
+    rows.forEach((row, i) => {
+      const ix = Math.max(0, Math.min(box.x + box.w, row.x + row.w) - Math.max(box.x, row.x));
+      const iy = Math.max(0, Math.min(box.y + box.h, row.y + row.h) - Math.max(box.y, row.y));
+      const inter = ix * iy;
+      const smaller = Math.min(box.w * box.h, row.w * row.h);
+      const ov = smaller === 0 ? 0 : inter / smaller;
+      if (ov > bestOv) { bestOv = ov; best = i; }
+    });
+    if (best >= 0) groups[best]!.push(s);
+  }
+  return groups;
 }
 
 export function median(values: number[]): number {

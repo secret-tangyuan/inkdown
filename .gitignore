@@ -9,3 +9,8 @@ models/out/
 data/raw/
 apps/desktop/src-tauri/target/
 shots/
+data/expr/
+data/symbols/
+apps/web/test-results/
+apps/web/public/ort/
+apps/web/public/models/

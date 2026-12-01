@@ -9,6 +9,19 @@ import { createMockRecognizer } from './mock.js';
  */
 const DESCRIPTORS: BackendDescriptor[] = [
   {
+    id: 'symbols-onnx',
+    label: '端侧符号模型',
+    note: '本地推理，不联网',
+    sizeHint: '约 5 MB',
+    available: true,
+    create: () => import('../onnx/backend.js').then((m) =>
+      m.createOnnxSymbolRecognizer({
+        modelUrl: '/models/symbols.onnx',
+        vocabUrl: '/models/symbols.vocab.json',
+        wasmPath: '/ort/',
+      })),
+  },
+  {
     id: 'mock',
     label: '模拟识别',
     note: '不读像素，按笔画数估算结果',

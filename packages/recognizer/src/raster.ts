@@ -1,0 +1,78 @@
+import type { Point } from '@inkmath/ink';
+
+export interface RasterOptions {
+  size?: number;
+  pad?: number;
+  /** 笔画线宽（像素），与训练脚本保持一致 */
+  lineWidth?: number;
+}
+
+/**
+ * 把一组笔画栅格化成模型输入。
+ *
+ * 归一化方式与训练脚本一致：按 bbox 等比缩放居中，线宽固定为像素值。
+ * 用距离场而非 canvas 绘制，保证浏览器与训练环境的像素分布尽量一致。
+ */
+export function rasterizeStrokes(
+  strokes: readonly (readonly Point[])[],
+  options: RasterOptions = {},
+): Float32Array {
+  const size = options.size ?? 48;
+  const pad = options.pad ?? 4;
+  const lineWidth = options.lineWidth ?? Math.max(1.4, size * 0.05);
+  const out = new Float32Array(size * size);
+
+  const pts = strokes.flat();
+  if (pts.length === 0) return out;
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const w = Math.max(maxX - minX, 1e-6);
+  const h = Math.max(maxY - minY, 1e-6);
+  const scale = (size - 2 * pad) / Math.max(w, h);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  const toPx = (p: Point): [number, number] => [
+    size / 2 + (p.x - cx) * scale,
+    size / 2 - (p.y - cy) * scale,
+  ];
+
+  const half = lineWidth / 2;
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const x = px + 0.5;
+      const y = py + 0.5;
+      let best = Infinity;
+      for (const stroke of strokes) {
+        if (stroke.length === 1) {
+          const [sx, sy] = toPx(stroke[0]!);
+          const d = Math.hypot(x - sx, y - sy);
+          if (d < best) best = d;
+          continue;
+        }
+        for (let i = 1; i < stroke.length; i++) {
+          const [ax, ay] = toPx(stroke[i - 1]!);
+          const [bx, by] = toPx(stroke[i]!);
+          const dx = bx - ax;
+          const dy = by - ay;
+          const lenSq = dx * dx + dy * dy;
+          let t = lenSq === 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / lenSq;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const d = Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+          if (d < best) best = d;
+        }
+      }
+      if (best <= half + 0.5) {
+        const v = Math.min(1, Math.max(0, half + 0.5 - best));
+        out[py * size + px] = v;
+      }
+    }
+  }
+  return out;
+}

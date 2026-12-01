@@ -19,6 +19,8 @@ import settingsIcon from '@tabler/icons/outline/settings.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
+/** 停笔多久后开始识别并规整 */
+const IDLE_DELAY_MS = 1000;
 
 const INK_COLOR = '#17202e';
 const PRINT_COLOR = '#2f63d8';
@@ -36,6 +38,7 @@ interface LineOutcome {
 interface RowView {
   bbox: Box;
   strokes: Stroke[];
+  signature: string;
   outcome?: LineOutcome;
 }
 
@@ -62,10 +65,18 @@ export function mount(root: HTMLElement): void {
 
   let erasing = false;
   let strokes: Stroke[] = [];
-  let rows: RowView[] = [];
+  let active: Stroke | null = null;
   let frame = 0;
   let timer = 0;
   let recognizer: Recognizer | null = null;
+  let recognizing = false;
+
+  /**
+   * 识别结果按"参与识别的笔画集合"缓存。
+   * 用户继续写，这一行的笔画集合就变了，缓存自然失效，笔迹重新显示为手写；
+   * 只有同一批笔画才复用已有结果，实现"写什么换什么"。
+   */
+  const outcomeCache = new Map<string, LineOutcome>();
 
   undoBtn.innerHTML = arrowBackUp;
   eraserBtn.innerHTML = eraserIcon;
@@ -74,8 +85,13 @@ export function mount(root: HTMLElement): void {
 
   const capture = new InkCapture(canvas, {
     isErasing: () => erasing,
+    onActiveStroke: (stroke) => {
+      active = stroke;
+      draw();
+    },
     onChange: (next) => {
       strokes = next;
+      active = null;
       hint.hidden = next.length > 0;
       updateButtons();
       draw();
@@ -94,10 +110,77 @@ export function mount(root: HTMLElement): void {
   }
   updateButtons();
 
+  // ---------- 行划分 ----------
+
+  function computeRows(): RowView[] {
+    const boxes = clusterStrokesByRows(strokes);
+    if (boxes.length === 0) {
+      return [{ bbox: strokesBox(), strokes: strokes.slice(), signature: signatureOf(strokes), outcome: outcomeCache.get(signatureOf(strokes)) }];
+    }
+    const rows: RowView[] = boxes.map((bbox) => ({ bbox, strokes: [], signature: '', outcome: undefined }));
+    for (const s of strokes) {
+      const b = strokeBounds(s);
+      let best = -1;
+      let bestOv = 0;
+      rows.forEach((row, i) => {
+        const ov = overlap(b, row.bbox);
+        if (ov > bestOv) { bestOv = ov; best = i; }
+      });
+      if (best >= 0) rows[best]!.strokes.push(s);
+    }
+    for (const row of rows) {
+      row.signature = signatureOf(row.strokes);
+      const cached = outcomeCache.get(row.signature);
+      // 正在书写的笔画压在这一行上时，先把规整结果收起来
+      if (cached && active && overlap(strokeBounds(active), row.bbox) > 0.05) continue;
+      row.outcome = cached;
+    }
+    return rows;
+  }
+
+  function signatureOf(list: readonly Stroke[]): string {
+    return list.map((s) => s.id).join('|');
+  }
+
+  function strokeBounds(s: Stroke): Box {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of s.points) {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+    }
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  }
+
+  function strokesBox(): Box {
+    if (strokes.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
+    const b = strokeBounds(strokes[0]!);
+    for (const s of strokes) {
+      const o = strokeBounds(s);
+      b.x = Math.min(b.x, o.x); b.y = Math.min(b.y, o.y);
+      b.w = Math.max(b.x + b.w, o.x + o.w) - b.x;
+      b.h = Math.max(b.y + b.h, o.y + o.h) - b.y;
+    }
+    return b;
+  }
+
+  function overlap(a: Box, b: Box): number {
+    const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+    const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const inter = ix * iy;
+    const smaller = Math.min(a.w * a.h, b.w * b.h);
+    return smaller === 0 ? 0 : inter / smaller;
+  }
+
   // ---------- 绘制 ----------
 
   function paperWidth(): number {
     return canvas.getBoundingClientRect().width;
+  }
+
+  function lineHeight(): number {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue('--line-height');
+    const parsed = Number.parseFloat(raw);
+    return Number.isFinite(parsed) ? parsed : 46;
   }
 
   function draw(): void {
@@ -107,28 +190,27 @@ export function mount(root: HTMLElement): void {
       const dpr = window.devicePixelRatio || 1;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-      renderRows();
+
+      const rows = computeRows();
+      if (settings.renderMode === 'replace') {
+        for (const row of rows) {
+          if (row.outcome) drawTypesetInPlace(row, row.outcome);
+          else renderStrokes(ctx, row.strokes);
+        }
+      } else {
+        renderStrokes(ctx, strokes);
+        for (const row of rows) {
+          if (row.outcome) drawTypesetBelow(row, row.outcome);
+        }
+      }
+
+      if (active) renderStrokes(ctx, [active]);
       if (erasing) drawEraserCursor();
     });
   }
 
-  function renderRows(): void {
-    if (settings.renderMode === 'replace') {
-      for (const row of rows) {
-        if (row.outcome) drawTypesetInPlace(row);
-        else renderStrokes(ctx, row.strokes);
-      }
-      return;
-    }
-    renderStrokes(ctx, strokes);
-    for (const row of rows) {
-      if (row.outcome) drawTypesetBelow(row);
-    }
-  }
-
   /** 规整后的式子直接落在手写原位，笔迹让位。 */
-  function drawTypesetInPlace(row: RowView): void {
-    const o = row.outcome!;
+  function drawTypesetInPlace(row: RowView, o: LineOutcome): void {
     const baseline = row.bbox.y + row.bbox.h;
     const available = paperWidth() - row.bbox.x - 18;
     const preferred = clamp(row.bbox.h * 0.72, 14, Math.min(34, lineHeight() * 0.72));
@@ -138,27 +220,24 @@ export function mount(root: HTMLElement): void {
     const exprWidth = drawTypeset(ctx, o.expression, x, baseline, size, { color: PRINT_COLOR });
     x += exprWidth + 10;
 
-    const resultText = o.error ? '' : `= ${o.unknown ? '?' : o.result}`;
-    const resultSize = Math.min(size * 1.14, lineHeight() * 0.8);
-    if (resultText) {
-      const need = measureTypeset(ctx, resultText, resultSize, { weight: 700 });
-      if (x + need > paperWidth() - 14) {
-        // 放不下就落到下一条横线，模拟草稿纸的续行
-        const nextBaseline = baseline + lineHeight();
-        x = row.bbox.x;
-        drawTypeset(ctx, resultText, x, nextBaseline, resultSize, { color: INK_COLOR, weight: 700 });
-      } else {
-        drawTypeset(ctx, resultText, x, baseline, resultSize, { color: INK_COLOR, weight: 700 });
-      }
-    }
     if (o.error) {
       drawTypeset(ctx, o.error, x, baseline, size * 0.8, { color: DANGER_COLOR, weight: 500 });
+      return;
+    }
+    const resultText = `= ${o.unknown ? '?' : o.result}`;
+    const resultSize = Math.min(size * 1.14, lineHeight() * 0.8);
+    const need = measureTypeset(ctx, resultText, resultSize, { weight: 700 });
+    if (x + need > paperWidth() - 14) {
+      drawTypeset(ctx, resultText, row.bbox.x, baseline + lineHeight(), resultSize, {
+        color: INK_COLOR, weight: 700,
+      });
+    } else {
+      drawTypeset(ctx, resultText, x, baseline, resultSize, { color: INK_COLOR, weight: 700 });
     }
   }
 
   /** 保留笔迹，识别结果写在下方一行。 */
-  function drawTypesetBelow(row: RowView): void {
-    const o = row.outcome!;
+  function drawTypesetBelow(row: RowView, o: LineOutcome): void {
     const y = row.bbox.y + row.bbox.h + 10;
     const size = clamp(row.bbox.h * 0.55, 13, 20);
     const available = paperWidth() - row.bbox.x - 18;
@@ -182,12 +261,6 @@ export function mount(root: HTMLElement): void {
     } else {
       drawTypeset(ctx, text, x, y, resultSize, { color: INK_COLOR, weight: 700, baseline: 'top' });
     }
-  }
-
-  function lineHeight(): number {
-    const raw = getComputedStyle(document.documentElement).getPropertyValue('--line-height');
-    const parsed = Number.parseFloat(raw);
-    return Number.isFinite(parsed) ? parsed : 46;
   }
 
   let eraserPoint: { x: number; y: number } | null = null;
@@ -217,54 +290,54 @@ export function mount(root: HTMLElement): void {
 
   function scheduleRecognize(): void {
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => { void recognize(); }, 220);
+    timer = window.setTimeout(() => { void recognize(); }, IDLE_DELAY_MS);
   }
 
   async function recognize(): Promise<void> {
     if (strokes.length === 0) {
-      rows = [];
+      outcomeCache.clear();
       detailBody.replaceChildren();
       draw();
       return;
     }
-    if (!recognizer) recognizer = await createRecognizer();
-    const result = await recognizer.recognize(strokes);
+    if (recognizing) return;
+    recognizing = true;
+    try {
+      if (!recognizer) recognizer = await createRecognizer();
+      const result = await recognizer.recognize(strokes);
 
-    const boxes = clusterStrokesByRows(strokes);
-    rows = boxes.map((bbox) => {
-      const line = result.lines.find((l) => overlap(l.bbox, bbox) > 0.25);
-      const rowStrokes = strokes.filter((s) => {
-        const b = strokeBounds(s);
-        return b.y < bbox.y + bbox.h && b.y + b.h > bbox.y;
-      });
-      return { bbox, strokes: rowStrokes, outcome: line ? evaluateLine(line) : undefined };
-    });
-
-    draw();
-    renderDetails();
-  }
-
-  function strokeBounds(s: Stroke): Box {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of s.points) {
-      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+      const rows = computeRows();
+      for (const row of rows) {
+        const line = result.lines.find((l) => overlap(l.bbox, row.bbox) > 0.25);
+        if (line) outcomeCache.set(row.signature, evaluateLine(line));
+      }
+      const live = new Set(rows.map((r) => r.signature));
+      for (const key of [...outcomeCache.keys()]) {
+        if (!live.has(key)) outcomeCache.delete(key);
+      }
+      draw();
+      renderDetails(rows);
+    } finally {
+      recognizing = false;
     }
-    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-  }
-
-  function overlap(a: Box, b: Box): number {
-    const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
-    const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-    const inter = ix * iy;
-    const smaller = Math.min(a.w * a.h, b.w * b.h);
-    return smaller === 0 ? 0 : inter / smaller;
   }
 
   async function createRecognizer(): Promise<Recognizer> {
-    const descriptor = registry.get(settings.backendId) ?? registry.list()[0]!;
-    detailNote.textContent = descriptor.label;
-    return descriptor.create();
+    const backends = registry.list();
+    const preferred = registry.get(settings.backendId) ?? backends[0]!;
+    const order = [preferred, ...backends.filter((b) => b.id !== preferred.id)];
+
+    let lastError: unknown = null;
+    for (const descriptor of order) {
+      try {
+        const instance = await descriptor.create();
+        detailNote.textContent = descriptor.id === preferred.id ? descriptor.label : `${descriptor.label}（回退）`;
+        return instance;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('没有可用的识别后端');
   }
 
   function evaluateLine(line: RecognizedLine): LineOutcome {
@@ -289,7 +362,7 @@ export function mount(root: HTMLElement): void {
     };
   }
 
-  function renderDetails(): void {
+  function renderDetails(rows: RowView[]): void {
     const frag = document.createDocumentFragment();
     for (const row of rows) {
       const o = row.outcome;
@@ -327,8 +400,7 @@ export function mount(root: HTMLElement): void {
 
   function renderSettings(): void {
     for (const btn of segmentMode.querySelectorAll<HTMLButtonElement>('button')) {
-      const active = btn.dataset.mode === settings.renderMode;
-      btn.setAttribute('aria-pressed', String(active));
+      btn.setAttribute('aria-pressed', String(btn.dataset.mode === settings.renderMode));
     }
     backendList.replaceChildren();
     for (const d of registry.list()) {
@@ -349,6 +421,7 @@ export function mount(root: HTMLElement): void {
       item.addEventListener('click', () => {
         settings.backendId = d.id;
         recognizer = null;
+        outcomeCache.clear();
         saveSettings(settings);
         renderSettings();
         void recognize();
@@ -370,8 +443,7 @@ export function mount(root: HTMLElement): void {
     const open = settingsPanel.hidden;
     settingsPanel.hidden = !open;
     settingsBtn.setAttribute('aria-pressed', String(open));
-    if (open) { renderSettings(); settingsPanel.classList.add('open'); }
-    else settingsPanel.classList.remove('open');
+    if (open) renderSettings();
   });
 
   undoBtn.addEventListener('click', () => { capture.undo(); });

@@ -9,7 +9,7 @@ const KEY = 'inkmath.settings.v1';
 
 const DEFAULTS: Settings = {
   renderMode: 'replace',
-  backendId: 'mock',
+  backendId: 'symbols-onnx',
 };
 
 export function loadSettings(): Settings {
