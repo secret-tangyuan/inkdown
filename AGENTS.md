@@ -4,20 +4,21 @@
 
 ## 项目定位
 
-手写算式识别计算器。核心是可复用的识别引擎 + 多端壳。
+手写算式识别计算器。写完抬手出结果，识别与求值全在本机。
 
 ## 真源位置
 
 | 内容 | 真源 |
 | --- | --- |
-| 算式解析 / 求值 | `packages/core` |
-| 笔迹采集 | `packages/ink` |
+| 算式解析 / 求值 / IR | `packages/core` |
+| 笔迹采集与渲染 | `packages/ink` |
 | 识别后端与分割 | `packages/recognizer` |
-| 模型训练 / 导出 | `models/` |
+| 模型训练 / 导出 / 评测 | `models/` |
 | 共享 UI 组件 | `packages/ui` |
 | Web / PWA 壳 | `apps/web` |
 | 桌面壳（Tauri） | `apps/desktop` |
 | 移动壳（Capacitor） | `apps/mobile` |
+| 下载器与工具链脚本 | `tools/` |
 
 跨端共用代码一律回真源改，不在壳里手改副本。
 
@@ -41,27 +42,40 @@
 
 ## 推理运行时
 
-基座候选：**Qwen3.5-0.8B**（原生多模态，GGUF `Q4_0` 537MB + `mmproj` `Q8_0` 111MB ≈ 648MB，Apache-2.0）。
+基座：**Qwen3.5**（原生多模态）。
 
-- 桌面与移动：llama.cpp（GGUF），Android / iOS / macOS / Linux / Windows 均有官方构建
+| 型号 | 量化 | 体积 | 用途 |
+| --- | --- | --- | --- |
+| Qwen3.5-0.8B | `Q4_0` + mmproj `Q8_0` | 537 + 111 MB | 移动端与默认 |
+| Qwen3.5-9B | `Q4_K_M` + mmproj BF16 | 5.4 GB + 0.88 GB | 桌面端高精度 |
+
+- 运行时：llama.cpp（GGUF），Windows / macOS / Linux / Android / iOS 均有官方构建
+- 桌面端通过 `llama-server` 提供本地 HTTP 接口，WebView 直接调用
 - 鸿蒙：NAPI 桥接 llama.cpp，或后续评估 ONNX 路线
-- 训练：Transformers + PEFT，产出 LoRA，合并后导出 GGUF
+- 训练：Transformers + PEFT（LoRA），合并后由 llama.cpp 的 `convert_hf_to_gguf.py` 导出
 
-备选：Qwen3-VL-2B-Instruct GGUF（Q4_K_M 1056MB + mmproj 424MB，视觉编码器更强，体积大一倍）；
-专用手写模型 `handwriting-gguf`（q4 仅 9.8MB，但权重为上游）。
+备选：`handwriting-gguf`（q4 仅 9.8 MB，专用手写数学，但权重为上游）；
+`SmolVLM2-256M` ONNX（约 310 MB，一套权重全端，可作更小基座）。
 
-权重放 `models/`，不提交进 Git。
+权重放 `data/raw/models/`，不提交进 Git。
 
-## 平台支持现状
+## 工具链
 
-见 [PLAN.md](./PLAN.md) 第 5 节。要点：HarmonyOS NEXT 不再兼容 Android APK，
-鸿蒙需独立 ArkTS/ArkUI 实现，不能靠套壳解决。
+| 工具 | 版本 | 用途 |
+| --- | --- | --- |
+| Rust | 1.100.1（stable msvc） | Tauri 编译；经 rsproxy 镜像安装 |
+| Visual Studio Build Tools | 2022 | MSVC 链接器，Tauri 必需 |
+| JDK | 17 | Android 构建 |
+| Android SDK | platform 34 / build-tools 34.0.0 | Capacitor Android |
+| Node | 24 | 前端与工具 |
+
+下载统一走 `tools/fastdl.py`（并发分段，代理下单连接只有 0.2 MB/s，并发可到 2~7 MB/s）。
 
 ## 测试
 
-- 单元测试：解析器、求值器、分割逻辑
-- E2E（Playwright）：手写 → 识别 → 结果 全链路
-- 识别精度评测：`tools/` 下的离线评测脚本，跑固定样本集出准确率
+- 单元测试：`packages/core`、`packages/recognizer`（vitest）
+- E2E：Playwright（复用系统 Chrome，不单独下载浏览器）
+- 识别精度：`models/eval_pipeline.py`（符号分类）、`models/eval_vlm_latex.py`（多模态转写）
 
 ## 提交
 

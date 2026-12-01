@@ -8,7 +8,8 @@ import os, json, math, random, argparse
 import torch
 from torch.utils.data import Dataset
 from PIL import Image
-from transformers import AutoProcessor, AutoModelForImageTextToText, get_cosine_schedule_with_warmup
+from transformers import (AutoProcessor, AutoModelForImageTextToText,
+                          BitsAndBytesConfig, get_cosine_schedule_with_warmup)
 from peft import LoraConfig, get_peft_model
 
 PROMPT = '把这张手写数学表达式的图像转写成 LaTeX。只输出转写结果，不要计算，不要解释。'
@@ -36,10 +37,18 @@ class HmeDataset(Dataset):
         text = self.processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
         inputs = self.processor(text=[text], images=[image], return_tensors='pt')
         labels = inputs['input_ids'].clone()
-        return {'input_ids': inputs['input_ids'][0],
+        item = {'input_ids': inputs['input_ids'][0],
                 'attention_mask': inputs['attention_mask'][0],
                 'labels': labels[0],
                 'pixel_values': inputs['pixel_values']}
+        # Qwen3-VL 的视觉塔需要每张图的网格信息，漏掉会在前向时报错
+        for key in ('image_grid_thw', 'image_sizes', 'pixel_values_videos'):
+            if key in inputs:
+                item[key] = inputs[key]
+        if 'mm_token_type_ids' in inputs:
+            # 处理器给出的是 [1, seq]，模型按 [batch, seq] 用
+            item['mm_token_type_ids'] = inputs['mm_token_type_ids'][0]
+        return item
 
 
 def collate(batch, pad_id):
@@ -51,12 +60,23 @@ def collate(batch, pad_id):
         input_ids.append(torch.cat([b['input_ids'], torch.full((pad,), pad_id, dtype=torch.long)]))
         attn.append(torch.cat([b['attention_mask'], torch.zeros(pad, dtype=torch.long)]))
         labels.append(torch.cat([b['labels'], torch.full((pad,), -100, dtype=torch.long)]))
-    return {
+    out = {
         'input_ids': torch.stack(input_ids),
         'attention_mask': torch.stack(attn),
         'labels': torch.stack(labels),
         'pixel_values': torch.cat([b['pixel_values'] for b in batch]),
     }
+    for key in ('image_grid_thw', 'image_sizes'):
+        if key in batch[0]:
+            out[key] = torch.cat([b[key] for b in batch])
+    if 'mm_token_type_ids' in batch[0]:
+        ids = []
+        for b in batch:
+            n = len(b['input_ids'])
+            pad = maxlen - n
+            ids.append(torch.cat([b['mm_token_type_ids'], torch.zeros(pad, dtype=b['mm_token_type_ids'].dtype)]))
+        out['mm_token_type_ids'] = torch.stack(ids)
+    return out
 
 
 def main():
@@ -69,6 +89,9 @@ def main():
     ap.add_argument('--lr', type=float, default=1e-4)
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--out', default='models/out/vlm-lora')
+    ap.add_argument('--load-in-4bit', action='store_true', help='基座按 4bit 量化，显存不足时用')
+    ap.add_argument('--device', default='cuda', choices=['cuda', 'cpu'])
+    ap.add_argument('--max-image-pixels', type=int, default=262144)
     a = ap.parse_args()
 
     torch.manual_seed(0)
@@ -76,18 +99,42 @@ def main():
 
     print('加载处理器与模型...', flush=True)
     processor = AutoProcessor.from_pretrained(a.base, trust_remote_code=True)
-    model = AutoModelForImageTextToText.from_pretrained(
-        a.base, dtype=torch.bfloat16, device_map='cuda', trust_remote_code=True)
+    # 限制图像 token 数，激活值显存直接跟着降
+    try:
+        processor.image_processor.max_pixels = a.max_image_pixels
+        processor.image_processor.min_pixels = 4096
+    except Exception:
+        pass
+
+    quant = None
+    if a.load_in_4bit:
+        quant = BitsAndBytesConfig(
+            load_in_4bit=True, bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_quant_type='nf4', bnb_4bit_use_double_quant=True,
+            llm_int8_skip_modules=['visual'],
+        )
+    # 先在 CPU 上装 LoRA：这一步在 GPU 上会卡住，之后再整体搬过去
+    load_kwargs = {'dtype': torch.bfloat16, 'device_map': 'cpu', 'trust_remote_code': True}
+    # 显式传 quantization_config=None 会让 transformers 走进另一条分支并挂住，
+    # 所以只在真的需要量化时才加这个参数
+    if quant is not None:
+        load_kwargs['quantization_config'] = quant
+    model = AutoModelForImageTextToText.from_pretrained(a.base, **load_kwargs)
     model.config.use_cache = False
 
     lora = LoraConfig(
         r=32, lora_alpha=64, lora_dropout=0.05, bias='none', task_type='CAUSAL_LM',
         target_modules=['q_proj', 'k_proj', 'v_proj', 'o_proj',
                         'gate_proj', 'up_proj', 'down_proj'],
-        exclude_modules=r'.*visual.*',
     )
     model = get_peft_model(model, lora)
     model.print_trainable_parameters()
+    model.gradient_checkpointing_enable()
+    model.enable_input_require_grads()
+    if a.device == 'cuda':
+        print('搬到 GPU ...', flush=True)
+        model = model.to('cuda')
+        print('已上 GPU', flush=True)
 
     ds = HmeDataset(a.data, processor)
     if a.limit:
@@ -111,7 +158,7 @@ def main():
         if done:
             break
         for batch in dl:
-            batch = {k: v.to('cuda') for k, v in batch.items()}
+            batch = {k: v.to(a.device) for k, v in batch.items()}
             out = model(**batch)
             loss = out.loss / a.accum
             loss.backward()
