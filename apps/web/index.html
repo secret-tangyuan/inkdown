@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#FAF7F0" />
+    <title>InkMath</title>
+  </head>
+  <body>
+    <div class="app" id="app">
+      <header class="topbar">
+        <span class="brand">InkMath</span>
+        <span class="input-badge" id="input-badge" hidden></span>
+        <button class="ghost-btn" id="btn-detail" type="button" aria-pressed="false">识别详情</button>
+      </header>
+
+      <main class="sheet" id="sheet">
+        <div class="rec-layer" id="rec-layer"></div>
+        <canvas class="ink-layer" id="ink"></canvas>
+        <p class="hint" id="hint">在纸上写一个算式</p>
+      </main>
+
+      <aside class="detail-panel" id="detail-panel" hidden>
+        <div class="detail-head">
+          <strong>识别详情</strong>
+          <span class="detail-note" id="detail-note">mock 识别器</span>
+        </div>
+        <div class="detail-body" id="detail-body"></div>
+      </aside>
+
+      <div class="toolbar" id="toolbar">
+        <button class="tool" id="btn-undo" type="button" aria-label="撤销" title="撤销"></button>
+        <button class="tool" id="btn-eraser" type="button" aria-label="橡皮" aria-pressed="false" title="橡皮"></button>
+        <button class="tool" id="btn-clear" type="button" aria-label="清空" title="清空"></button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

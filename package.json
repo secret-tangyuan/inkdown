@@ -1,0 +1,22 @@
+{
+  "name": "inkmath",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Handwriting math expression calculator",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @inkmath/web",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10",
+    "vitest": "^2.1.4",
+    "@types/node": "^22.9.0"
+  }
+}

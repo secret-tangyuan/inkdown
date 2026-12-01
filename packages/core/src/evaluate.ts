@@ -1,0 +1,63 @@
+import { err, ok, type Result } from './errors.js';
+import { emptyContext, type EvalContext, type Expr } from './ir.js';
+
+const BUILTIN_FNS: Record<string, (...args: number[]) => number> = {
+  sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan,
+  log: Math.log10, ln: Math.log, abs: Math.abs,
+};
+
+export function evaluate(expr: Expr, context: EvalContext = emptyContext): Result<number> {
+  switch (expr.kind) {
+    case 'number':
+      return ok(expr.value);
+
+    case 'variable': {
+      const v = context.vars[expr.name];
+      if (v === undefined) {
+        return err({ code: 'unknown-symbol', message: `未知变量 ${expr.name}` });
+      }
+      return ok(v);
+    }
+
+    case 'unary': {
+      const inner = evaluate(expr.operand, context);
+      if (!inner.ok) return inner;
+      return ok(expr.op === 'neg' ? -inner.value : inner.value);
+    }
+
+    case 'binary': {
+      const l = evaluate(expr.left, context);
+      if (!l.ok) return l;
+      const r = evaluate(expr.right, context);
+      if (!r.ok) return r;
+      switch (expr.op) {
+        case 'add': return ok(l.value + r.value);
+        case 'sub': return ok(l.value - r.value);
+        case 'mul': return ok(l.value * r.value);
+        case 'div':
+          if (r.value === 0) return err({ code: 'domain', message: '除数不能为 0' });
+          return ok(l.value / r.value);
+        case 'pow': {
+          const p = Math.pow(l.value, r.value);
+          if (Number.isNaN(p)) return err({ code: 'domain', message: '幂运算结果无效' });
+          return ok(p);
+        }
+      }
+      return err({ code: 'domain', message: '未知运算' });
+    }
+
+    case 'call': {
+      const fn = context.fns[expr.name] ?? BUILTIN_FNS[expr.name];
+      if (!fn) return err({ code: 'unknown-symbol', message: `未知函数 ${expr.name}` });
+      const args: number[] = [];
+      for (const a of expr.args) {
+        const v = evaluate(a, context);
+        if (!v.ok) return v;
+        args.push(v.value);
+      }
+      const out = fn(...args);
+      if (Number.isNaN(out)) return err({ code: 'domain', message: `${expr.name} 无法计算` });
+      return ok(out);
+    }
+  }
+}

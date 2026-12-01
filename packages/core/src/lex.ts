@@ -1,0 +1,88 @@
+import { err, ok, type Result } from './errors.js';
+
+/** 识别层交给核心层的最小单位：一个符号及其置信度。 */
+export interface Lexeme {
+  text: string;
+  confidence: number;
+}
+
+/** 归一化后的词素分组。text 是统一记号，lexemes 保留来源以便回溯。 */
+export interface LexemeGroup {
+  lexemes: Lexeme[];
+  text: string;
+  confidence: number;
+}
+
+const OPERATORS = '+-xX*/^';
+const PARENS = '()';
+
+export const isDigitChar = (c: string) => c >= '0' && c <= '9';
+export const isOperator = (c: string) => OPERATORS.includes(c);
+export const isParen = (c: string) => PARENS.includes(c);
+
+/** 把常见的符号别名归一到内部使用的记号。 */
+export function normalizeLexeme(text: string): string {
+  if (text === '*') return 'x';
+  if (text === 'X') return 'x';
+  if (text === '÷' || text === ':') return '/';
+  if (text === '×' || text === '·') return 'x';
+  if (text === '−' || text === '—') return '-';
+  return text;
+}
+
+/**
+ * 把词素流切成数值 / 运算符 / 括号 / 变量四类记号。
+ *
+ * 连续的数字与小数点合并为单个数值记号；
+ * 归一化后的记号写进 group.text，后续解析只认这一份真源。
+ */
+export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
+  const out: LexemeGroup[] = [];
+  let i = 0;
+
+  while (i < lexemes.length) {
+    const raw = lexemes[i]!;
+    const text = normalizeLexeme(raw.text);
+    if (!text) { i++; continue; }
+
+    if (isDigitChar(text[0] ?? '') || text[0] === '.') {
+      const consumed: Lexeme[] = [];
+      let num = '';
+      let dots = 0;
+
+      while (i < lexemes.length) {
+        const lexeme = lexemes[i]!;
+        const t = normalizeLexeme(lexeme.text);
+        if (t === '') { i++; continue; }
+
+        let took = false;
+        for (const ch of t) {
+          if (isDigitChar(ch)) { num += ch; took = true; continue; }
+          if (ch === '.' && dots === 0) { num += '.'; dots += 1; took = true; continue; }
+          break;
+        }
+        if (!took) break;
+        consumed.push(lexeme);
+        i++;
+      }
+
+      if (num.endsWith('.')) num = num.slice(0, -1);
+      if (num === '' || num === '.') {
+        return err({ code: 'syntax', message: '数字不完整', span: [i - 1, i] });
+      }
+      if (dots > 0 && !/\.\d/.test(num)) {
+        return err({ code: 'syntax', message: `数字格式不正确: ${num}`, span: [i - 1, i] });
+      }
+      out.push({
+        lexemes: consumed,
+        text: num,
+        confidence: Math.min(...consumed.map((l) => l.confidence)),
+      });
+      continue;
+    }
+
+    out.push({ lexemes: [raw], text, confidence: raw.confidence });
+    i++;
+  }
+  return ok(out);
+}

@@ -1,0 +1,30 @@
+/**
+ * 统一中间表示（IR）。
+ *
+ * 识别层只负责把笔迹变成 IR 树，求解层负责解释 IR 树。
+ * 几何与函数求解共用同一套入口，因此 IR 在此保持可扩展的代数形态。
+ */
+
+export type BinaryOp = 'add' | 'sub' | 'mul' | 'div' | 'pow';
+export type UnaryOp = 'neg' | 'pos';
+
+export const BINARY_SYMBOL: Record<BinaryOp, string> = {
+  add: '+', sub: '-', mul: 'x', div: '/', pow: '^',
+};
+
+export type Expr =
+  | { kind: 'number'; value: number }
+  | { kind: 'binary'; op: BinaryOp; left: Expr; right: Expr }
+  | { kind: 'unary'; op: UnaryOp; operand: Expr }
+  | { kind: 'variable'; name: string }
+  | { kind: 'call'; name: string; args: Expr[] };
+
+export type ExprBuilder = Expr;
+
+/** 求值上下文：变量与函数绑定。函数求解阶段由此扩展为符号环境。 */
+export interface EvalContext {
+  vars: Readonly<Record<string, number>>;
+  fns: Readonly<Record<string, (...args: number[]) => number>>;
+}
+
+export const emptyContext: EvalContext = { vars: {}, fns: {} };

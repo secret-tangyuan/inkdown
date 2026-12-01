@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.DS_Store
+*.log
+.idea/
+.vscode/
+models/out/
+data/raw/
+apps/desktop/src-tauri/target/
+shots/

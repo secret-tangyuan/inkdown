@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@inkmath/core": [
+        "../../packages/core/src/index.ts"
+      ],
+      "@inkmath/ink": [
+        "../../packages/ink/src/index.ts"
+      ],
+      "@inkmath/recognizer": [
+        "../../packages/recognizer/src/index.ts"
+      ]
+    },
+    "types": [
+      "vite/client"
+    ]
+  },
+  "include": [
+    "src/**/*"
+  ]
+}

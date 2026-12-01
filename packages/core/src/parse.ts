@@ -1,0 +1,163 @@
+import { err, ok, type Result } from './errors.js';
+import { isDigitChar, isOperator, isParen, lex, type Lexeme, type LexemeGroup } from './lex.js';
+import type { BinaryOp, Expr, UnaryOp } from './ir.js';
+
+const BINARY_OPS: Record<string, BinaryOp> = {
+  '+': 'add', '-': 'sub', 'x': 'mul', '/': 'div', '^': 'pow',
+};
+
+const FUNCTIONS = new Set(['sqrt', 'sin', 'cos', 'tan', 'log', 'ln', 'abs']);
+
+/**
+ * 递归下降解析：
+ * expression -> term -> unary -> power -> primary
+ * 词素组携带原始下标，错误 span 因此可以指回具体字符。
+ */
+class Parser {
+  private pos = 0;
+
+  constructor(private readonly groups: LexemeGroup[]) {}
+
+  parse(): Result<Expr> {
+    const expr = this.expression();
+    if (!expr.ok) return expr;
+    if (this.pos < this.groups.length) {
+      return err({ code: 'syntax', message: '多余的符号', span: [this.pos, this.pos + 1] });
+    }
+    return expr;
+  }
+
+  private peek(): LexemeGroup | undefined {
+    return this.groups[this.pos];
+  }
+
+  private expression(): Result<Expr> {
+    const first = this.term();
+    if (!first.ok) return first;
+    let left: Expr = first.value;
+    for (;;) {
+      const g = this.peek();
+      if (!g) break;
+      const t = g.text;
+      if (t !== '+' && t !== '-') break;
+      this.pos++;
+      const right = this.term();
+      if (!right.ok) return right;
+      left = { kind: 'binary', op: BINARY_OPS[t]!, left, right: right.value };
+    }
+    return ok(left);
+  }
+
+  private term(): Result<Expr> {
+    const first = this.unary();
+    if (!first.ok) return first;
+    let left: Expr = first.value;
+    for (;;) {
+      const g = this.peek();
+      if (!g) break;
+      const t = g.text;
+      if (t !== 'x' && t !== '/') break;
+      this.pos++;
+      const right = this.unary();
+      if (!right.ok) return right;
+      left = { kind: 'binary', op: BINARY_OPS[t]!, left, right: right.value };
+    }
+    return ok(left);
+  }
+
+  private unary(): Result<Expr> {
+    const g = this.peek();
+    if (!g) return err({ code: 'empty', message: '算式不完整' });
+    const t = g.text;
+    if (t === '-' || t === '+') {
+      this.pos++;
+      const operand = this.unary();
+      if (!operand.ok) return operand;
+      const op: UnaryOp = t === '-' ? 'neg' : 'pos';
+      return ok({ kind: 'unary', op, operand: operand.value });
+    }
+    return this.power();
+  }
+
+  private power(): Result<Expr> {
+    const base = this.primary();
+    if (!base.ok) return base;
+    const g = this.peek();
+    if (!g || g.text !== '^') return base;
+    this.pos++;
+    const exponent = this.unary();
+    if (!exponent.ok) return exponent;
+    return ok({ kind: 'binary', op: 'pow', left: base.value, right: exponent.value });
+  }
+
+  private primary(): Result<Expr> {
+    const g = this.peek();
+    if (!g) return err({ code: 'empty', message: '算式不完整' });
+    const t = g.text;
+
+    if (isDigitChar(t[0] ?? '')) {
+      this.pos++;
+      return ok({ kind: 'number', value: Number(t) });
+    }
+
+    if (isParen(t)) {
+      if (t === ')') return err({ code: 'syntax', message: '多了一个右括号', span: [this.pos, this.pos + 1] });
+      this.pos++;
+      const inner = this.expression();
+      if (!inner.ok) return inner;
+      const close = this.peek();
+      if (!close || close.text !== ')') {
+        return err({ code: 'syntax', message: '缺少右括号', span: [this.pos, this.pos + 1] });
+      }
+      this.pos++;
+      return inner;
+    }
+
+    if (FUNCTIONS.has(t)) {
+      this.pos++;
+      const close = this.peek();
+      if (!close || close.text !== '(') {
+        return err({ code: 'syntax', message: `${t} 后面需要括号`, span: [this.pos, this.pos + 1] });
+      }
+      this.pos++;
+      const args: Expr[] = [];
+      const afterOpen = this.peek();
+      if (afterOpen && afterOpen.text !== ')') {
+        for (;;) {
+          const arg = this.expression();
+          if (!arg.ok) return arg;
+          args.push(arg.value);
+          const sep = this.peek();
+          if (!sep) return err({ code: 'syntax', message: '括号没有闭合', span: [this.pos, this.pos + 1] });
+          if (sep.text === ',') { this.pos++; continue; }
+          if (sep.text === ')') break;
+          return err({ code: 'syntax', message: '参数分隔符不正确', span: [this.pos, this.pos + 1] });
+        }
+      }
+      const close2 = this.peek();
+      if (!close2 || close2.text !== ')') {
+        return err({ code: 'syntax', message: '括号没有闭合', span: [this.pos, this.pos + 1] });
+      }
+      this.pos++;
+      return ok({ kind: 'call', name: t, args });
+    }
+
+    if (/^[a-zA-Z]$/.test(t)) {
+      this.pos++;
+      return ok({ kind: 'variable', name: t });
+    }
+
+    if (isOperator(t)) {
+      return err({ code: 'syntax', message: `符号 ${t} 缺少左边的数`, span: [this.pos, this.pos + 1] });
+    }
+
+    return err({ code: 'syntax', message: `看不懂的符号: ${t}`, span: [this.pos, this.pos + 1] });
+  }
+}
+
+export function parse(lexemes: Lexeme[]): Result<Expr> {
+  const lexed = lex(lexemes);
+  if (!lexed.ok) return lexed;
+  if (lexed.value.length === 0) return err({ code: 'empty', message: '还没有写下内容' });
+  return new Parser(lexed.value).parse();
+}

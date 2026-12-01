@@ -1,0 +1,23 @@
+{
+  "name": "@inkmath/web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@inkmath/core": "*",
+    "@inkmath/ink": "*",
+    "@inkmath/recognizer": "*",
+    "@tabler/icons": "^3.19.0",
+    "onnxruntime-web": "^1.20.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.2"
+  }
+}
