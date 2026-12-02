@@ -1,4 +1,4 @@
-import { renderStrokes, type Stroke } from '@inkmath/ink';
+import type { Stroke } from '@inkmath/ink';
 import { groupStrokesByRows } from '../segment.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
@@ -11,6 +11,8 @@ export interface VlmBackendOptions {
   prompt?: string;
   /** 行图高度 */
   renderHeight?: number;
+  /** 行图最大宽度，防止超长行生成超大图片 */
+  maxRenderWidth?: number;
 }
 
 const DEFAULT_PROMPT =
@@ -29,6 +31,7 @@ interface ChatResponse {
 export async function createVlmRecognizer(options: VlmBackendOptions): Promise<Recognizer> {
   const prompt = options.prompt ?? DEFAULT_PROMPT;
   const height = options.renderHeight ?? 128;
+  const maxWidth = options.maxRenderWidth ?? 1024;
 
   return {
     async recognize(strokes: readonly Stroke[]): Promise<{ lines: RecognizedLine[] }> {
@@ -37,7 +40,7 @@ export async function createVlmRecognizer(options: VlmBackendOptions): Promise<R
 
       for (const rowStrokes of rows) {
         if (rowStrokes.length === 0) continue;
-        const image = renderRow(rowStrokes, height);
+        const image = renderRow(rowStrokes, height, maxWidth);
         const text = await askModel(options, prompt, image);
         const tokens = tokenize(text);
         if (tokens.length === 0) continue;
@@ -79,13 +82,23 @@ async function askEndpoint(endpoint: string, prompt: string, imageDataUrl: strin
       chat_template_kwargs: { enable_thinking: false },
     }),
   });
-  if (!response.ok) throw new Error(`推理服务返回 ${response.status}`);
+  if (!response.ok) {
+    // 服务端的报错信息是定位问题的关键，不能只丢一个状态码
+    const detail = await response.text().catch(() => '');
+    throw new Error(`推理服务返回 ${response.status}${detail ? `：${detail.slice(0, 200)}` : ''}`);
+  }
   const json = (await response.json()) as ChatResponse;
   return json.choices?.[0]?.message?.content ?? '';
 }
 
-/** 把一行笔迹渲染成白底黑字的 PNG。 */
-function renderRow(strokes: readonly Stroke[], height: number): string {
+/**
+ * 把一行笔迹渲染成白底黑字的 PNG。
+ *
+ * 这里的画法必须与训练时完全一致（同样的留白、线宽、按包围盒归一化），
+ * 否则微调出来的模型认不出自己见过的笔迹。
+ * 训练用的渲染器是 tools/inkml_dataset.py 里的 render()。
+ */
+function renderRow(strokes: readonly Stroke[], height: number, maxWidth: number): string {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
 
@@ -96,18 +109,45 @@ function renderRow(strokes: readonly Stroke[], height: number): string {
       maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
     }
   }
+  // 退化行（所有笔画在同一点，或只有一个点）没有有效包围盒，
+  // 直接按最小尺寸出图，否则缩放系数会趋于无穷大
   const w = Math.max(maxX - minX, 1);
   const h = Math.max(maxY - minY, 1);
-  const scale = (height - 8) / h;
-  const width = Math.max(16, Math.round(w * scale) + 8);
+
+  const pad = Math.max(1, Math.round(height * 0.05));
+  const scale = (height - 2 * pad) / h;
+  const width = Math.max(16, Math.min(maxWidth, Math.round(w * scale) + 2 * pad));
+  const lineWidth = Math.max(1.6, height * 0.028);
 
   canvas.width = width;
   canvas.height = height;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
-  ctx.translate(4 - minX * scale, height - 4 + minY * scale);
-  ctx.scale(scale, -scale);
-  renderStrokes(ctx, strokes, { color: '#000000', width: 2.2 / scale, pressureGain: 0 });
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (const s of strokes) {
+    if (s.points.length === 0) continue;
+    ctx.beginPath();
+    s.points.forEach((p, i) => {
+      const x = pad + (p.x - minX) * ((width - 2 * pad) / w);
+      const y = height - pad - (p.y - minY) * scale;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    if (s.points.length === 1) {
+      const p = s.points[0]!;
+      const x = pad + (p.x - minX) * ((width - 2 * pad) / w);
+      const y = height - pad - (p.y - minY) * scale;
+      ctx.arc(x, y, lineWidth / 2, 0, Math.PI * 2);
+      ctx.fillStyle = '#000000';
+      ctx.fill();
+    } else {
+      ctx.stroke();
+    }
+  }
 
   return canvas.toDataURL('image/png');
 }
