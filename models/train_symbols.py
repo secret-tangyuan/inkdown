@@ -16,39 +16,9 @@ SIZE = 48
 PAD = 4
 
 
-def parse_inkml(path):
-    root = ET.parse(path).getroot()
-    strokes = []
-    for tr in root.iter(INKML + 'trace'):
-        nums = [float(v) for v in re.split(r'[\s,]+', (tr.text or '').strip()) if v not in ('', '-')]
-        strokes.append(list(zip(nums[0::2], nums[1::2])))
-    groups = []
-
-    def walk(node):
-        views = node.findall(INKML + 'traceView')
-        if views:
-            refs = []
-            for v in views:
-                ref = v.get('traceDataRef')
-                if ref is not None:
-                    try:
-                        refs.append(int(ref))
-                    except ValueError:
-                        pass
-            label = ''
-            for ann in node.findall(INKML + 'annotation'):
-                if ann.get('type') == 'truth':
-                    label = (ann.text or '').strip()
-                    break
-            if refs and label:
-                groups.append((label, refs))
-            return
-        for child in node.findall(INKML + 'traceGroup'):
-            walk(child)
-
-    for tg in root.findall(INKML + 'traceGroup'):
-        walk(tg)
-    return strokes, groups
+import sys as _sys, os as _os
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'tools'))
+from inkml_parse import parse_inkml  # noqa: E402  统一解析，避免各处重复实现
 
 
 def rasterize(strokes, size=SIZE, pad=PAD, angle=0.0, shear=0.0, scale=1.0, noise=0.0):

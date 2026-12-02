@@ -7,40 +7,7 @@ from PIL import Image, ImageDraw
 INKML = '{http://www.w3.org/2003/InkML}'
 
 
-def parse_inkml(path):
-    root = ET.parse(path).getroot()
-    strokes = []
-    for tr in root.iter(INKML + 'trace'):
-        nums = [float(v) for v in re.split(r'[\s,]+', (tr.text or '').strip()) if v not in ('', '-')]
-        strokes.append(list(zip(nums[0::2], nums[1::2])))
-
-    groups = []
-
-    def walk(node):
-        views = node.findall(INKML + 'traceView')
-        if views:
-            refs = []
-            for v in views:
-                ref = v.get('traceDataRef')
-                if ref is not None:
-                    try:
-                        refs.append(int(ref))
-                    except ValueError:
-                        pass
-            label = ''
-            for ann in node.findall(INKML + 'annotation'):
-                if ann.get('type') == 'truth':
-                    label = (ann.text or '').strip()
-                    break
-            if refs and label:
-                groups.append((label, refs))
-            return
-        for child in node.findall(INKML + 'traceGroup'):
-            walk(child)
-
-    for tg in root.findall(INKML + 'traceGroup'):
-        walk(tg)
-    return strokes, groups
+from inkml_parse import parse_inkml  # noqa: E402  统一解析，避免各处重复实现
 
 
 def render(strokes, height=64, pad=6, width_cap=1024):

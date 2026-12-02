@@ -71,6 +71,19 @@
 
 下载统一走 `tools/fastdl.py`（并发分段，代理下单连接只有 0.2 MB/s，并发可到 2~7 MB/s）。
 
+## 踩过的坑
+
+- **peft 导入会触发 bitsandbytes**：装过 bitsandbytes 之后，`peft` 导入它时会执行外部命令
+  探测 Gaudi 版本，在部分环境下直接挂死，表现为 `get_peft_model` 无响应。
+  显存够用就别装 bitsandbytes；必须用 4bit 时先确认它能正常 import。
+- **transformers 5.x 的 `quantization_config=None`**：显式传这个参数会让 `from_pretrained`
+  走进另一条分支并卡住，只在真的要量化时才传这个键。
+- **多模态模型要带 `mm_token_type_ids`**：处理器返回的是 `[1, seq]`，模型按 `[batch, seq]` 用，
+  拼 batch 时要去掉 batch 维，否则 M-RoPE 计算会报形状不匹配。
+- **DataLoader 在 Windows 上多进程会崩**：数据集含不可 pickle 的对象时用 `num_workers=0`。
+- **代理下单连接只有 0.2 MB/s**：所有大文件下载走 `tools/fastdl.py`（并发分段，可到 2~7 MB/s）。
+- **Gradle 走 dl.google.com 会被代理的 TLS 打断**（`bad_record_mac`）：仓库源换阿里云镜像。
+
 ## 测试
 
 - 单元测试：`packages/core`、`packages/recognizer`（vitest）
