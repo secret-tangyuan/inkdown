@@ -213,6 +213,7 @@ export class InkCapture {
  *
  * 先沿笔画加密采样：实际输入的采样点可能相隔几十像素，
  * 橡皮半径落在两点之间时按点删除会完全失效。
+ * 整段都没被覆盖时原样返回，不做无谓的加密。
  */
 export function splitOutsideRadius(
   points: readonly Point[],
@@ -221,6 +222,18 @@ export function splitOutsideRadius(
   spacing = 2,
 ): Point[][] {
   if (points.length === 0) return [];
+
+  // 整段都在半径之外：没有被擦到，原样返回
+  let minDist = Infinity;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    minDist = Math.min(minDist, distanceToSegment(center.x, center.y, a.x, a.y, b.x, b.y));
+  }
+  if (points.length === 1) {
+    minDist = Math.hypot(center.x - points[0]!.x, center.y - points[0]!.y);
+  }
+  if (minDist > radius) return [[...points]];
 
   const dense: Point[] = [];
   for (let i = 0; i < points.length; i++) {
@@ -249,3 +262,4 @@ export function splitOutsideRadius(
   if (current.length) parts.push(current);
   return parts;
 }
+
