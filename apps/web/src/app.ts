@@ -11,6 +11,7 @@ import { evaluate, formatLexemes, formatNumber, parse } from '@inkmath/core';
 import { clusterStrokesByRows, createRegistry } from '@inkmath/recognizer';
 import type { RecognizedLine, Recognizer } from '@inkmath/recognizer';
 import { loadSettings, saveSettings, type RenderMode } from './settings';
+import { buildRecognizer } from './accept';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
@@ -57,6 +58,7 @@ export function mount(root: HTMLElement): void {
   const settingsPanel = root.querySelector<HTMLElement>('#settings-panel')!;
   const segmentMode = root.querySelector<HTMLElement>('#segment-mode')!;
   const backendList = root.querySelector<HTMLElement>('#backend-list')!;
+  const verifyToggle = root.querySelector<HTMLElement>('#verify-toggle')!;
   const undoBtn = root.querySelector<HTMLButtonElement>('#btn-undo')!;
   const eraserBtn = root.querySelector<HTMLButtonElement>('#btn-eraser')!;
   const clearBtn = root.querySelector<HTMLButtonElement>('#btn-clear')!;
@@ -360,23 +362,47 @@ export function mount(root: HTMLElement): void {
     }
   }
 
+  /**
+   * 组装识别后端。
+   *
+   * 端侧符号模型快，但切分在潦草手写上会出错；
+   * 多模态模型看整行图像，慢一些但更稳。
+   * 默认串成一条链：首选引擎的结果解析不成算式时，自动换用另一个复核。
+   */
   async function createRecognizer(): Promise<Recognizer> {
     const backends = registry.list();
     const preferred = registry.get(settings.backendId) ?? backends[0]!;
-    const order = [preferred, ...backends.filter((b) => b.id !== preferred.id)];
+    const verify = settings.verifyWithVlm
+      ? backends.find((b) => b.id !== preferred.id && b.id === 'vlm-local')
+      : undefined;
 
-    let lastError: unknown = null;
-    for (const descriptor of order) {
-      try {
-        const instance = await descriptor.create();
-        detailNote.textContent = descriptor.id === preferred.id ? descriptor.label : `${descriptor.label}（回退）`;
-        return instance;
-      } catch (error) {
-        lastError = error;
+    const create = async (id: string): Promise<Recognizer> => {
+      const descriptor = registry.get(id);
+      if (!descriptor) throw new Error(`没有可用的识别后端：${id}`);
+      return descriptor.create();
+    };
+
+    try {
+      const built = await buildRecognizer(create, preferred, verify);
+      detailNote.textContent = built.note;
+      return built.recognizer;
+    } catch (error) {
+      // 首选引擎起不来时，退回任何一个能用的后端
+      let lastError: unknown = error;
+      for (const descriptor of backends) {
+        if (descriptor.id === preferred.id) continue;
+        try {
+          const instance = await descriptor.create();
+          detailNote.textContent = `${descriptor.label}（回退）`;
+          return instance;
+        } catch (e) {
+          lastError = e;
+        }
       }
+      throw lastError instanceof Error ? lastError : new Error('没有可用的识别后端');
     }
-    throw lastError instanceof Error ? lastError : new Error('没有可用的识别后端');
   }
+
 
   function evaluateLine(line: RecognizedLine): LineOutcome {
     const lexemes = line.tokens.map((t) => ({ text: t.text, confidence: t.confidence }));
@@ -445,6 +471,10 @@ export function mount(root: HTMLElement): void {
     for (const btn of segmentMode.querySelectorAll<HTMLButtonElement>('button')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.mode === settings.renderMode));
     }
+    for (const btn of verifyToggle.querySelectorAll<HTMLButtonElement>('button')) {
+      const on = btn.dataset.verify === 'on';
+      btn.setAttribute('aria-pressed', String(settings.verifyWithVlm === on));
+    }
     backendList.replaceChildren();
     for (const d of registry.list()) {
       const item = document.createElement('button');
@@ -472,6 +502,17 @@ export function mount(root: HTMLElement): void {
       backendList.appendChild(item);
     }
   }
+
+  verifyToggle.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-verify]');
+    if (!btn) return;
+    settings.verifyWithVlm = btn.dataset.verify === 'on';
+    recognizer = null;
+    outcomeCache.clear();
+    saveSettings(settings);
+    renderSettings();
+    void recognize();
+  });
 
   segmentMode.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-mode]');
@@ -525,3 +566,7 @@ function formatElapsed(ms: number): string {
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
+
+
+
+

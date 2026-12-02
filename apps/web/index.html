@@ -38,6 +38,13 @@
           <div class="settings-label">识别引擎</div>
           <div class="backend-list" id="backend-list"></div>
         </div>
+        <div class="settings-row">
+          <div class="settings-label">本地模型复核</div>
+          <div class="segmented" id="verify-toggle" role="group" aria-label="本地模型复核">
+            <button type="button" data-verify="on">开</button>
+            <button type="button" data-verify="off">关</button>
+          </div>
+        </div>
         <p class="settings-foot">切换识别引擎会立即重新识别当前纸面。</p>
       </section>
 
@@ -58,3 +65,4 @@
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
+
