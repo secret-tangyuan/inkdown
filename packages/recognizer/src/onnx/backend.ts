@@ -1,4 +1,7 @@
 import type { Stroke } from '@inkmath/ink';
+import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
+import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
+import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
 import { rasterizeStrokes } from '../raster.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
@@ -8,7 +11,7 @@ export interface OnnxBackendOptions {
   modelUrl: string;
   /** 词表文件地址 */
   vocabUrl: string;
-  /** wasm 运行时所在目录 */
+  /** wasm 运行时所在目录（保留给自定义部署用） */
   wasmPath?: string;
 }
 
@@ -32,7 +35,7 @@ interface OrtModule {
     create(path: string, options?: Record<string, unknown>): Promise<OrtSession>;
   };
   Tensor: new (type: string, data: Float32Array, dims: number[]) => unknown;
-  env: { wasm: { wasmPaths?: string; numThreads?: number } };
+  env: { wasm: { wasmPaths?: string | { wasm: string; mjs: string }; numThreads?: number } };
 }
 
 /**
@@ -43,8 +46,9 @@ interface OrtModule {
  * 模型只负责"这是什么符号"，求值由 packages/core 完成。
  */
 export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): Promise<Recognizer> {
-  const ort = (await import('onnxruntime-web')) as unknown as OrtModule;
-  if (options.wasmPath) ort.env.wasm.wasmPaths = options.wasmPath;
+  // 运行时与 wasm 都走静态资源：放进 public 的 js 不允许被源码 import
+  const ort = (await import(/* @vite-ignore */ ortAssetUrl)) as unknown as OrtModule;
+  ort.env.wasm.wasmPaths = { wasm: wasmAssetUrl, mjs: mjsAssetUrl };
   ort.env.wasm.numThreads = 1;
 
   const vocab = await fetch(options.vocabUrl).then((r) => r.json() as Promise<Vocab>);

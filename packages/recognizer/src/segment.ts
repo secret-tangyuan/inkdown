@@ -6,20 +6,20 @@ import { pointsBox, type Box, type Stroke } from '@inkmath/ink';
  * 竖直方向上重叠、横向互相分离的笔画属于不同符号；
  * 同一符号的多笔画（如 4、横线、加号）在 x 上互相重叠，会被合并。
  */
-export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.35): Box[] {
+export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.18): Box[] {
   return groupStrokesByX(strokes, gapRatio).map((g) => pointsBox(g.flatMap((s) => s.points)));
 }
 
 /**
  * 与 clusterStrokesByX 相同的分组规则，但返回笔画本身。
  */
-export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.35): Stroke[][] {
+export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.18): Stroke[][] {
   if (strokes.length === 0) return [];
   const boxes = strokes.map((s) => ({ s, box: pointsBox(s.points) }));
   const sorted = boxes.slice().sort((a, b) => a.box.x - b.box.x);
 
   const medianHeight = median(sorted.map((b) => b.box.h));
-  const minGap = Math.max(6, medianHeight * gapRatio);
+  const minGap = Math.max(4, medianHeight * gapRatio);
 
   const groups: Stroke[][] = [];
   let current: Stroke[] = [];

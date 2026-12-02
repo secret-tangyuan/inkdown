@@ -97,7 +97,6 @@ export class InkCapture {
     }
 
     this.pointerMap.set(e.pointerId, source);
-    this.el.setPointerCapture?.(e.pointerId);
 
     const erasing = this.opts.isErasing?.() ?? false;
     if (erasing) {
@@ -111,6 +110,8 @@ export class InkCapture {
     this.active = { id: nextId(), source, points: [this.toPoint(e)] };
     this.activePointerId = e.pointerId;
     this.opts.onActiveStroke?.(this.active);
+    // 捕获可能失败（上一次还没释放），失败不影响笔迹记录
+    try { this.el.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
   };
 
   private onMove = (e: PointerEvent): void => {
@@ -132,7 +133,7 @@ export class InkCapture {
     this.active = null;
     this.activePointerId = null;
     this.pointerMap.delete(e.pointerId);
-    this.el.releasePointerCapture?.(e.pointerId);
+    try { this.el.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
 
     this.opts.onActiveStroke?.(null);
     if (finished.points.length < 2) return;

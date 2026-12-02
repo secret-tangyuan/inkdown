@@ -316,7 +316,8 @@ export function mount(root: HTMLElement): void {
         if (!live.has(key)) outcomeCache.delete(key);
       }
       draw();
-      renderDetails(rows);
+      // 结果写进缓存后要重新取一次行视图，否则拿到的还是没有结果的那份
+      renderDetails(computeRows());
     } finally {
       recognizing = false;
     }
