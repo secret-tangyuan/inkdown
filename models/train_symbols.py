@@ -15,6 +15,10 @@ INKML = '{http://www.w3.org/2003/InkML}'
 SIZE = 48
 PAD = 4
 
+# 竖线在算术里只能是数字 1；InkML 的 '1' 与 '|' 画法完全相同，
+# 孤立分类时无法区分，合并成一个类避免误伤。
+LABEL_ALIAS = {'|': '1'}
+
 
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'tools'))
@@ -81,6 +85,7 @@ def build_dataset(files, vocab, train):
         if not strokes or not groups:
             continue
         for lb, refs in groups:
+            lb = LABEL_ALIAS.get(lb, lb)
             if lb not in vocab:
                 continue
             valid = [r for r in refs if 0 <= r < len(strokes)]
@@ -129,6 +134,7 @@ def main():
         except Exception:
             continue
         for lb, _ in groups:
+            lb = LABEL_ALIAS.get(lb, lb)
             counts[lb] = counts.get(lb, 0) + 1
     labels = sorted([lb for lb, c in counts.items() if c >= 25])
     vocab = {lb: i for i, lb in enumerate(labels)}
