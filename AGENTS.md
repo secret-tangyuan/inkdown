@@ -12,9 +12,8 @@
 | --- | --- |
 | 算式解析 / 求值 / IR | `packages/core` |
 | 笔迹采集与渲染 | `packages/ink` |
-| 识别后端与分割 | `packages/recognizer` |
-| 模型训练 / 导出 / 评测 | `models/` |
-| 共享 UI 组件 | `packages/ui` |
+| 识别后端、分割与解码 | `packages/recognizer` |
+| 模型训练 / 导出 / 评测集 | `models/` |
 | Web / PWA 壳 | `apps/web` |
 | 桌面壳（Tauri） | `apps/desktop` |
 | 移动壳（Capacitor） | `apps/mobile` |
@@ -92,12 +91,38 @@
 - **DataLoader 在 Windows 上多进程会崩**：数据集含不可 pickle 的对象时用 `num_workers=0`。
 - **代理下单连接只有 0.2 MB/s**：所有大文件下载走 `tools/fastdl.py`（并发分段，可到 2~7 MB/s）。
 - **Gradle 走 dl.google.com 会被代理的 TLS 打断**（`bad_record_mac`）：仓库源换阿里云镜像。
+- **训练与推理的栅格化必须逐像素一致**：训练用 PIL 画硬边线段，
+  推理改用距离场加软阈值后笔画被撑粗一圈，同一个模型的符号准确率从 97.0% 掉到 84.2%。
+  现在两边都用同一套距离场画法（判定半径 0.75 像素、硬边），
+  改一端就要改另一端，`models/train_symbols.py` 与
+  `packages/recognizer/src/raster.ts` 是一对。
+- **分行不能按基线聚类**：等号的上横线与下横线基线相差近一个行高，
+  按基线会把它们拆到两行，整式随之切碎。改按"垂直间隙是否接近一个整字高"。
+- **零高度行会让渲染出的图像尺寸爆炸**：一行里只有水平笔画时高度为 0，
+  缩放系数趋于无穷，PNG 宽度能到几十亿像素，服务端直接返回 400。
+  渲染前必须对退化包围盒取下限。
+- **小数点要靠几何判定，不能只靠分类器**：点号裁剪归一化后与手写字母、
+  细长的 1 都很像，分类器常认错。用"相对整行字高很小、笔画又很少"判定，
+  实测召回 97%、误伤 1.4%。
+- **切分顺序只有一种**：先按垂直间隙分行，再在行内按 x 投影切符号。
+  反过来（先切符号再分行）会把上下两行里 x 范围相同的符号并成一个；
+  先按 x 切再分行则会把等号的两横线拆开。
+- **全局 DP 解码切分行会组合爆炸**：一行二十多个笔画单位时，
+  枚举所有切分组合实测要 73 秒一条。只能做局部修正：
+  几何切分打底，只对把握不大的段尝试合并或拆分。
 
 ## 测试
 
 - 单元测试：`packages/core`、`packages/recognizer`（vitest）
-- E2E：Playwright（复用系统 Chrome，不单独下载浏览器）
-- 识别精度：`models/eval_pipeline.py`（符号分类）、`models/eval_vlm_latex.py`（多模态转写）
+- E2E：Playwright（复用系统 Chrome，不单独下载浏览器），在 `apps/web/e2e`
+- 识别精度：
+  - `tools/audit_browser.mjs` —— 浏览器内跑真实识别链路，按引擎与数据集出报告
+  - `tools/audit_cascade.mjs` —— 对比"仅端侧符号模型"与"级联"
+  - `models/export_eval_data.py` —— 从 InkML 导出评测集
+
+评测集口径写在 `PLAN.md` 的「实测数据」一节，**改口径前先读那一节**：
+"横排四则运算"必须按 latex 判断，分式的分数线也标成 `-`，
+只看符号标签会把分式误判成减号。
 
 ## 提交
 
