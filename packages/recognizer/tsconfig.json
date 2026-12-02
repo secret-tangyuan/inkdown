@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "src",
+    "rootDir": ".",
     "types": []
   },
   "include": [
@@ -9,3 +9,4 @@
     "test/**/*"
   ]
 }
+
