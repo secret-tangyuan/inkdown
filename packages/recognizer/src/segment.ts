@@ -1,53 +1,58 @@
 import { pointsBox, type Box, type Stroke } from '@inkmath/ink';
 
 /**
- * 按 x 投影把笔画聚成符号。
+ * 把笔画切成符号。
  *
- * 竖直方向上重叠、横向互相分离的笔画属于不同符号；
- * 同一符号的多笔画（如 4、横线、加号）在 x 上互相重叠，会被合并。
+ * 做法是看 x 方向的墨迹投影：在完全没有墨的列段处断开。
+ * 比起比较包围盒，投影对笔画轻微交叠更稳，
+ * 而横向重叠的笔画（等号、分数线、四字）本来就在同一段里，不会被误切。
  */
-export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.18): Box[] {
-  return groupStrokesByX(strokes, gapRatio).map((g) => pointsBox(g.flatMap((s) => s.points)));
-}
-
-/**
- * 与 clusterStrokesByX 相同的分组规则，但返回笔画本身。
- */
-export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.18): Stroke[][] {
+export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): Stroke[][] {
   if (strokes.length === 0) return [];
-  const boxes = strokes.map((s) => ({ s, box: pointsBox(s.points) }));
-  const sorted = boxes.slice().sort((a, b) => a.box.x - b.box.x);
 
-  const medianHeight = median(sorted.map((b) => b.box.h));
+  const boxes = strokes.map((s) => pointsBox(s.points));
+  const heights = boxes.map((b) => b.h).sort((a, b) => a - b);
+  const medianHeight = heights[heights.length >> 1] ?? 0;
   const minGap = Math.max(4, medianHeight * gapRatio);
 
-  const groups: Stroke[][] = [];
-  let current: Stroke[] = [];
-  let currentBox: Box | null = null;
+  const minX = Math.min(...boxes.map((b) => b.x));
+  const maxX = Math.max(...boxes.map((b) => b.x + b.w));
+  const width = Math.max(1, Math.ceil(maxX - minX) + 2);
 
-  for (const { s, box } of sorted) {
-    if (!currentBox) {
-      current = [s];
-      currentBox = { ...box };
-      continue;
-    }
-    const currentRight = currentBox.x + currentBox.w;
-    if (box.x - currentRight <= minGap) {
-      const right = Math.max(currentRight, box.x + box.w);
-      const bottom = Math.max(currentBox.y + currentBox.h, box.y + box.h);
-      currentBox.x = Math.min(currentBox.x, box.x);
-      currentBox.y = Math.min(currentBox.y, box.y);
-      currentBox.w = right - currentBox.x;
-      currentBox.h = bottom - currentBox.y;
-      current.push(s);
-    } else {
-      groups.push(current);
-      current = [s];
-      currentBox = { ...box };
+  const filled = new Uint8Array(width);
+  for (const b of boxes) {
+    const from = Math.max(0, Math.floor(b.x - minX));
+    const to = Math.min(width, Math.ceil(b.x + b.w - minX));
+    for (let i = from; i < to; i++) filled[i] = 1;
+  }
+
+  const cuts: number[] = [];
+  let runStart = -1;
+  for (let i = 0; i < width; i++) {
+    if (filled[i] === 0) {
+      if (runStart < 0) runStart = i;
+    } else if (runStart >= 0) {
+      if (i - runStart >= minGap) cuts.push(runStart);
+      runStart = -1;
     }
   }
-  if (current.length) groups.push(current);
-  return groups;
+  if (runStart >= 0 && width - runStart >= minGap) cuts.push(runStart);
+
+  if (cuts.length === 0) return [strokes.slice()];
+
+  const groups: Stroke[][] = [];
+  for (let i = 0; i < strokes.length; i++) {
+    const centre = boxes[i]!.x + boxes[i]!.w / 2 - minX;
+    let segment = 0;
+    while (segment < cuts.length && centre >= cuts[segment]!) segment++;
+    (groups[segment] ??= []).push(strokes[i]!);
+  }
+  return groups.filter((g) => g.length > 0);
+}
+
+/** 与 groupStrokesByX 相同的切分，返回每段的包围盒。 */
+export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): Box[] {
+  return groupStrokesByX(strokes, gapRatio).map((g) => pointsBox(g.flatMap((s) => s.points)));
 }
 
 /**
@@ -87,20 +92,35 @@ export function clusterStrokesByRows(strokes: readonly Stroke[], toleranceRatio 
 export function groupStrokesByRows(strokes: readonly Stroke[], toleranceRatio = 0.6): Stroke[][] {
   if (strokes.length === 0) return [];
   const rows = clusterStrokesByRows(strokes, toleranceRatio);
+  const boxes = strokes.map((s) => pointsBox(s.points));
   const groups: Stroke[][] = rows.map(() => []);
+  const tolerance = Math.max(8, median(boxes.map((b) => b.h)) * toleranceRatio);
   for (const s of strokes) {
     const box = pointsBox(s.points);
+    // 按中心点落在哪一行来归属：完全水平或垂直的笔画面积为零，
+    // 用面积重叠判定会把它们整条丢掉
+    const centreY = box.y + box.h / 2;
     let best = -1;
-    let bestOv = 0;
+    let bestDist = Infinity;
     rows.forEach((row, i) => {
-      const ix = Math.max(0, Math.min(box.x + box.w, row.x + row.w) - Math.max(box.x, row.x));
-      const iy = Math.max(0, Math.min(box.y + box.h, row.y + row.h) - Math.max(box.y, row.y));
-      const inter = ix * iy;
-      const smaller = Math.min(box.w * box.h, row.w * row.h);
-      const ov = smaller === 0 ? 0 : inter / smaller;
-      if (ov > bestOv) { bestOv = ov; best = i; }
+      const dist = centreY < row.y
+        ? row.y - centreY
+        : centreY > row.y + row.h
+          ? centreY - (row.y + row.h)
+          : 0;
+      if (dist <= tolerance && dist < bestDist) { bestDist = dist; best = i; }
     });
-    if (best >= 0) groups[best]!.push(s);
+    if (best < 0) {
+      // 落在所有行之外时，退回到距离最近的一行
+      let nearest = 0;
+      let nearestDist = Infinity;
+      rows.forEach((row, i) => {
+        const dist = Math.abs(centreY - (row.y + row.h / 2));
+        if (dist < nearestDist) { nearestDist = dist; nearest = i; }
+      });
+      best = nearest;
+    }
+    groups[best]!.push(s);
   }
   return groups;
 }

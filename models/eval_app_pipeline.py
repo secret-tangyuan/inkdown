@@ -39,7 +39,8 @@ def rasterize(strokes, size=SIZE, pad=PAD):
     return np.asarray(img, np.float32) / 255.0
 
 
-def group_by_x(strokes, gap_ratio=GAP_RATIO):
+def group_by_x(strokes, gap_ratio=0.10):
+    """与 packages/recognizer/src/segment.ts 同一套投影切分。"""
     if not strokes:
         return []
     boxes = []
@@ -48,23 +49,41 @@ def group_by_x(strokes, gap_ratio=GAP_RATIO):
         xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
         boxes.append((min(xs), max(xs), min(ys), max(ys)))
     heights = sorted(b[3] - b[2] for b in boxes)
-    med = heights[len(heights) // 2] if heights else 0
-    min_gap = max(4.0, med * gap_ratio)
-    order = sorted(range(len(strokes)), key=lambda i: boxes[i][0])
-    groups, cur, cur_box = [], [], None
-    for i in order:
-        b = boxes[i]
-        if cur_box is None:
-            cur = [i]; cur_box = list(b); continue
-        if b[0] - cur_box[1] <= min_gap:
-            cur.append(i)
-            cur_box = [min(cur_box[0], b[0]), max(cur_box[1], b[1]),
-                       min(cur_box[2], b[2]), max(cur_box[3], b[3])]
-        else:
-            groups.append(cur); cur = [i]; cur_box = list(b)
-    if cur:
-        groups.append(cur)
-    return groups
+    med_h = heights[len(heights) // 2] if heights else 0
+    min_gap = max(4.0, med_h * gap_ratio)
+
+    min_x = min(b[0] for b in boxes)
+    max_x = max(b[1] for b in boxes)
+    width = max(1, int(max_x - min_x) + 2)
+    filled = [False] * width
+    for b in boxes:
+        for i in range(max(0, int(b[0] - min_x)), min(width, int(-(-(b[1] - min_x) // 1)))):
+            filled[i] = True
+
+    cuts = []
+    run = -1
+    for i in range(width):
+        if not filled[i]:
+            if run < 0:
+                run = i
+        elif run >= 0:
+            if i - run >= min_gap:
+                cuts.append(run)
+            run = -1
+    if run >= 0 and width - run >= min_gap:
+        cuts.append(run)
+
+    if not cuts:
+        return [list(range(len(strokes)))]
+
+    groups = {}
+    for i, b in enumerate(boxes):
+        centre = b[0] + (b[1] - b[0]) / 2 - min_x
+        seg = 0
+        while seg < len(cuts) and centre >= cuts[seg]:
+            seg += 1
+        groups.setdefault(seg, []).append(i)
+    return [groups[k] for k in sorted(groups)]
 
 
 def levenshtein(a, b):

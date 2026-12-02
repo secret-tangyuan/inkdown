@@ -76,14 +76,48 @@ test('清空按钮在纸面为空时不可用', async ({ page }) => {
   await expect(page.locator('#hint')).toBeVisible();
 });
 
-test('橡皮模式可以擦掉笔迹', async ({ page }) => {
+test('橡皮只擦掉覆盖到的部分，笔画其余部分保留', async ({ page }) => {
   await page.goto('/');
-  await drawOne(page, 120, 220);
+  await drawStroke(page, [[90, 240], [310, 240]]);
   await page.click('#btn-eraser');
   await expect(page.locator('#btn-eraser')).toHaveAttribute('aria-pressed', 'true');
-  // 从笔画所在位置横穿过去
-  await drawStroke(page, [[90, 243], [150, 243]]);
+
+  // 从中间横穿过去
+  await drawStroke(page, [[185, 240], [215, 240]]);
   await page.waitForTimeout(400);
-  await page.click('#btn-eraser');
-  await expect(page.locator('#hint')).toBeVisible();
+
+  const ink = await page.evaluate(() => {
+    const c = document.querySelector('#ink') as HTMLCanvasElement;
+    const ctx = c.getContext('2d')!;
+    const dpr = window.devicePixelRatio || 1;
+    const column = (x: number) => {
+      const d = ctx.getImageData(Math.round(x * dpr), 0, 1, c.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 10) n++;
+      return n;
+    };
+    // 取缺口内侧、远离橡皮光标的位置（光标停在擦除终点）
+    return { left: column(120), middle: column(190), right: column(280) };
+  });
+
+  expect(ink.left).toBeGreaterThan(0);
+  expect(ink.right).toBeGreaterThan(0);
+  expect(ink.middle).toBe(0);
+  // 笔画没有被整条删掉
+  await expect(page.locator('#hint')).toBeHidden();
+});
+
+test('完全水平或垂直的笔画也要显示出来', async ({ page }) => {
+  await page.goto('/');
+  // 水平线：包围盒高度为 0，用面积重叠判定会被整条丢掉
+  await drawStroke(page, [[90, 240], [310, 240]]);
+  await page.waitForTimeout(200);
+  const ink = await page.evaluate(() => {
+    const c = document.querySelector('#ink') as HTMLCanvasElement;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 10) n++;
+    return n;
+  });
+  expect(ink).toBeGreaterThan(100);
 });

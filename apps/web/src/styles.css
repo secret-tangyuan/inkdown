@@ -369,3 +369,63 @@ body {
   color: var(--ink-2);
   opacity: 0.8;
 }
+
+/* ---------- 识别状态 ---------- */
+.status-pill {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--print);
+  background: var(--tool-bg);
+  border: 1px solid rgba(47, 99, 216, 0.22);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+  animation: statusIn 0.16s ease-out;
+}
+
+.status-pill[data-state="error"] {
+  color: var(--danger);
+  border-color: rgba(192, 57, 43, 0.28);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: statusPulse 1.1s ease-in-out infinite;
+}
+
+.status-pill[data-state="done"] .status-dot { animation: none; }
+
+@keyframes statusPulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes statusIn {
+  from { opacity: 0; transform: translate(-50%, -4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-dot { animation: none; }
+  .status-pill { animation: none; }
+}
+
+.detail-timing {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-2);
+  opacity: 0.8;
+}

@@ -46,6 +46,8 @@ export function mount(root: HTMLElement): void {
   const sheet = root.querySelector<HTMLElement>('.sheet')!;
   const canvas = root.querySelector<HTMLCanvasElement>('#ink')!;
   const hint = root.querySelector<HTMLElement>('#hint')!;
+  const statusPill = root.querySelector<HTMLElement>('#status')!;
+  const statusText = root.querySelector<HTMLElement>('#status-text')!;
   const badge = root.querySelector<HTMLElement>('#input-badge')!;
   const detailPanel = root.querySelector<HTMLElement>('#detail-panel')!;
   const detailBody = root.querySelector<HTMLElement>('#detail-body')!;
@@ -70,6 +72,7 @@ export function mount(root: HTMLElement): void {
   let timer = 0;
   let recognizer: Recognizer | null = null;
   let recognizing = false;
+  let lastElapsed = 0;
 
   /**
    * 识别结果按"参与识别的笔画集合"缓存。
@@ -120,11 +123,16 @@ export function mount(root: HTMLElement): void {
     const rows: RowView[] = boxes.map((bbox) => ({ bbox, strokes: [], signature: '', outcome: undefined }));
     for (const s of strokes) {
       const b = strokeBounds(s);
+      // 按中心点的纵向位置归属：完全水平或垂直的笔画面积为零，
+      // 用面积重叠判定会让它们整条消失
+      const centreY = b.y + b.h / 2;
       let best = -1;
-      let bestOv = 0;
+      let bestDist = Infinity;
       rows.forEach((row, i) => {
-        const ov = overlap(b, row.bbox);
-        if (ov > bestOv) { bestOv = ov; best = i; }
+        const top = row.bbox.y;
+        const bottom = row.bbox.y + row.bbox.h;
+        const dist = centreY < top ? top - centreY : centreY > bottom ? centreY - bottom : 0;
+        if (dist < bestDist) { bestDist = dist; best = i; }
       });
       if (best >= 0) rows[best]!.strokes.push(s);
     }
@@ -204,7 +212,8 @@ export function mount(root: HTMLElement): void {
         }
       }
 
-      if (active) renderStrokes(ctx, [active]);
+      // 橡皮手势本身不落墨，只显示橡皮光标
+      if (active && !erasing) renderStrokes(ctx, [active]);
       if (erasing) drawEraserCursor();
     });
   }
@@ -297,11 +306,14 @@ export function mount(root: HTMLElement): void {
     if (strokes.length === 0) {
       outcomeCache.clear();
       detailBody.replaceChildren();
+      setStatus(null);
       draw();
       return;
     }
     if (recognizing) return;
     recognizing = true;
+    const started = performance.now();
+    setStatus('识别中');
     try {
       if (!recognizer) recognizer = await createRecognizer();
       const result = await recognizer.recognize(strokes);
@@ -318,8 +330,33 @@ export function mount(root: HTMLElement): void {
       draw();
       // 结果写进缓存后要重新取一次行视图，否则拿到的还是没有结果的那份
       renderDetails(computeRows());
+      const elapsed = performance.now() - started;
+      lastElapsed = elapsed;
+      setStatus(`识别完成 · ${formatElapsed(elapsed)}`, 'done');
+    } catch (error) {
+      const elapsed = performance.now() - started;
+      lastElapsed = elapsed;
+      setStatus(`识别失败 · ${formatElapsed(elapsed)}`, 'error');
+      console.error('识别失败', error);
     } finally {
       recognizing = false;
+    }
+  }
+
+  let statusTimer = 0;
+
+  function setStatus(text: string | null, state: 'busy' | 'done' | 'error' = 'busy'): void {
+    window.clearTimeout(statusTimer);
+    if (!text) {
+      statusPill.hidden = true;
+      return;
+    }
+    statusPill.hidden = false;
+    statusPill.dataset.state = state;
+    statusText.textContent = text;
+    if (state === 'done') {
+      // 完成提示保留一小会儿再淡出
+      statusTimer = window.setTimeout(() => { statusPill.hidden = true; }, 2200);
     }
   }
 
@@ -384,6 +421,11 @@ export function mount(root: HTMLElement): void {
         tokens.appendChild(chip);
       }
       item.appendChild(tokens);
+
+      const timing = document.createElement('div');
+      timing.className = 'detail-timing';
+      timing.textContent = `识别耗时 ${formatElapsed(lastElapsed)} · ${detailNote.textContent || '识别引擎'}`;
+      item.appendChild(timing);
 
       const bar = document.createElement('div');
       bar.className = o.minConfidence < LOW_CONFIDENCE ? 'detail-conf low' : 'detail-conf';
@@ -473,6 +515,11 @@ export function mount(root: HTMLElement): void {
   resize.observe(sheet);
 
   renderSettings();
+}
+
+/** 耗时显示：快于 10 毫秒用毫秒，更慢用秒。 */
+function formatElapsed(ms: number): string {
+  return ms < 10 ? `${ms.toFixed(0)}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
 function clamp(v: number, min: number, max: number): number {

@@ -1,5 +1,4 @@
 import type { BackendDescriptor, BackendRegistry } from './types.js';
-import { createMockRecognizer } from './mock.js';
 
 /**
  * 后端注册表。
@@ -32,13 +31,6 @@ const DESCRIPTORS: BackendDescriptor[] = [
         vocabUrl: '/models/symbols.vocab.json',
         wasmPath: '/ort/',
       })),
-  },
-  {
-    id: 'mock',
-    label: '模拟识别',
-    note: '不读像素，按笔画数估算结果',
-    available: true,
-    create: () => createMockRecognizer(),
   },
 ];
 

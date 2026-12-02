@@ -14,6 +14,8 @@ export interface InkCaptureOptions {
 }
 
 const DEFAULT_PALM_WINDOW_MS = 900;
+/** 橡皮半径（像素） */
+const ERASER_RADIUS = 14;
 
 let idSeq = 0;
 const nextId = () => `s${++idSeq}`;
@@ -156,22 +158,37 @@ export class InkCapture {
     };
   }
 
-  /** 擦除：删掉与橡皮轨迹相交的笔画。 */
+  /**
+   * 擦除：只去掉橡皮覆盖到的部分，笔画其余部分保留。
+   *
+   * 做法是把笔画按到橡皮中心的距离切成若干段，
+   * 被覆盖的段丢弃，剩下的段各自成为新笔画。
+   */
   private eraseAt(point: Point): void {
-    const radius = 14;
+    const radius = ERASER_RADIUS;
     const keep: Stroke[] = [];
-    const removed: Stroke[] = [];
+    let touched = false;
+
     for (const s of this.strokes) {
-      if (this.strokeHits(s, point, radius)) removed.push(s);
-      else keep.push(s);
+      if (!this.strokeTouches(s, point, radius)) {
+        keep.push(s);
+        continue;
+      }
+      const parts = splitOutsideRadius(s.points, point, radius);
+      if (parts.length === 0) {
+        touched = true;
+        continue;
+      }
+      touched = true;
+      for (const pts of parts) keep.push({ ...s, id: nextId(), points: pts });
     }
-    if (removed.length === 0) return;
+
+    if (!touched) return;
     this.strokes = keep;
-    this.opts.onErase?.(removed);
     this.emitChange();
   }
 
-  private strokeHits(stroke: Stroke, point: Point, radius: number): boolean {
+  private strokeTouches(stroke: Stroke, point: Point, radius: number): boolean {
     for (let i = 1; i < stroke.points.length; i++) {
       const a = stroke.points[i - 1]!;
       const b = stroke.points[i]!;
@@ -189,4 +206,46 @@ export class InkCapture {
   get bounds(): ReturnType<typeof strokesBox> {
     return strokesBox(this.strokes);
   }
+}
+
+/**
+ * 把笔画按"到橡皮中心的距离"切成若干段，只保留半径之外的连续段。
+ *
+ * 先沿笔画加密采样：实际输入的采样点可能相隔几十像素，
+ * 橡皮半径落在两点之间时按点删除会完全失效。
+ */
+export function splitOutsideRadius(
+  points: readonly Point[],
+  center: Point,
+  radius: number,
+  spacing = 2,
+): Point[][] {
+  if (points.length === 0) return [];
+
+  const dense: Point[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i]!;
+    dense.push(a);
+    const b = points[i + 1];
+    if (!b) continue;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const steps = Math.max(1, Math.ceil(len / spacing));
+    for (let k = 1; k < steps; k++) {
+      const t = k / steps;
+      dense.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, p: a.p, t: a.t });
+    }
+  }
+
+  const parts: Point[][] = [];
+  let current: Point[] = [];
+  for (const p of dense) {
+    if (Math.hypot(p.x - center.x, p.y - center.y) <= radius) {
+      if (current.length) parts.push(current);
+      current = [];
+    } else {
+      current.push(p);
+    }
+  }
+  if (current.length) parts.push(current);
+  return parts;
 }
