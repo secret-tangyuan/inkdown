@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clusterStrokesByRows, clusterStrokesByX } from '../src/index.js';
+import { groupStrokesByRows, groupStrokesByX } from '../src/index.js';
 import type { Stroke } from '@inkmath/ink';
 
 const stroke = (id: string, x0: number, y0: number, x1: number, y1: number): Stroke => ({
@@ -11,38 +11,105 @@ const stroke = (id: string, x0: number, y0: number, x1: number, y1: number): Str
   ],
 });
 
-describe('按 x 投影分符号', () => {
+describe('按 x 投影切符号', () => {
   it('横向分开的笔画是不同符号', () => {
-    const clusters = clusterStrokesByX([
-      stroke('a', 10, 10, 30, 60),
-      stroke('b', 90, 10, 110, 60),
+    const groups = groupStrokesByX([
+      stroke('a', 0, 0, 20, 60),
+      stroke('b', 90, 0, 110, 60),
     ]);
-    expect(clusters).toHaveLength(2);
+    expect(groups).toHaveLength(2);
   });
 
-  it('横向重叠的笔画属于同一符号', () => {
-    const clusters = clusterStrokesByX([
-      stroke('a', 10, 10, 40, 20),
-      stroke('b', 20, 50, 45, 60),
+  it('等号的两条横线不会被拆开', () => {
+    // 两条横线 x 范围完全相同，只是上下分开
+    const groups = groupStrokesByX([
+      stroke('top', 0, 0, 40, 0),
+      stroke('bottom', 0, 30, 40, 30),
     ]);
-    expect(clusters).toHaveLength(1);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveLength(2);
+  });
+
+  it('相交的笔画属于同一个符号', () => {
+    // 加号：横竖相交
+    const groups = groupStrokesByX([
+      stroke('h', 0, 30, 40, 30),
+      stroke('v', 20, 0, 20, 60),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveLength(2);
+  });
+
+  it('空笔画列表返回空', () => {
+    expect(groupStrokesByX([])).toEqual([]);
+  });
+
+  it('只有一个笔画时返回一段', () => {
+    const groups = groupStrokesByX([stroke('a', 0, 0, 20, 60)]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveLength(1);
+  });
+
+  it('段内按 x 从左到右排列', () => {
+    // 笔画传入顺序与 x 顺序相反，结果仍应按 x 排好
+    const groups = groupStrokesByX([
+      stroke('right', 100, 0, 120, 60),
+      stroke('left', 0, 0, 20, 60),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]![0]!.id).toBe('left');
+    expect(groups[1]![0]!.id).toBe('right');
   });
 });
 
 describe('按纵向位置分行', () => {
   it('上下分开的笔画是不同行', () => {
-    const rows = clusterStrokesByRows([
-      stroke('a', 10, 10, 40, 40),
-      stroke('b', 10, 200, 40, 230),
+    const rows = groupStrokesByRows([
+      stroke('a', 0, 0, 20, 40),
+      stroke('b', 0, 200, 20, 240),
     ]);
     expect(rows).toHaveLength(2);
   });
 
   it('同一行的笔画合并', () => {
-    const rows = clusterStrokesByRows([
-      stroke('a', 10, 10, 40, 40),
-      stroke('b', 80, 12, 120, 42),
+    const rows = groupStrokesByRows([
+      stroke('a', 0, 0, 20, 40),
+      stroke('b', 80, 5, 100, 45),
     ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveLength(2);
+  });
+
+  it('等号的两条横线与相邻数字在同一行', () => {
+    // 真实算式里等号总与数字同写，字高由数字给出，
+    // 等号的两横线虽然在垂直上分开，仍属同一行
+    const rows = groupStrokesByRows([
+      stroke('one', 0, 0, 8, 100),
+      stroke('eqTop', 30, 40, 70, 40),
+      stroke('eqBottom', 30, 56, 70, 56),
+      stroke('two', 100, 0, 120, 100),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveLength(4);
+  });
+
+  it('减号与它左右的数字在同一行', () => {
+    // 减号落在数字的字高中线处，垂直上有间隙但仍属同一行
+    const rows = groupStrokesByRows([
+      stroke('left', 0, 0, 10, 100),
+      stroke('minus', 30, 45, 70, 47),
+      stroke('right', 90, 0, 100, 100),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveLength(3);
+  });
+
+  it('空笔画列表返回空', () => {
+    expect(groupStrokesByRows([])).toEqual([]);
+  });
+
+  it('单条笔画返回一行', () => {
+    const rows = groupStrokesByRows([stroke('a', 0, 0, 20, 40)]);
     expect(rows).toHaveLength(1);
   });
 });
