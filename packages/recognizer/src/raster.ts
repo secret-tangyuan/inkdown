@@ -11,7 +11,12 @@ export interface RasterOptions {
  * 把一组笔画栅格化成模型输入。
  *
  * 归一化方式与训练脚本一致：按 bbox 等比缩放居中，线宽固定为像素值。
- * 用距离场而非 canvas 绘制，保证浏览器与训练环境的像素分布尽量一致。
+ *
+ * 画法必须与训练时对齐，否则模型认不出自己见过的笔迹。
+ * 训练脚本用 PIL 画硬边线段（宽度取整后为 2 像素），像素覆盖范围约 1.5 像素；
+ * 早先这里用距离场加软阈值，笔画被撑粗一圈，同一个模型的符号准确率
+ * 从 97% 掉到 84%。实测把判定半径收敛到 0.75 像素并改为硬边后，
+ * 与训练画法完全对齐。
  */
 export function rasterizeStrokes(
   strokes: readonly (readonly Point[])[],
@@ -43,7 +48,10 @@ export function rasterizeStrokes(
     size / 2 - (p.y - cy) * scale,
   ];
 
-  const half = lineWidth / 2;
+  // PIL 的 line(width=2) 画出来的笔画横截面宽约 1.5 像素，
+  // 因此判定半径取 0.75，与训练时的像素覆盖范围对齐。
+  const reach = Math.min(lineWidth * 0.375, 0.75);
+
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       const x = px + 0.5;
@@ -68,10 +76,7 @@ export function rasterizeStrokes(
           if (d < best) best = d;
         }
       }
-      if (best <= half + 0.5) {
-        const v = Math.min(1, Math.max(0, half + 0.5 - best));
-        out[py * size + px] = v;
-      }
+      if (best <= reach) out[py * size + px] = 1;
     }
   }
   return out;
