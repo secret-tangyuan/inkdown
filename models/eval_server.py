@@ -16,6 +16,30 @@ def norm(t):
     return t.strip()
 
 
+def levenshtein(a, b):
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def similarity(a, b):
+    """字符级相似度：1 - 编辑距离 / 较长的那个长度"""
+    if not a and not b:
+        return 1.0
+    m = max(len(a), len(b))
+    return 1.0 - levenshtein(a, b) / m
+
+
 def ask(endpoint, path, timeout=300):
     b64 = base64.b64encode(open(path, 'rb').read()).decode()
     body = {'messages': [{'role': 'user', 'content': [
@@ -32,7 +56,7 @@ def ask(endpoint, path, timeout=300):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('--endpoint', default='http://127.0.0.1:8098/v1/chat/completions')
+    ap.add_argument('--endpoint', default='http://127.0.0.1:8099/v1/chat/completions')
     ap.add_argument('--data', default='data/expr/arith-holdout.vlm.jsonl')
     ap.add_argument('--limit', type=int, default=80)
     ap.add_argument('--max-len', type=int, default=0, help='只评测长度不超过该值的短式子')
@@ -42,14 +66,18 @@ if __name__ == '__main__':
         rows = [r for r in rows if len(r['latex']) <= a.max_len]
     rows = rows[:a.limit]
     ok = 0
+    sim = 0.0
     t0 = time.time()
     shown = 0
     for r in rows:
-        got = ask(a.endpoint, r['image'])
-        if norm(got) == norm(r['latex']):
+        got = norm(ask(a.endpoint, r['image']))
+        want = norm(r['latex'])
+        sim += similarity(got, want)
+        if got == want:
             ok += 1
         elif shown < 12:
             shown += 1
-            print(f'  真: {r["latex"]}\n  猜: {norm(got)}')
+            print(f'  真: {r["latex"]}\n  猜: {got}')
     n = len(rows)
-    print(f'转写准确率: {ok}/{n} = {ok/max(n,1):.4f}  平均每条 {(time.time()-t0)/max(n,1):.2f}s')
+    print(f'整式完全正确: {ok}/{n} = {ok/max(n,1):.4f}')
+    print(f'字符级相似度均值: {sim/max(n,1):.4f}  平均每条 {(time.time()-t0)/max(n,1):.2f}s')

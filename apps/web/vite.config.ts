@@ -23,16 +23,8 @@ function copyAssets(): Plugin {
         }
       }
 
-      const ortSrc = join(repoRoot, 'node_modules', 'onnxruntime-web', 'dist');
-      const ortDst = join(publicDir, 'ort');
-      mkdirSync(ortDst, { recursive: true });
-      // 只拷���运行时真正用到的两个文件，其余变体加起来有 100MB
-      if (existsSync(ortSrc)) {
-        for (const name of ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']) {
-          const src = join(ortSrc, name);
-          if (existsSync(src)) cpSync(src, join(ortDst, name));
-        }
-      }
+      // onnxruntime 运行时随包发布在 packages/recognizer/assets/ort，
+      // 这里不再重复拷贝
     },
   };
 }
