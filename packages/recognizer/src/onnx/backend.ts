@@ -1,8 +1,10 @@
 import type { Stroke } from '@inkmath/ink';
+import { lex, parse } from '@inkmath/core';
 import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
+import { refineSegments, type Segment, type SymbolClassifier } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
@@ -13,6 +15,14 @@ export interface OnnxBackendOptions {
   vocabUrl: string;
   /** wasm 运行时所在目录（保留给自定义部署用） */
   wasmPath?: string;
+  /**
+   * 是否用分类器辅助切分。
+   *
+   * 纯几何切分在密集手写上会出错：同一个符号的各笔画可能相距很远
+   * （乘号的两笔），而相邻的符号也可能挨得很近。
+   * 打开后由分类器在候选切分之间做选择，准确率明显更高。
+   */
+  refineSegmentation?: boolean;
 }
 
 interface Vocab {
@@ -54,6 +64,14 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
   const vocab = await fetch(options.vocabUrl).then((r) => r.json() as Promise<Vocab>);
   const session = await ort.InferenceSession.create(options.modelUrl);
 
+  const classify: SymbolClassifier = async (strokes) => {
+    const data = rasterizeStrokes(strokes.map((s) => s.points), { size: vocab.size, pad: vocab.pad });
+    const tensor = new ort.Tensor('float32', data, [1, 1, vocab.size, vocab.size]);
+    const out = await session.run({ input: tensor });
+    const logits = out.logits?.data ?? out[Object.keys(out)[0]!]!.data;
+    return pickLabel(Array.from(logits), vocab.labels);
+  };
+
   return {
     async recognize(strokes: readonly Stroke[]): Promise<{ lines: RecognizedLine[] }> {
       const lines: RecognizedLine[] = [];
@@ -61,18 +79,15 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
 
       for (const rowStrokes of rows) {
         if (rowStrokes.length === 0) continue;
-        const symbols = groupStrokesByX(rowStrokes);
-        const tokens: RecognizedToken[] = [];
-
-        for (const symbol of symbols) {
-          const points = symbol.map((s) => s.points);
-          const data = rasterizeStrokes(points, { size: vocab.size, pad: vocab.pad });
-          const tensor = new ort.Tensor('float32', data, [1, 1, vocab.size, vocab.size]);
-          const out = await session.run({ input: tensor });
-          const logits = out.logits?.data ?? out[Object.keys(out)[0]!]!.data;
-          const { label, confidence } = pickLabel(Array.from(logits), vocab.labels);
-          tokens.push({ text: label, confidence, bbox: bboxOf(points) });
-        }
+        const base = geometricSegments(rowStrokes);
+        const results = options.refineSegmentation === false
+          ? await Promise.all(base.map(async (segment) => ({ segment, guess: await classify(segment.strokes) })))
+          : await refineSegments(base, classify, isValidExpression, charHeightOf(rowStrokes));
+        const tokens: RecognizedToken[] = results.map(({ segment, guess }) => ({
+          text: guess.label,
+          confidence: guess.confidence,
+          bbox: segment.box,
+        }));
 
         if (tokens.length === 0) continue;
         lines.push({ id: `row-${lines.length}`, tokens, bbox: bboxOf(rowStrokes.map((s) => s.points)) });
@@ -80,6 +95,40 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
       return { lines };
     },
   };
+}
+
+/**
+ * 一串符号能否拼成合法算式。
+ *
+ * 用它给切分候选打分：只有拼得通的切法才是对的，
+ * 这一点比单纯的分类置信度可靠得多。
+ */
+function isValidExpression(tokens: readonly string[]): boolean {
+  if (tokens.length === 0) return false;
+  const lexed = lex(tokens.map((text) => ({ text, confidence: 1 })));
+  if (!lexed.ok) return false;
+  return parse(lexed.value).ok;
+}
+
+/** 同行正文字高，用中位数抗离群。 */
+function charHeightOf(strokes: readonly Stroke[]): number {
+  const heights = strokes
+    .map((s) => {
+      const ys = s.points.map((p) => p.y);
+      return ys.length ? Math.max(...ys) - Math.min(...ys) : 0;
+    })
+    .filter((h) => h > 0)
+    .sort((a, b) => a - b);
+  if (heights.length === 0) return 0;
+  return heights[Math.floor(heights.length / 2)]!;
+}
+
+/** 纯几何切分。 */
+function geometricSegments(rowStrokes: readonly Stroke[]): Segment[] {
+  return groupStrokesByX(rowStrokes).map((strokes) => ({
+    strokes,
+    box: bboxOf(strokes.map((s) => s.points)),
+  }));
 }
 
 function pickLabel(logits: number[], labels: string[]): { label: string; confidence: number } {
@@ -104,3 +153,4 @@ function bboxOf(strokes: readonly (readonly { x: number; y: number }[])[]): { x:
   }
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
+

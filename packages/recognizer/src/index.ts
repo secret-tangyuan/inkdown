@@ -1,4 +1,8 @@
 export * from './types.js';
 export * from './segment.js';
 export * from './backends/index.js';
+export * from './decode.js';
+export * from './cascade.js';
 export type { BackendDescriptor, BackendRegistry } from './backends/types.js';
+
+
