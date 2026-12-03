@@ -1,4 +1,4 @@
-import type { Stroke } from '@inkmath/ink';
+import { referenceHeight, type Stroke } from '@inkmath/ink';
 import { groupStrokesByRows } from '../segment.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
@@ -13,6 +13,13 @@ export interface VlmBackendOptions {
   renderHeight?: number;
   /** 行图最大宽度，防止超长行生成超大图片 */
   maxRenderWidth?: number;
+  /**
+   * 行图的笔画粗细（像素）。
+   *
+   * 触摸屏手写出来的笔画通常很细，缩放到模型熟悉的尺寸后形状就糊了，
+   * 交叉笔画尤其容易认不出来。调粗一档能明显提升识别率。
+   */
+  strokeWidth?: number;
 }
 
 const DEFAULT_PROMPT =
@@ -40,7 +47,7 @@ export async function createVlmRecognizer(options: VlmBackendOptions): Promise<R
 
       for (const rowStrokes of rows) {
         if (rowStrokes.length === 0) continue;
-        const image = renderRow(rowStrokes, height, maxWidth);
+        const image = renderRow(rowStrokes, height, maxWidth, options.strokeWidth);
         const text = await askModel(options, prompt, image);
         const tokens = tokenize(text);
         if (tokens.length === 0) continue;
@@ -98,7 +105,12 @@ async function askEndpoint(endpoint: string, prompt: string, imageDataUrl: strin
  * 否则微调出来的模型认不出自己见过的笔迹。
  * 训练用的渲染器是 tools/inkml_dataset.py 里的 render()。
  */
-function renderRow(strokes: readonly Stroke[], height: number, maxWidth: number): string {
+export function renderRow(
+  strokes: readonly Stroke[],
+  height: number,
+  maxWidth: number,
+  strokeWidth?: number,
+): string {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
 
@@ -116,20 +128,26 @@ function renderRow(strokes: readonly Stroke[], height: number, maxWidth: number)
 
   const pad = Math.max(1, Math.round(height * 0.05));
   const scale = (height - 2 * pad) / h;
+  // 参考字高取笔画高度的上界，与画布渲染用同一套口径
+  const reference = referenceHeight(strokes);
   const width = Math.max(16, Math.min(maxWidth, Math.round(w * scale) + 2 * pad));
-  const lineWidth = Math.max(1.6, height * 0.028);
+  // 行图是原笔迹的缩放版，笔宽要跟着缩放，否则粗细关系就丢了
+  const fallbackWidth = strokeWidth ?? Math.max(1.6, height * 0.028);
 
   canvas.width = width;
   canvas.height = height;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
   ctx.strokeStyle = '#000000';
-  ctx.lineWidth = lineWidth;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
   for (const s of strokes) {
     if (s.points.length === 0) continue;
+    // 笔画记的是相对字高的比例，换算成行图像素；
+    // 没有比例信息就用统一的默认粗细
+    const lineWidth = s.r ? Math.max(1.2, reference * s.r * scale) : fallbackWidth;
+    ctx.lineWidth = lineWidth;
     ctx.beginPath();
     s.points.forEach((p, i) => {
       const x = pad + (p.x - minX) * ((width - 2 * pad) / w);
@@ -152,8 +170,32 @@ function renderRow(strokes: readonly Stroke[], height: number, maxWidth: number)
   return canvas.toDataURL('image/png');
 }
 
+/**
+ * LaTeX 命令到内部记号的映射。
+ *
+ * 键里必须写成双反斜杠：单反斜杠的 \t 是制表符、\! 是叹号，
+ * 写单反斜杠会让这些命令永远匹配不上模型输出——
+ * 乘号就是这样被整条丢掉的。
+ */
+const SYMBOL_MAP: Record<string, string> = {
+  '\\times': 'x',
+  '\\div': '/',
+  '\\cdot': 'x',
+  '\\cdotp': 'x',
+  '\\pm': '+',
+  '\\ast': 'x',
+  '\\left': '',
+  '\\right': '',
+  '\\!': '',
+  '\\,': '',
+  '\\;': '',
+  '\\ ': '',
+  '\\{': '(',
+  '\\}': ')',
+};
+
 /** 把模型返回的 LaTeX 切成符号序列。 */
-function tokenize(text: string): RecognizedToken[] {
+export function tokenize(text: string): RecognizedToken[] {
   const cleaned = text
     .replace(/```[a-z]*|```/g, '')
     .replace(/\\\s*/g, '\\')
@@ -168,16 +210,11 @@ function tokenize(text: string): RecognizedToken[] {
   for (const part of parts) {
     const symbol = toSymbol(part);
     if (!symbol) continue;
-    tokens.push({ text: symbol, confidence: 0.9, bbox: { x: 0, y: 0, w: 0, h: 0 } });
+    // 模型不给置信度，留空比编一个数字诚实
+    tokens.push({ text: symbol, bbox: { x: 0, y: 0, w: 0, h: 0 } });
   }
   return tokens;
 }
-
-const SYMBOL_MAP: Record<string, string> = {
-  '\times': 'x', '\div': '/', '\cdot': 'x', '\cdotp': 'x',
-  '\left': '', '\right': '', '\!': '', '\,': '', '\;': '', '\ ': '',
-  '\{': '(', '\}': ')',
-};
 
 function toSymbol(part: string): string {
   if (SYMBOL_MAP[part] !== undefined) return SYMBOL_MAP[part];

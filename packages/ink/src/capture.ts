@@ -3,6 +3,14 @@ import type { InputSource, Point, Stroke } from './types.js';
 
 export interface InkCaptureOptions {
   onChange?: (strokes: Stroke[]) => void;
+  /**
+   * 当前笔宽相对字高的比例。
+   *
+   * 存比例而不是绝对像素：识别端会按包围盒归一化，
+   * 只有比例才是各端一致的口径——用绝对像素的话，
+   * 同一档在手机上写小字、桌面上写大字，归一化后的粗细会差一截。
+   */
+  strokeRatio?: () => number;
   /** 正在书写的笔画发生变化时回调，用于实时呈现笔迹 */
   onActiveStroke?: (stroke: Stroke | null) => void;
   onStrokeEnd?: (stroke: Stroke) => void;
@@ -27,8 +35,22 @@ const nextId = () => `s${++idSeq}`;
  */
 export class InkCapture {
   private strokes: Stroke[] = [];
+  /**
+   * 撤销栈，存的是每次改动前的笔画集合。
+   *
+   * 只存最后一笔是不够的：擦除会把一笔切成几段，
+   * 清空更是抹掉全部笔迹，两者都得能退回去。
+   */
+  private history: Stroke[][] = [];
   private active: Stroke | null = null;
   private activePointerId: number | null = null;
+  /**
+   * 一次擦除手势只算一步撤销。
+   *
+   * 手势过程中每移动一点都可能切一次笔画，
+   * 每次都进撤销栈的话，撤销一次只退回到上一个采样点。
+   */
+  private eraseSnapshotTaken = false;
   private lastPenAt = -Infinity;
   private pointerMap = new Map<number, InputSource>();
 
@@ -55,20 +77,35 @@ export class InkCapture {
     return this.strokes;
   }
 
+  /** 撤销上一步改动，没有可撤销的返回 false。 */
   undo(): boolean {
-    if (this.strokes.length === 0) return false;
-    this.strokes.pop();
+    const previous = this.history.pop();
+    if (!previous) return false;
+    this.strokes = previous;
     this.emitChange();
     return true;
   }
 
+  /** 是否还有可撤销的操作。 */
+  get canUndo(): boolean {
+    return this.history.length > 0;
+  }
+
+  /** 清空纸面。清空本身也可以撤销。 */
   clear(): void {
+    if (this.strokes.length === 0) return;
+    this.history.push([...this.strokes]);
     this.strokes = [];
     this.emitChange();
   }
 
   private emitChange(): void {
     this.opts.onChange?.([...this.strokes]);
+  }
+
+  /** 记录一次改动前的状态，供撤销使用。 */
+  private snapshot(): void {
+    this.history.push([...this.strokes]);
   }
 
   private sourceOf(e: PointerEvent): InputSource {
@@ -101,15 +138,18 @@ export class InkCapture {
     this.pointerMap.set(e.pointerId, source);
 
     const erasing = this.opts.isErasing?.() ?? false;
+    const ratio = this.penRatio();
+
     if (erasing) {
-      this.active = { id: nextId(), source, points: [this.toPoint(e)] };
+      this.active = { id: nextId(), source, points: [this.toPoint(e)], r: ratio };
       this.activePointerId = e.pointerId;
+      this.eraseSnapshotTaken = false;
       this.opts.onActiveStroke?.(this.active);
       this.eraseAt(this.active.points[0]!);
       return;
     }
 
-    this.active = { id: nextId(), source, points: [this.toPoint(e)] };
+    this.active = { id: nextId(), source, points: [this.toPoint(e)], r: ratio };
     this.activePointerId = e.pointerId;
     this.opts.onActiveStroke?.(this.active);
     // 捕获可能失败（上一次还没释放），失败不影响笔迹记录
@@ -135,16 +175,28 @@ export class InkCapture {
     this.active = null;
     this.activePointerId = null;
     this.pointerMap.delete(e.pointerId);
+    this.eraseSnapshotTaken = false;
     try { this.el.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
 
     this.opts.onActiveStroke?.(null);
     if (finished.points.length < 2) return;
     if (this.opts.isErasing?.()) return;
 
+    this.snapshot();
     this.strokes.push(finished);
     this.emitChange();
     this.opts.onStrokeEnd?.(finished);
   };
+
+  /**
+   * 当前笔迹粗细比例。
+   *
+   * 只记比例，渲染时再按纸面的字高换算成像素：
+   * 落笔时还不知道整行有多高，先记比例才不会让同一行粗细不一。
+   */
+  private penRatio(): number | undefined {
+    return this.opts.strokeRatio?.();
+  }
 
   private toPoint(e: PointerEvent): Point {
     const rect = this.el.getBoundingClientRect();
@@ -184,6 +236,10 @@ export class InkCapture {
     }
 
     if (!touched) return;
+    if (!this.eraseSnapshotTaken) {
+      this.snapshot();
+      this.eraseSnapshotTaken = true;
+    }
     this.strokes = keep;
     this.emitChange();
   }
@@ -262,4 +318,3 @@ export function splitOutsideRadius(
   if (current.length) parts.push(current);
   return parts;
 }
-

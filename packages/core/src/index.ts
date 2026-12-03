@@ -4,6 +4,7 @@ export * from './lex.js';
 export * from './parse.js';
 export * from './evaluate.js';
 export * from './format.js';
+export * from './explain.js';
 export * from './geometry.js';
 export * from './functions.js';
 export * from './semantic.js';
