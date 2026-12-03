@@ -11,10 +11,6 @@
       <header class="topbar">
         <span class="brand">InkMath</span>
         <span class="input-badge" id="input-badge" hidden></span>
-        <div class="topbar-actions">
-          <button class="ghost-btn" id="btn-detail" type="button" aria-pressed="false">识别详情</button>
-          <button class="icon-btn" id="btn-settings" type="button" aria-label="设置" title="设置"></button>
-        </div>
       </header>
 
       <main class="sheet" id="sheet">
@@ -27,42 +23,92 @@
       </main>
 
       <section class="settings-panel" id="settings-panel" hidden>
-        <div class="settings-row">
-          <div class="settings-label">识别后处理</div>
-          <div class="segmented" id="segment-mode" role="group" aria-label="识别后处理">
-            <button type="button" data-mode="replace">覆盖原位</button>
-            <button type="button" data-mode="keep">保留笔迹</button>
-          </div>
-        </div>
-        <div class="settings-row">
-          <div class="settings-label">识别引擎</div>
-          <div class="backend-list" id="backend-list"></div>
-        </div>
-        <div class="settings-row">
-          <div class="settings-label">本地模型复核</div>
-          <div class="segmented" id="verify-toggle" role="group" aria-label="本地模型复核">
-            <button type="button" data-verify="on">开</button>
-            <button type="button" data-verify="off">关</button>
-          </div>
-        </div>
-        <p class="settings-foot">切换识别引擎会立即重新识别当前纸面。</p>
-      </section>
+        <header class="settings-head">
+          <span class="settings-title">设置</span>
+          <button class="settings-close" id="btn-settings-close" type="button" aria-label="关闭设置"></button>
+        </header>
 
-      <aside class="detail-panel" id="detail-panel" hidden>
-        <div class="detail-head">
-          <strong>识别详情</strong>
-          <span class="detail-note" id="detail-note"></span>
+        <div class="settings-group">
+          <span class="group-icon" id="icon-recog"></span>
+          <div class="group-body">
+            <div class="group-title">识别</div>
+            <div class="settings-row">
+              <span class="row-label">引擎</span>
+              <div class="backend-list" id="backend-list"></div>
+            </div>
+            <div class="settings-row">
+              <span class="row-label">复核</span>
+              <div class="segmented" id="verify-toggle" role="group" aria-label="本地模型复核">
+                <button type="button" data-verify="on">开</button>
+                <button type="button" data-verify="off">关</button>
+              </div>
+            </div>
+            <p class="group-note" id="detail-note"></p>
+          </div>
         </div>
-        <div class="detail-body" id="detail-body"></div>
-      </aside>
+
+        <div class="settings-group">
+          <span class="group-icon" id="icon-write"></span>
+          <div class="group-body">
+            <div class="group-title">书写</div>
+            <div class="settings-row">
+              <span class="row-label">粗细</span>
+              <div class="pen-weights" id="pen-weight" data-pen-weights role="group" aria-label="笔迹粗细"></div>
+            </div>
+            <div class="settings-row">
+              <span class="row-label">颜色</span>
+              <div class="swatches" id="pen-colors" data-pen-colors role="group" aria-label="笔迹颜色"></div>
+            </div>
+            <div class="settings-row">
+              <span class="row-label">规整</span>
+              <div class="segmented" id="segment-mode" role="group" aria-label="识别后处理">
+                <button type="button" data-mode="replace">覆盖原位</button>
+                <button type="button" data-mode="keep">保留笔迹</button>
+              </div>
+            </div>
+            <p class="group-note">笔画粗一点更容易被识别</p>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <span class="group-icon" id="icon-dock"></span>
+          <div class="group-body">
+            <div class="group-title">工具条</div>
+            <div class="dock-picker" id="dock-picker"></div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <span class="group-icon" id="icon-detail"></span>
+          <div class="group-body">
+            <div class="group-title">识别详情</div>
+            <div class="detail-body" id="detail-body"></div>
+          </div>
+        </div>
+      </section>
 
       <div class="toolbar" id="toolbar">
         <button class="tool" id="btn-undo" type="button" aria-label="撤销" title="撤销"></button>
         <button class="tool" id="btn-eraser" type="button" aria-label="橡皮" aria-pressed="false" title="橡皮"></button>
-        <button class="tool" id="btn-clear" type="button" aria-label="清空" title="清空"></button>
+        <button class="tool" id="btn-pen" type="button" aria-label="笔" aria-expanded="false" title="笔"></button>
+        <span class="tool-sep" id="tool-sep" aria-hidden="true"></span>
+        <button class="tool" id="btn-more" type="button" aria-label="更多" aria-expanded="false" title="更多" hidden></button>
+        <button class="tool" id="btn-settings" type="button" aria-label="设置" aria-expanded="false" title="设置"></button>
+      </div>
+
+      <div class="tool-pop tool-pop-column" id="pen-pop" hidden>
+        <div class="pop-row" id="pen-weight-pop" data-pen-weights role="group" aria-label="笔迹粗细"></div>
+        <div class="pop-row" id="pen-colors-pop" data-pen-colors role="group" aria-label="笔迹颜色"></div>
+        <p class="pop-note">笔画粗一点更容易被识别</p>
+      </div>
+
+      <div class="tool-pop tool-pop-column" id="more-pop" hidden></div>
+
+      <div class="tool-pop tool-pop-column" id="eraser-pop" hidden>
+        <button class="pop-item" id="btn-clear" type="button">清空纸面</button>
+        <p class="pop-note">清空后可用撤销恢复</p>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
-
