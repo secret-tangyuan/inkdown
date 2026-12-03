@@ -433,10 +433,10 @@ export function mount(root: HTMLElement): void {
       for (const key of [...outcomeCache.keys()]) {
         if (!live.has(key)) outcomeCache.delete(key);
       }
-      draw();
-      renderDetails(computeRows());
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
+      draw();
+      renderDetails(computeRows());
       setStatus(`识别完成 · ${formatElapsed(elapsed)}`, 'done');
     } catch (error) {
       const elapsed = performance.now() - started;

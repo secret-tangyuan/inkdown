@@ -50,7 +50,7 @@ def to_rows(path):
     strokes, groups = parse_inkml(path)
     if not strokes or not groups:
         return None
-    flat, spans = [], []
+    flat, spans, labels = [], [], []
     for lb, refs in groups:
         start = len(flat)
         for i in refs:
@@ -59,12 +59,19 @@ def to_rows(path):
         if len(flat) == start:
             continue
         spans.append([start, len(flat)])
+        labels.append(lb)
     if not spans:
         return None
+
+    # 分组按横坐标排序才是阅读顺序。
+    # inkml 里的 traceGroup 排列顺序不等于书写顺序，
+    # 直接拿它当真值会把长表达式整条判错。
+    order = sorted(range(len(spans)), key=lambda i: min(
+        p[0] for s in flat[spans[i][0]:spans[i][1]] for p in s))
     return {
         'latex': latex,
-        'groups': [lb for lb, _ in groups][:len(spans)],
-        'spans': spans,
+        'groups': [labels[i] for i in order],
+        'spans': [spans[i] for i in order],
         'strokes': [[{'x': p[0], 'y': p[1]} for p in s] for s in flat],
     }
 

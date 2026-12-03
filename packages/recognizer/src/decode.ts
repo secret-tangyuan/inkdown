@@ -45,6 +45,8 @@ const DOT_MAX_RATIO = 0.35;
 const DOT_MAX_STROKES = 2;
 /** 段内拆分的最小间隙（相对字高） */
 const SPLIT_MIN_GAP = 0.08;
+/** 一行里最多拆分几轮 */
+const MAX_SPLIT_ROUNDS = 8;
 
 /**
  * 修正一行的符号切分，并给出每段的识别结果。
@@ -74,7 +76,7 @@ export async function refineSegments(
   if (isValid(current.map((c) => c.guess.label))) return current;
 
   // 尝试修正：先拆粘连的段，再合被切开的段
-  const split = await trySplit(current, guessOf, charHeight);
+  const split = await trySplit(current, guessOf, charHeight, isValid);
   const merged = await tryMerge(split, guessOf, isValid);
   return merged;
 }
@@ -89,21 +91,32 @@ async function trySplit(
   current: { segment: Segment; guess: SegmentGuess }[],
   guessOf: (seg: Segment) => Promise<SegmentGuess>,
   charHeight: number,
+  isValid: SyntaxCheck,
 ): Promise<{ segment: Segment; guess: SegmentGuess }[]> {
   if (charHeight <= 0) return current;
 
+  const baseValid = isValid(current.map((c) => c.guess.label));
   let best = current;
-  for (const item of current) {
-    const pieces = splitByGap(item.segment.strokes, charHeight);
-    if (pieces.length < 2) continue;
-    const guesses = await Promise.all(pieces.map((strokes) => guessOf({ strokes, box: boxOf(strokes) })));
-    const candidate = pieces.map((strokes, i) => ({ segment: { strokes, box: boxOf(strokes) }, guess: guesses[i]! }));
-    // 拆出来的每一段都要比原来更可信，否则不拆
-    const better = guesses.every((g) => g.confidence >= item.guess.confidence);
-    if (!better) continue;
-    const next = current.flatMap((c) => (c === item ? candidate : [c]));
-    best = next;
-    break;
+  // 一行里可能粘了好几处，逐段拆到拆不动为止
+  for (let round = 0; round < MAX_SPLIT_ROUNDS; round++) {
+    let changed = false;
+    for (const item of best) {
+      const pieces = splitByGap(item.segment.strokes, charHeight);
+      if (pieces.length < 2) continue;
+      const guesses = await Promise.all(pieces.map((strokes) => guessOf({ strokes, box: boxOf(strokes) })));
+      const candidate = pieces.map((strokes, i) => ({ segment: { strokes, box: boxOf(strokes) }, guess: guesses[i]! }));
+      const next = best.flatMap((c) => (c === item ? candidate : [c]));
+      // 拆出来的每一段都要比原来更可信；
+      // 或者拆完之后整行终于拼得通——一坨墨迹的置信度本来就虚高，
+      // 只看置信度会把真正粘住的符号留在里面
+      const moreConfident = guesses.every((g) => g.confidence >= item.guess.confidence);
+      const nowValid = !baseValid && isValid(next.map((c) => c.guess.label));
+      if (!moreConfident && !nowValid) continue;
+      best = next;
+      changed = true;
+      break;
+    }
+    if (!changed) break;
   }
   return best;
 }
