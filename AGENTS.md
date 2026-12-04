@@ -119,6 +119,12 @@
 - **`hidden` 属性会被组件自己的 `display` 覆盖**：`.tool { display: grid }` 优先级高于 UA 的
   `[hidden] { display: none }`，要显式写一条 `[hidden] { display: none !important }`。
 
+- **指针捕获会触发 pointerleave**：把 pointerleave 当抬笔会把笔画截断，
+  只认 pointerup 与 pointercancel。
+- **连笔时不能顶掉上一笔**：新的 pointerdown 到来而上一笔还没抬，
+  要先把上一笔按已有点收尾提交，否则会静默丢一笔（多模态复核会拿到缺笔的图）。
+- **浮层锚点会跑**：滑块回位时如果用固定的 translateX，
+  手指下面的位置就变了，下一次拖动会落空；位移要按行程比例算。
 - **切分的阈值要跟着字高走**：间隙用绝对像素下限（`Math.max(4, ...)`）时，
   小尺度输入会把整行粘成一个符号，大尺度输入又会把符号切碎。
 - **全局 DP 解码切分行会组合爆炸**：一行二十多个笔画单位时，

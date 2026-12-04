@@ -1,8 +1,7 @@
-# InkMath
+# 墨落笔
 
-手写算式识别计算器。在纸上写算式，抬手就出结果。识别与求值全在本机完成。
+手写算式识别计算器。**落笔记式，下笔就行。** 
 
-![草稿纸界面](shots/phone-written.png)
 
 ## 快速开始
 
@@ -18,13 +17,15 @@ npm run dev            # 浏览器打开 http://localhost:5173
 | 区域 | 内容 |
 | --- | --- |
 | 纸面 | 笔迹与规整后的算式；停笔 1 秒自动识别，结果落在原位置 |
-| 底部工具条（dock） | 撤销、橡皮、笔，以及设置；常用功能可在设置里增减 |
-| 笔的浮层 | 笔迹粗细三档 + 四种颜色，折叠在笔图标后面 |
-| 橡皮 | 进橡皮模式后再点一次出现"清空纸面"，清空前二次确认，清空后可用撤销恢复 |
-| 设置面板 | 纵向分栏：识别 / 书写 / 工具条 / 识别详情；从设置按钮上方弹出 |
+| 底部工具条（dock） | 撤销 / 笔 / 橡皮（可直接使用）；图标上方的小三角是它们的设置 |
+| 工具柜 | dock 最右的按钮，点开是全部工具，每个工具 1:2 长方形、钉子在右边 |
+| 设置面板 | 只放工具之外的东西：识别模型、复核、规整、识别详情、关于；从设置按钮上方弹出 |
 
-识别详情里有每个符号的置信度与逐步运算过程。**置信度拿不到就不显示**，
-不编百分比。
+- 改设置**立即生效**，不用保存、不用关面板。
+- 点浮层或面板**外面立刻消失**。
+- 清空纸面要把滑块**拉到底**才执行，清空后可用撤销恢复。
+- 识别详情里有每个符号的置信度与逐步运算过程。**置信度拿不到就不显示**，
+  不编百分比。
 
 ## 目录
 
@@ -37,7 +38,8 @@ npm run dev            # 浏览器打开 http://localhost:5173
 | `apps/desktop` | Tauri v2 桌面壳 |
 | `apps/mobile` | Capacitor 移动壳 |
 | `models` | 数据渲染、训练、导出与评测脚本 |
-| `tools` | 下载器、工具链安装、图标、推理服务启动、离线精度评测 |
+| `tools` | 下载器、工具链安装、图标生成、推理服务启动、离线精度评测 |
+| `docs/ui-spec.md` | **界面与交互需求真源** |
 
 ## 识别后端
 
@@ -118,7 +120,7 @@ npm run sync  --workspace @inkmath/mobile       # 移动（Capacitor）
 | 端 | 产物 |
 | --- | --- |
 | Windows | `apps\desktop\src-tauri\target\release\inkmath-desktop.exe` |
-| Windows 安装包 | `apps\desktop\src-tauri\target\release\bundle\nsis\InkMath_0.1.0_x64-setup.exe` |
+| Windows 安装包 | `apps\desktop\src-tauri\target\release\bundle\nsis\墨落笔_0.1.0_x64-setup.exe` |
 | Android | `apps\mobile\android\app\build\outputs\apk\debug\app-debug.apk` |
 
 Android 需要 JDK 17 与 Android SDK（platform 34 / build-tools 34.0.0），
