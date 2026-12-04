@@ -12,14 +12,22 @@ import { evaluate, explainSteps, formatLexemes, formatNumber, parse } from '@ink
 import { clusterStrokesByRows, createRegistry } from '@inkmath/recognizer';
 import type { RecognizedLine, Recognizer } from '@inkmath/recognizer';
 import {
-  DOCK_ITEMS,
-  DOCK_LABELS,
+  BLOCKS,
+  BLOCK_LABELS,
+  BLOCK_ORDER,
   PEN_COLORS,
-  PEN_WEIGHTS,
+  PEN_RATIO_MAX,
+  PEN_RATIO_MIN,
+  PEN_RATIO_STEP,
+  clampPenRatio,
   loadSettings,
+  loadUsage,
+  penRatioLabel,
   saveSettings,
-  type DockItem,
+  saveUsage,
+  type BlockId,
   type RenderMode,
+  type Usage,
 } from './settings';
 import { buildRecognizer } from './accept';
 
@@ -31,15 +39,21 @@ import appsIcon from '@tabler/icons/outline/apps.svg?raw';
 import closeIcon from '@tabler/icons/outline/x.svg?raw';
 import listIcon from '@tabler/icons/outline/list-details.svg?raw';
 import cpuIcon from '@tabler/icons/outline/cpu.svg?raw';
-import brushIcon from '@tabler/icons/outline/brush.svg?raw';
+import alignIcon from '@tabler/icons/outline/align-left.svg?raw';
+import paletteIcon from '@tabler/icons/outline/palette.svg?raw';
+import pinIcon from '@tabler/icons/outline/pinned.svg?raw';
+import pinOffIcon from '@tabler/icons/outline/pinned-off.svg?raw';
+import trashIcon from '@tabler/icons/outline/trash.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
 /** 停笔多久后开始识别并规整 */
 const IDLE_DELAY_MS = 1000;
+/** 未置顶的高频组最多放几个 */
+const FREQUENT_MAX = 3;
 
 const INK_COLOR = '#17202e';
-const PRINT_COLOR = '#2f63d8';
+const PRINT_COLOR = '#2A4EC4';
 const DANGER_COLOR = '#c0392b';
 
 interface LineOutcome {
@@ -59,6 +73,18 @@ interface RowView {
   outcome?: LineOutcome;
 }
 
+interface BlockDef {
+  id: BlockId;
+  title: string;
+  icon: string;
+  /** 没有子设置的块在 dock 上不显示小三角 */
+  hasSettings: boolean;
+  /** dock 上的紧凑版子设置 */
+  compact: (host: HTMLElement) => void;
+  /** 窗口里的完整版子设置 */
+  full: (host: HTMLElement) => void;
+}
+
 export function mount(root: HTMLElement): void {
   const sheet = root.querySelector<HTMLElement>('.sheet')!;
   const canvas = root.querySelector<HTMLCanvasElement>('#ink')!;
@@ -66,39 +92,47 @@ export function mount(root: HTMLElement): void {
   const statusPill = root.querySelector<HTMLElement>('#status')!;
   const statusText = root.querySelector<HTMLElement>('#status-text')!;
   const badge = root.querySelector<HTMLElement>('#input-badge')!;
-  const detailBody = root.querySelector<HTMLElement>('#detail-body')!;
-  const detailNote = root.querySelector<HTMLElement>('#detail-note')!;
   const settingsPanel = root.querySelector<HTMLElement>('#settings-panel')!;
   const settingsClose = root.querySelector<HTMLButtonElement>('#btn-settings-close')!;
-  const segmentMode = root.querySelector<HTMLElement>('#segment-mode')!;
-  const backendList = root.querySelector<HTMLElement>('#backend-list')!;
-  const verifyToggle = root.querySelector<HTMLElement>('#verify-toggle')!;
-  const undoBtn = root.querySelector<HTMLButtonElement>('#btn-undo')!;
-  const eraserBtn = root.querySelector<HTMLButtonElement>('#btn-eraser')!;
-  const penBtn = root.querySelector<HTMLButtonElement>('#btn-pen')!;
-  const moreBtn = root.querySelector<HTMLButtonElement>('#btn-more')!;
+  const settingsBody = root.querySelector<HTMLElement>('#settings-body')!;
+  const toolbox = root.querySelector<HTMLElement>('#toolbox')!;
+  const toolboxClose = root.querySelector<HTMLButtonElement>('#btn-toolbox-close')!;
+  const toolboxDock = root.querySelector<HTMLElement>('#toolbox-dock')!;
+  const toolboxGrid = root.querySelector<HTMLElement>('#toolbox-grid')!;
+  const toolbar = root.querySelector<HTMLElement>('#toolbar')!;
+  const dockPinned = root.querySelector<HTMLElement>('#dock-pinned')!;
+  const dockFrequent = document.querySelector<HTMLElement>('#dock-frequent')!;
+  const sepPinned = root.querySelector<HTMLElement>('#tool-sep-pinned')!;
+  const sepFrequent = root.querySelector<HTMLElement>('#tool-sep-frequent')!;
+  const toolboxBtn = root.querySelector<HTMLButtonElement>('#btn-toolbox')!;
   const settingsBtn = root.querySelector<HTMLButtonElement>('#btn-settings')!;
-  const clearBtn = root.querySelector<HTMLButtonElement>('#btn-clear')!;
-  const penPop = root.querySelector<HTMLElement>('#pen-pop')!;
-  const dockPicker = root.querySelector<HTMLElement>('#dock-picker')!;
-  const morePop = root.querySelector<HTMLElement>('#more-pop')!;
-  const eraserPop = root.querySelector<HTMLElement>('#eraser-pop')!;
-  const weightSlots = [...root.querySelectorAll<HTMLElement>('[data-pen-weights]')];
-  const colorSlots = [...root.querySelectorAll<HTMLElement>('[data-pen-colors]')];
+  const toolPop = root.querySelector<HTMLElement>('#tool-pop')!;
+  const toolPopBody = root.querySelector<HTMLElement>('#tool-pop-body')!;
 
   const ctx = canvas.getContext('2d')!;
   const registry = createRegistry();
   const settings = loadSettings();
+  const usage: Usage = loadUsage();
+  const detailNote = document.createElement('p');
+  detailNote.className = 'field-note';
 
   let erasing = false;
-  let confirmClear = false;
   let strokes: Stroke[] = [];
   let active: Stroke | null = null;
   let frame = 0;
   let timer = 0;
   let recognizer: Recognizer | null = null;
   let recognizing = false;
+  /**
+   * 还有一次识别没做。
+   *
+   * 识别是异步的，用户可能在上一次还没算完时又写了新的一笔。
+   * 直接丢掉这次请求，纸面上就会留着上一次的结果 —— 看着像算完了，其实是旧的。
+   */
+  let recognizePending = false;
   let lastElapsed = 0;
+  /** 当前展开的块（dock 浮层），null 表示没有展开 */
+  let openBlock: BlockId | null = null;
 
   /**
    * 识别结果按"参与识别的笔画集合"缓存。
@@ -106,21 +140,15 @@ export function mount(root: HTMLElement): void {
    * 只有同一批笔画才复用已有结果，实现"写什么换什么"。
    */
   const outcomeCache = new Map<string, LineOutcome>();
-
-  undoBtn.innerHTML = arrowBackUp;
-  eraserBtn.innerHTML = eraserIcon;
-  penBtn.innerHTML = pencilIcon;
-  moreBtn.innerHTML = appsIcon;
-  settingsBtn.innerHTML = settingsIcon;
-  settingsClose.innerHTML = closeIcon;
-  root.querySelector('#icon-recog')!.innerHTML = cpuIcon;
-  root.querySelector('#icon-write')!.innerHTML = brushIcon;
-  root.querySelector('#icon-dock')!.innerHTML = appsIcon;
-  root.querySelector('#icon-detail')!.innerHTML = listIcon;
+  /** 识别详情要显示在哪些地方（dock 紧凑版与窗口版） */
+  const detailHosts = new Set<HTMLElement>();
+  /** 各块的紧凑版与完整版挂在哪些容器上 */
+  const bodyHosts = new Map<BlockId, Set<HTMLElement>>();
+  const bodyHostsFull = new Map<BlockId, Set<HTMLElement>>();
 
   const capture = new InkCapture(canvas, {
     isErasing: () => erasing,
-    strokeRatio: () => PEN_WEIGHTS[settings.penWeight],
+    strokeRatio: () => settings.penRatio,
     onActiveStroke: (stroke) => {
       active = stroke;
       draw();
@@ -141,8 +169,8 @@ export function mount(root: HTMLElement): void {
   capture.attach();
 
   function updateButtons(): void {
-    undoBtn.disabled = !capture.canUndo;
-    clearBtn.disabled = strokes.length === 0;
+    const undo = toolbar.querySelector<HTMLButtonElement>('[data-block="undo"]');
+    if (undo) undo.disabled = !capture.canUndo;
   }
   updateButtons();
 
@@ -411,12 +439,15 @@ export function mount(root: HTMLElement): void {
   async function recognize(): Promise<void> {
     if (strokes.length === 0) {
       outcomeCache.clear();
-      detailBody.replaceChildren();
+      renderDetails([]);
       setStatus(null);
       draw();
       return;
     }
-    if (recognizing) return;
+    if (recognizing) {
+      recognizePending = true;
+      return;
+    }
     recognizing = true;
     const started = performance.now();
     setStatus('识别中');
@@ -445,6 +476,10 @@ export function mount(root: HTMLElement): void {
       console.error('识别失败', error);
     } finally {
       recognizing = false;
+      if (recognizePending) {
+        recognizePending = false;
+        void recognize();
+      }
     }
   }
 
@@ -553,6 +588,7 @@ export function mount(root: HTMLElement): void {
       item.className = 'detail-row';
 
       const title = document.createElement('div');
+      title.className = 'detail-title';
       title.textContent = o.error ? `无法求值：${o.error}` : `${o.expression} = ${o.unknown ? '?' : o.result}`;
       item.appendChild(title);
 
@@ -598,111 +634,291 @@ export function mount(root: HTMLElement): void {
 
       frag.appendChild(item);
     }
-    detailBody.replaceChildren(frag);
+    for (const host of detailHosts) host.replaceChildren(frag.cloneNode(true));
   }
 
-  // ---------- 工具条 ----------
+  // ---------- 工具块 ----------
 
-  const dockButtons: Record<DockItem, HTMLElement> = {
-    undo: undoBtn,
-    eraser: eraserBtn,
-    pen: penBtn,
-  };
+  const blocks: BlockDef[] = [
+    {
+      id: 'undo',
+      title: BLOCK_LABELS.undo,
+      icon: arrowBackUp,
+      hasSettings: false,
+      compact: () => {},
+      full: () => {},
+    },
+    {
+      id: 'pen',
+      title: BLOCK_LABELS.pen,
+      icon: pencilIcon,
+      hasSettings: true,
+      compact: (host) => {
+        host.appendChild(penRatioField());
+        host.appendChild(paletteButton());
+      },
+      full: (host) => {
+        host.appendChild(penRatioField());
+        host.appendChild(paletteField());
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.textContent = '笔画粗一点更容易被识别';
+        host.appendChild(note);
+      },
+    },
+    {
+      id: 'eraser',
+      title: BLOCK_LABELS.eraser,
+      icon: eraserIcon,
+      hasSettings: true,
+      compact: (host) => {
+        host.appendChild(eraserToggle());
+        if (erasing) host.appendChild(slideToClear());
+      },
+      full: (host) => {
+        host.appendChild(eraserToggle());
+        if (erasing) host.appendChild(slideToClear());
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.textContent = '清空纸面后可以用撤销恢复';
+        host.appendChild(note);
+      },
+    },
+  ];
 
-  /** 工具条按用户配置渲染，没放上去的功能收进"更多"。 */
-  function renderToolbar(): void {
-    const placed = new Set(settings.dock);
-    for (const item of DOCK_ITEMS) {
-      dockButtons[item].hidden = !placed.has(item);
-    }
-    const rest = DOCK_ITEMS.filter((item) => !placed.has(item));
-    moreBtn.hidden = rest.length === 0;
-    moreBtn.setAttribute('aria-expanded', String(!morePop.hidden));
-    penBtn.setAttribute('aria-expanded', String(!penPop.hidden));
-    eraserBtn.setAttribute('aria-expanded', String(!eraserPop.hidden));
-    settingsBtn.setAttribute('aria-expanded', String(!settingsPanel.hidden));
+  const blockOf = (id: BlockId): BlockDef => blocks.find((b) => b.id === id)!;
+
+  function detailHost(): HTMLElement {
+    const host = document.createElement('div');
+    host.className = 'detail-body';
+    detailHosts.add(host);
+    // 这个容器可能是在识别之后才出现的，得把已有结果补进来
+    renderDetails(computeRows());
+    return host;
   }
 
-  function dockAction(item: DockItem): () => void {
-    switch (item) {
-      case 'undo': return () => { capture.undo(); };
-      case 'eraser': return () => { setErasing(true); };
-      case 'pen': return () => { togglePop(penPop); };
-    }
+  function trackHost(map: Map<BlockId, Set<HTMLElement>>, id: BlockId, host: HTMLElement): void {
+    const set = map.get(id) ?? new Set<HTMLElement>();
+    set.add(host);
+    map.set(id, set);
   }
 
-  /** 展开"更多"，里面是用户没放到工具条上的功能。 */
-  function renderMorePop(): void {
-    morePop.replaceChildren();
-    const placed = new Set(settings.dock);
-    const rest = DOCK_ITEMS.filter((item) => !placed.has(item));
-    if (rest.length === 0) {
-      morePop.hidden = true;
-      moreBtn.hidden = true;
-      return;
+  function penRatioField(): HTMLElement {
+    const field = document.createElement('div');
+    field.className = 'field';
+
+    const head = document.createElement('div');
+    head.className = 'field-head';
+    const label = document.createElement('span');
+    label.className = 'field-label';
+    label.textContent = '粗细';
+    const value = document.createElement('span');
+    value.className = 'field-value';
+    value.textContent = penRatioLabel(settings.penRatio);
+    head.append(label, value);
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'slider';
+    slider.min = String(PEN_RATIO_MIN);
+    slider.max = String(PEN_RATIO_MAX);
+    slider.step = String(PEN_RATIO_STEP);
+    slider.value = String(settings.penRatio);
+    slider.setAttribute('aria-label', '笔迹粗细');
+    slider.addEventListener('input', () => {
+      settings.penRatio = clampPenRatio(Number(slider.value));
+      value.textContent = penRatioLabel(settings.penRatio);
+      saveSettings(settings);
+      restampStrokeWidths();
+      draw();
+    });
+
+    field.append(head, slider);
+    return field;
+  }
+
+  function paletteButton(): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'palette-btn';
+    btn.setAttribute('aria-label', '笔迹颜色');
+    btn.insertAdjacentHTML('afterbegin', paletteIcon);
+    const dot = document.createElement('i');
+    dot.className = 'palette-dot';
+    dot.style.background = settings.penColor;
+    btn.appendChild(dot);
+    btn.addEventListener('click', () => {
+      const existing = toolPopBody.querySelector('.palette-grid');
+      if (existing) {
+        existing.remove();
+        return;
+      }
+      toolPopBody.appendChild(paletteGrid());
+    });
+    return btn;
+  }
+
+  function paletteGrid(): HTMLElement {
+    const grid = document.createElement('div');
+    grid.className = 'palette-grid';
+    for (const color of PEN_COLORS) {
+      const swatch = document.createElement('button');
+      swatch.type = 'button';
+      swatch.className = 'swatch';
+      swatch.style.background = color.value;
+      swatch.title = color.label;
+      swatch.setAttribute('aria-label', color.label);
+      swatch.setAttribute('aria-pressed', String(settings.penColor === color.value));
+      swatch.addEventListener('click', () => {
+        settings.penColor = color.value;
+        saveSettings(settings);
+        draw();
+        for (const el of grid.querySelectorAll('.swatch')) {
+          el.setAttribute('aria-pressed', String(el === swatch));
+        }
+        const dot = toolPopBody.querySelector<HTMLElement>('.palette-dot');
+        if (dot) dot.style.background = color.value;
+      });
+      grid.appendChild(swatch);
     }
-    for (const item of rest) {
+    return grid;
+  }
+
+  function paletteField(): HTMLElement {
+    const field = document.createElement('div');
+    field.className = 'field';
+    const label = document.createElement('div');
+    label.className = 'field-label';
+    label.textContent = '颜色';
+    field.append(label, paletteGrid());
+    return field;
+  }
+
+  /** 进/出橡皮模式。 */
+  function setErasing(on: boolean): void {
+    erasing = on;
+    canvas.style.cursor = on ? 'none' : 'crosshair';
+    draw();
+    syncDockState();
+    refreshBlockBodies('eraser');
+  }
+
+  function eraserToggle(): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mode-btn';
+    btn.setAttribute('aria-pressed', String(erasing));
+    btn.insertAdjacentHTML('afterbegin', eraserIcon);
+    const text = document.createElement('span');
+    text.textContent = erasing ? '橡皮已开' : '橡皮';
+    btn.appendChild(text);
+    btn.addEventListener('click', () => { setErasing(!erasing); });
+    return btn;
+  }
+
+  /**
+   * 滑动清空：把滑块拉到底才执行。
+   *
+   * 一按就清空太危险，拖到尽头是明确的"我确定"的动作，
+   * 中途松手则回到原位，什么都不发生。
+   */
+  function slideToClear(): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'slide-wrap';
+
+    const label = document.createElement('span');
+    label.className = 'slide-label';
+    label.textContent = '清空纸面';
+
+    const track = document.createElement('div');
+    track.className = 'slide-track';
+    const knob = document.createElement('div');
+    knob.className = 'slide-knob';
+    knob.innerHTML = trashIcon;
+    track.appendChild(knob);
+
+    wrap.append(label, track);
+
+    let ratio = 0;
+    let dragging = false;
+    let pointerId = -1;
+
+    const setRatio = (value: number) => {
+      ratio = Math.max(0, Math.min(1, value));
+      // 位移按行程算：左端贴轨道左边，右端贴轨道右边。
+      // 用同一个比例去平移，滑块回位时手指下面的位置不会变。
+      knob.style.left = `${ratio * 100}%`;
+      knob.style.transform = `translateX(-${ratio * 100}%)`;
+      track.classList.toggle('done', ratio > 0.98);
+      label.textContent = ratio > 0.98 ? '松手清空' : '清空纸面';
+    };
+
+    const ratioAt = (clientX: number) => {
+      const rect = track.getBoundingClientRect();
+      const knobWidth = knob.offsetWidth || 32;
+      const travel = rect.width - knobWidth;
+      if (travel <= 0) return 0;
+      return (clientX - rect.left - knobWidth / 2) / travel;
+    };
+
+    knob.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      pointerId = e.pointerId;
+      knob.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    knob.addEventListener('pointermove', (e) => {
+      if (!dragging || e.pointerId !== pointerId) return;
+      setRatio(ratioAt(e.clientX));
+    });
+    const finish = (e: PointerEvent) => {
+      if (!dragging || e.pointerId !== pointerId) return;
+      dragging = false;
+      try { knob.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      if (ratio > 0.98) {
+        setRatio(1);
+        capture.clear();
+        setErasing(false);
+        updateButtons();
+        draw();
+        return;
+      }
+      setRatio(0);
+    };
+    knob.addEventListener('pointerup', finish);
+    knob.addEventListener('pointercancel', finish);
+    return wrap;
+  }
+
+  function renderModeField(withLabel: boolean): HTMLElement {
+    const field = document.createElement('div');
+    field.className = 'field';
+    if (withLabel) {
+      const label = document.createElement('div');
+      label.className = 'field-label';
+      label.textContent = '规整';
+      field.appendChild(label);
+    }
+    const seg = document.createElement('div');
+    seg.className = 'segmented';
+    for (const [mode, text] of [['replace', '覆盖原位'], ['keep', '保留笔迹']] as const) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'pop-item';
-      btn.textContent = DOCK_LABELS[item];
+      btn.dataset.mode = mode;
+      btn.textContent = text;
+      btn.setAttribute('aria-pressed', String(settings.renderMode === mode));
       btn.addEventListener('click', () => {
-        closePops();
-        dockAction(item)();
-      });
-      morePop.appendChild(btn);
-    }
-  }
-
-  /** 笔的面板：粗细三档 + 颜色。 */
-  function renderPenControls(): void {
-    for (const slot of weightSlots) {
-      slot.replaceChildren();
-      for (const [key, label] of [['thin', '细'], ['normal', '中'], ['bold', '粗']] as const) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pen-weight';
-        btn.title = `笔迹${label}`;
-        btn.setAttribute('aria-label', `笔迹${label}`);
-        btn.dataset.weight = key;
-        btn.setAttribute('aria-pressed', String(settings.penWeight === key));
-        const lines = key === 'thin' ? 1 : key === 'normal' ? 2 : 3;
-        for (let i = 0; i < lines; i++) {
-          const bar = document.createElement('i');
-          bar.style.height = `${1 + i * 1.6}px`;
-          bar.style.margin = '1.5px 0';
-          btn.appendChild(bar);
+        settings.renderMode = mode as RenderMode;
+        saveSettings(settings);
+        draw();
+        for (const btn of seg.querySelectorAll('button')) {
+          btn.setAttribute('aria-pressed', String(btn.dataset.mode === settings.renderMode));
         }
-        btn.addEventListener('click', () => {
-          settings.penWeight = key;
-          saveSettings(settings);
-          renderPenControls();
-          restampStrokeWidths();
-          draw();
-        });
-        slot.appendChild(btn);
-      }
+      });
+      seg.appendChild(btn);
     }
-
-    for (const slot of colorSlots) {
-      slot.replaceChildren();
-      for (const color of PEN_COLORS) {
-        const swatch = document.createElement('button');
-        swatch.type = 'button';
-        swatch.className = 'swatch';
-        swatch.style.background = color.value;
-        swatch.title = color.label;
-        swatch.setAttribute('aria-label', color.label);
-        swatch.setAttribute('aria-pressed', String(settings.penColor === color.value));
-        swatch.addEventListener('click', () => {
-          settings.penColor = color.value;
-          saveSettings(settings);
-          renderPenControls();
-          draw();
-        });
-        slot.appendChild(swatch);
-      }
-    }
+    field.appendChild(seg);
+    return field;
   }
 
   /**
@@ -712,150 +928,425 @@ export function mount(root: HTMLElement): void {
    * 所以改档位只需要把比例改掉，不必回溯每笔的像素宽。
    */
   function restampStrokeWidths(): void {
-    const ratio = PEN_WEIGHTS[settings.penWeight];
-    strokes = strokes.map((s) => ({ ...s, r: ratio }));
+    strokes = strokes.map((s) => ({ ...s, r: settings.penRatio }));
   }
 
-  function closePops(): void {
-    penPop.hidden = true;
-    morePop.hidden = true;
-    eraserPop.hidden = true;
-    renderToolbar();
+  /** 块内容会随状态变化，改完要重新渲染各处 */
+  function refreshBlockBodies(id: BlockId): void {
+    for (const host of bodyHosts.get(id) ?? []) {
+      host.replaceChildren();
+      blockOf(id).compact(host);
+    }
+    for (const host of bodyHostsFull.get(id) ?? []) {
+      host.replaceChildren();
+      blockOf(id).full(host);
+    }
   }
 
-  function togglePop(pop: HTMLElement): void {
-    const open = pop.hidden;
-    closePops();
-    pop.hidden = !open;
-    renderToolbar();
+  // ---------- dock ----------
+
+  function pinnedIds(): BlockId[] {
+    return settings.pinned.filter((id) => BLOCKS.includes(id));
   }
 
-  /** 设置里挑哪些功能常驻工具条。 */
-  function renderDockPicker(): void {
-    dockPicker.replaceChildren();
-    for (const item of DOCK_ITEMS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'chip';
-      btn.textContent = DOCK_LABELS[item];
-      btn.setAttribute('aria-pressed', String(settings.dock.includes(item)));
-      btn.addEventListener('click', () => {
-        const next = settings.dock.includes(item)
-          ? settings.dock.filter((d) => d !== item)
-          : [...settings.dock, item];
-        if (next.length === 0) return;
-        settings.dock = next;
-        saveSettings(settings);
-        renderDockPicker();
-        renderToolbar();
-        renderMorePop();
+  function frequentIds(): BlockId[] {
+    const pinned = new Set(pinnedIds());
+    const rest = BLOCK_ORDER.filter((id) => !pinned.has(id));
+    const score = (id: BlockId) => usage[id] ?? 0;
+    const sorted = rest.slice().sort((a, b) => {
+      const diff = score(b) - score(a);
+      return diff !== 0 ? diff : BLOCK_ORDER.indexOf(a) - BLOCK_ORDER.indexOf(b);
+    });
+    return sorted.slice(0, FREQUENT_MAX);
+  }
+
+  /**
+   * dock 上的一个工具。
+   *
+   * 图标本身就是动作：撤销就撤销，橡皮就进橡皮模式，笔就回到写字状态 ——
+   * 点了就能直接用，不用先展开一层菜单。
+   * 图标上方的小三角才是它的设置。
+   */
+  function makeDockItem(id: BlockId, def: BlockDef): HTMLElement {
+    const item = document.createElement('div');
+    item.className = 'dock-item';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tool';
+    btn.dataset.block = id;
+    btn.setAttribute('aria-label', def.title);
+    btn.title = def.title;
+    btn.innerHTML = def.icon;
+    btn.addEventListener('click', () => {
+      noteUsage(id);
+      if (id === 'undo') {
+        capture.undo();
+        updateButtons();
+        return;
+      }
+      if (id === 'eraser') {
+        setErasing(!erasing);
+        return;
+      }
+      // 笔：退出橡皮模式，接着就能写
+      setErasing(false);
+    });
+
+    item.appendChild(btn);
+    dockButtons.set(id, btn);
+
+    if (def.hasSettings) {
+      const mark = document.createElement('button');
+      mark.type = 'button';
+      mark.className = 'tool-mark';
+      mark.setAttribute('aria-label', `${def.title}的设置`);
+      mark.title = `${def.title}的设置`;
+      mark.addEventListener('click', (e) => {
+        e.stopPropagation();
+        noteUsage(id);
+        toggleBlockPop(id, btn);
       });
-      dockPicker.appendChild(btn);
+      item.appendChild(mark);
+    }
+
+    return item;
+  }
+
+  function noteUsage(id: BlockId): void {
+    usage[id] = (usage[id] ?? 0) + 1;
+    saveUsage(usage);
+  }
+
+  const dockButtons = new Map<BlockId, HTMLElement>();
+
+  /** 让 dock 上的按钮反映当前状态（橡皮开了要亮出来）。 */
+  function syncDockState(): void {
+    for (const [id, el] of dockButtons) {
+      const pressed = id === 'eraser' ? erasing : false;
+      el.setAttribute('aria-pressed', String(pressed));
     }
   }
 
-  function renderSettings(): void {
-    for (const btn of segmentMode.querySelectorAll<HTMLButtonElement>('button')) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.mode === settings.renderMode));
+  function renderDock(): void {
+    dockButtons.clear();
+    dockPinned.replaceChildren();
+    for (const id of pinnedIds()) dockPinned.appendChild(makeDockItem(id, blockOf(id)));
+
+    dockFrequent.replaceChildren();
+    for (const id of frequentIds()) dockFrequent.appendChild(makeDockItem(id, blockOf(id)));
+
+    sepPinned.hidden = dockPinned.childElementCount === 0;
+    sepFrequent.hidden = dockFrequent.childElementCount === 0;
+    syncDockState();
+    updateButtons();
+  }
+
+  // ---------- 浮层 ----------
+
+  function toggleBlockPop(id: BlockId, anchor: HTMLElement): void {
+    if (openBlock === id) {
+      closeBlockPop();
+      return;
     }
-    for (const btn of verifyToggle.querySelectorAll<HTMLButtonElement>('button')) {
-      const on = btn.dataset.verify === 'on';
-      btn.setAttribute('aria-pressed', String(settings.verifyWithVlm === on));
+    closeBlockPop();
+    openBlock = id;
+    toolPopBody.replaceChildren();
+    const host = document.createElement('div');
+    host.className = 'pop-body';
+    trackHost(bodyHosts, id, host);
+    blockOf(id).compact(host);
+    toolPopBody.appendChild(host);
+    toolPop.hidden = false;
+    positionPop(anchor);
+  }
+
+  function closeBlockPop(): void {
+    if (!openBlock) return;
+    const set = bodyHosts.get(openBlock);
+    if (set) for (const host of set) set.delete(host);
+    openBlock = null;
+    toolPop.hidden = true;
+    toolPopBody.replaceChildren();
+  }
+
+  /** 浮层贴在触发按钮正上方，居中对齐 */
+  function positionPop(anchor: HTMLElement): void {
+    const rect = anchor.getBoundingClientRect();
+    const popRect = toolPop.getBoundingClientRect();
+    const half = popRect.width / 2;
+    const left = Math.max(half + 8, Math.min(window.innerWidth - half - 8, rect.left + rect.width / 2));
+    toolPop.style.left = `${left}px`;
+  }
+
+  // ---------- 全屏工具柜 ----------
+
+  function pinButton(id: BlockId): HTMLButtonElement {
+    const def = blockOf(id);
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'pin-btn';
+    pin.setAttribute('aria-pressed', String(settings.pinned.includes(id)));
+    pin.setAttribute('aria-label', `${def.title}钉到工具条`);
+    pin.innerHTML = settings.pinned.includes(id) ? pinIcon : pinOffIcon;
+    pin.addEventListener('click', () => {
+      togglePin(id);
+      pin.setAttribute('aria-pressed', String(settings.pinned.includes(id)));
+      pin.innerHTML = settings.pinned.includes(id) ? pinIcon : pinOffIcon;
+    });
+    return pin;
+  }
+
+  function renderToolbox(): void {
+    toolboxDock.replaceChildren();
+    toolboxGrid.replaceChildren();
+    for (const id of BLOCKS) {
+      const def = blockOf(id);
+      const card = document.createElement('div');
+      card.className = 'toolbox-tile';
+      card.dataset.block = id;
+
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'toolbox-open';
+      open.innerHTML = def.icon;
+      const label = document.createElement('span');
+      label.textContent = def.title;
+      open.appendChild(label);
+      open.addEventListener('click', () => {
+        noteUsage(id);
+        openBlockWindow(id);
+      });
+
+      card.append(open, pinButton(id));
+      toolboxGrid.appendChild(card);
     }
-    renderDockPicker();
-    backendList.replaceChildren();
+  }
+
+  function togglePin(id: BlockId): void {
+    const pinned = settings.pinned.slice();
+    const at = pinned.indexOf(id);
+    if (at >= 0) pinned.splice(at, 1);
+    else pinned.push(id);
+    settings.pinned = pinned;
+    saveSettings(settings);
+    renderDock();
+    renderToolbox();
+  }
+
+  /** 全屏工具柜里点开某个工具的完整子设置 */
+  function openBlockWindow(id: BlockId): void {
+    const host = document.createElement('div');
+    host.className = 'block';
+    const head = document.createElement('header');
+    head.className = 'block-head';
+    const icon = document.createElement('span');
+    icon.className = 'block-icon';
+    icon.innerHTML = blockOf(id).icon;
+    const name = document.createElement('span');
+    name.className = 'block-name';
+    name.textContent = blockOf(id).title;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'pin-btn';
+    close.setAttribute('aria-label', '关闭');
+    close.innerHTML = closeIcon;
+    close.addEventListener('click', () => { blockWindow.hidden = true; });
+    head.append(icon, name, pinButton(id), close);
+
+    const body = document.createElement('div');
+    body.className = 'block-body';
+    trackHost(bodyHostsFull, id, body);
+    blockOf(id).full(body);
+
+    host.append(head, body);
+    blockWindow.replaceChildren(host);
+    blockWindow.hidden = false;
+  }
+
+  const blockWindow = document.createElement('div');
+  blockWindow.className = 'block-window';
+  blockWindow.hidden = true;
+  blockWindow.addEventListener('pointerdown', (e) => {
+    if (e.target === blockWindow) blockWindow.hidden = true;
+  });
+
+  // ---------- 设置面板 ----------
+
+  function renderSettingsPanel(): void {
+    settingsBody.replaceChildren();
+
+    const engineBlock = document.createElement('div');
+    engineBlock.className = 'block';
+    const engineHead = document.createElement('header');
+    engineHead.className = 'block-head';
+    const engineIcon = document.createElement('span');
+    engineIcon.className = 'block-icon';
+    engineIcon.innerHTML = cpuIcon;
+    const engineName = document.createElement('span');
+    engineName.className = 'block-name';
+    engineName.textContent = '识别模型';
+    engineHead.append(engineIcon, engineName);
+    const engineBody = document.createElement('div');
+    engineBody.className = 'block-body';
+
+    const list = document.createElement('div');
+    list.className = 'option-list';
     for (const d of registry.list()) {
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'backend-item';
+      item.className = 'option-item';
       item.setAttribute('aria-pressed', String(d.id === settings.backendId));
       item.disabled = !d.available;
-
       const name = document.createElement('span');
-      name.className = 'backend-name';
+      name.className = 'option-name';
       name.textContent = d.label;
       const note = document.createElement('span');
-      note.className = 'backend-note';
+      note.className = 'option-note';
       note.textContent = d.sizeHint ? `${d.note} · ${d.sizeHint}` : d.note;
       item.append(name, note);
-
       item.addEventListener('click', () => {
         settings.backendId = d.id;
         recognizer = null;
         outcomeCache.clear();
         saveSettings(settings);
-        renderSettings();
+        renderSettingsPanel();
         void recognize();
       });
-      backendList.appendChild(item);
+      list.appendChild(item);
     }
+    engineBody.appendChild(list);
+
+    const verifyField = document.createElement('div');
+    verifyField.className = 'field';
+    const verifyLabel = document.createElement('div');
+    verifyLabel.className = 'field-label';
+    verifyLabel.textContent = '复核';
+    const seg = document.createElement('div');
+    seg.className = 'segmented';
+    for (const [on, text] of [[true, '开'], [false, '关']] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = text;
+      btn.setAttribute('aria-pressed', String(settings.verifyWithVlm === on));
+      btn.addEventListener('click', () => {
+        settings.verifyWithVlm = on;
+        recognizer = null;
+        outcomeCache.clear();
+        saveSettings(settings);
+        renderSettingsPanel();
+        void recognize();
+      });
+      seg.appendChild(btn);
+    }
+    verifyField.append(verifyLabel, seg);
+    engineBody.appendChild(verifyField);
+
+    const engineNote = document.createElement('p');
+    engineNote.className = 'field-note';
+    engineNote.textContent = detailNote.textContent;
+    engineBody.appendChild(engineNote);
+
+    engineBlock.append(engineHead, engineBody);
+    settingsBody.appendChild(engineBlock);
+
+    const layoutBlock = document.createElement('div');
+    layoutBlock.className = 'block';
+    const layoutHead = document.createElement('header');
+    layoutHead.className = 'block-head';
+    const layoutIcon = document.createElement('span');
+    layoutIcon.className = 'block-icon';
+    layoutIcon.innerHTML = alignIcon;
+    const layoutName = document.createElement('span');
+    layoutName.className = 'block-name';
+    layoutName.textContent = '规整';
+    layoutHead.append(layoutIcon, layoutName);
+    const layoutBody = document.createElement('div');
+    layoutBody.className = 'block-body';
+    layoutBody.appendChild(renderModeField(true));
+    const layoutNote = document.createElement('p');
+    layoutNote.className = 'field-note';
+    layoutNote.textContent = '覆盖原位时，规整后的式子按你写的位置逐个符号落回原处';
+    layoutBody.appendChild(layoutNote);
+    layoutBlock.append(layoutHead, layoutBody);
+    settingsBody.appendChild(layoutBlock);
+
+    const detailBlock = document.createElement('div');
+    detailBlock.className = 'block';
+    const detailHead = document.createElement('header');
+    detailHead.className = 'block-head';
+    const detailIcon = document.createElement('span');
+    detailIcon.className = 'block-icon';
+    detailIcon.innerHTML = listIcon;
+    const detailName = document.createElement('span');
+    detailName.className = 'block-name';
+    detailName.textContent = '识别详情';
+    detailHead.append(detailIcon, detailName);
+    const detailBody = document.createElement('div');
+    detailBody.className = 'block-body';
+    detailBody.appendChild(detailHost());
+    detailBlock.append(detailHead, detailBody);
+    settingsBody.appendChild(detailBlock);
+
+    const about = document.createElement('div');
+    about.className = 'block';
+    const aboutHead = document.createElement('header');
+    aboutHead.className = 'block-head';
+    const aboutIcon = document.createElement('span');
+    aboutIcon.className = 'block-icon';
+    aboutIcon.innerHTML = listIcon;
+    const aboutName = document.createElement('span');
+    aboutName.className = 'block-name';
+    aboutName.textContent = '关于';
+    aboutHead.append(aboutIcon, aboutName);
+    const aboutBody = document.createElement('div');
+    aboutBody.className = 'block-body';
+    const aboutText = document.createElement('p');
+    aboutText.className = 'field-note';
+    aboutText.textContent = '墨落笔 0.1.0 · 笔迹识别与求值都在本机完成，不上传、不调云端接口。';
+    aboutBody.appendChild(aboutText);
+    about.append(aboutHead, aboutBody);
+    settingsBody.appendChild(about);
   }
 
-  segmentMode.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-mode]');
-    if (!btn) return;
-    settings.renderMode = btn.dataset.mode as RenderMode;
-    saveSettings(settings);
-    renderSettings();
-    draw();
-  });
+  // ---------- 事件 ----------
 
-  verifyToggle.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-verify]');
-    if (!btn) return;
-    settings.verifyWithVlm = btn.dataset.verify === 'on';
-    recognizer = null;
-    outcomeCache.clear();
-    saveSettings(settings);
-    renderSettings();
-    void recognize();
-  });
+  toolboxBtn.innerHTML = appsIcon;
+  settingsBtn.innerHTML = settingsIcon;
+  settingsClose.innerHTML = closeIcon;
+  toolboxClose.innerHTML = closeIcon;
+  root.appendChild(blockWindow);
 
-  settingsClose.addEventListener('click', () => { settingsPanel.hidden = true; renderToolbar(); });
+  toolboxBtn.addEventListener('click', () => {
+    const open = toolbox.hidden;
+    closeOverlays();
+    toolbox.hidden = !open;
+    if (open) renderToolbox();
+  });
 
   settingsBtn.addEventListener('click', () => {
-    settingsPanel.hidden = !settingsPanel.hidden;
-    if (!settingsPanel.hidden) renderSettings();
-    renderToolbar();
+    const open = settingsPanel.hidden;
+    closeOverlays();
+    settingsPanel.hidden = !open;
+    if (open) renderSettingsPanel();
   });
 
-  undoBtn.addEventListener('click', () => { capture.undo(); });
+  settingsClose.addEventListener('click', () => { settingsPanel.hidden = true; });
+  toolboxClose.addEventListener('click', () => { toolbox.hidden = true; });
 
-  function setErasing(on: boolean): void {
-    erasing = on;
-    eraserBtn.setAttribute('aria-pressed', String(on));
-    canvas.style.cursor = on ? 'none' : 'crosshair';
-    draw();
+  document.addEventListener('pointerdown', (e) => {
+    const target = e.target as Node;
+    if (toolbox.contains(target) || settingsPanel.contains(target) || blockWindow.contains(target)) return;
+    if (toolbar.contains(target) || toolPop.contains(target)) return;
+    closeOverlays();
+  });
+
+  function closeOverlays(): void {
+    closeBlockPop();
+    if (!settingsPanel.hidden) settingsPanel.hidden = true;
+    if (!toolbox.hidden) toolbox.hidden = true;
+    if (!blockWindow.hidden) blockWindow.hidden = true;
   }
-
-  eraserBtn.addEventListener('click', () => {
-    if (erasing) {
-      setErasing(false);
-      togglePop(eraserPop);
-      return;
-    }
-    setErasing(true);
-    closePops();
-  });
-
-  clearBtn.addEventListener('click', () => {
-    if (!confirmClear) {
-      confirmClear = true;
-      clearBtn.textContent = '确认清空？';
-      window.setTimeout(() => {
-        confirmClear = false;
-        clearBtn.textContent = '清空纸面';
-      }, 3000);
-      return;
-    }
-    confirmClear = false;
-    clearBtn.textContent = '清空纸面';
-    closePops();
-    capture.clear();
-  });
-
-  penBtn.addEventListener('click', () => { togglePop(penPop); });
-  moreBtn.addEventListener('click', () => { renderMorePop(); togglePop(morePop); });
 
   const resize = new ResizeObserver(() => {
     const rect = sheet.getBoundingClientRect();
@@ -868,10 +1359,8 @@ export function mount(root: HTMLElement): void {
   });
   resize.observe(sheet);
 
-  renderSettings();
-  renderPenControls();
-  renderToolbar();
-  renderMorePop();
+  renderDock();
+  renderToolbox();
 }
 
 /** 耗时显示：快于 10 毫秒用毫秒，更慢用秒。 */

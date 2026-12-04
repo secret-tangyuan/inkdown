@@ -13,10 +13,21 @@ async function drawOne(page: Page, x: number, y: number, h = 46): Promise<void> 
   await drawStroke(page, [[x, y], [x + 2, y + h / 2], [x, y + h]]);
 }
 
-/** 打开设置面板。 */
-async function openSettings(page: Page): Promise<void> {
-  await page.click('#btn-settings');
-  await expect(page.locator('#settings-panel')).toBeVisible();
+/** 画布上着墨的像素数。 */
+async function inkPixels(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const c = document.querySelector('#ink') as HTMLCanvasElement;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 10) n++;
+    return n;
+  });
+}
+
+/** 打开某个工具的设置（图标上方的小三角）。 */
+async function openToolSettings(page: Page, block: string): Promise<void> {
+  await page.click(`#dock-pinned .dock-item:has(.tool[data-block="${block}"]) .tool-mark`);
+  await expect(page.locator('#tool-pop')).toBeVisible();
 }
 
 test('纸面在空状态显示提示，写入后消失', async ({ page }) => {
@@ -33,79 +44,163 @@ test('笔迹在书写过程中就出现，不必等抬笔', async ({ page }) => 
   await page.mouse.move(box.x + 100, box.y + 200);
   await page.mouse.down();
   await page.mouse.move(box.x + 160, box.y + 230, { steps: 8 });
-  const painted = await page.evaluate(() => {
-    const c = document.querySelector('#ink') as HTMLCanvasElement;
-    const ctx = c.getContext('2d')!;
-    const d = ctx.getImageData(0, 0, c.width, c.height).data;
-    let dark = 0;
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 10) dark++;
-    return dark;
-  });
+  const painted = await inkPixels(page);
   await page.mouse.up();
   expect(painted).toBeGreaterThan(100);
 });
 
-test('设置面板从设置按钮上方的位置弹出', async ({ page }) => {
+test('工具条上是能直接用的工具', async ({ page }) => {
   await page.goto('/');
-  const settings = page.locator('#btn-settings');
-  const panel = page.locator('#settings-panel');
-  await expect(panel).toBeHidden();
-  await settings.click();
-  await expect(panel).toBeVisible();
-  const button = (await settings.boundingBox())!;
-  const box = (await panel.boundingBox())!;
-  expect(box.y + box.height).toBeLessThanOrEqual(button.y + 1);
+  await expect(page.locator('#dock-pinned .tool[data-block="undo"]')).toBeVisible();
+  await expect(page.locator('#dock-pinned .tool[data-block="pen"]')).toBeVisible();
+  await expect(page.locator('#dock-pinned .tool[data-block="eraser"]')).toBeVisible();
+  await expect(page.locator('#btn-toolbox')).toBeVisible();
+  await expect(page.locator('#btn-settings')).toBeVisible();
 });
 
-test('设置面板可以切换识别后处理方式', async ({ page }) => {
+test('点工具图标直接生效，不弹面板', async ({ page }) => {
   await page.goto('/');
-  await openSettings(page);
-  await page.click('#segment-mode button[data-mode="keep"]');
-  await expect(page.locator('#segment-mode button[data-mode="keep"]')).toHaveAttribute('aria-pressed', 'true');
-  await page.click('#segment-mode button[data-mode="replace"]');
-  await expect(page.locator('#segment-mode button[data-mode="replace"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#dock-pinned .tool[data-block="eraser"]');
+  await expect(page.locator('#tool-pop')).toBeHidden();
+  await expect(page.locator('#dock-pinned .tool[data-block="eraser"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#dock-pinned .tool[data-block="pen"]');
+  await expect(page.locator('#dock-pinned .tool[data-block="eraser"]')).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('设置面板里列出引擎与复核开关', async ({ page }) => {
+test('图标上方的小三角才是设置入口', async ({ page }) => {
   await page.goto('/');
-  await openSettings(page);
-  await expect(page.locator('#backend-list .backend-item').first()).toBeVisible();
-  await expect(page.locator('#verify-toggle button[data-verify="on"]')).toHaveAttribute('aria-pressed', 'true');
+  await openToolSettings(page, 'pen');
+  await expect(page.locator('#tool-pop .slider')).toBeVisible();
 });
 
-test('笔图标展开笔的设置，改粗细会改变画出来的笔迹', async ({ page }) => {
+test('点工具设置外面立刻消失', async ({ page }) => {
   await page.goto('/');
-  await page.click('#btn-pen');
-  const pop = page.locator('#pen-pop');
-  await expect(pop).toBeVisible();
-  await expect(pop.locator('button[data-weight]')).toHaveCount(3);
-  await expect(pop.locator('.swatch')).toHaveCount(4);
+  await openToolSettings(page, 'pen');
+  await page.mouse.click(60, 300);
+  await expect(page.locator('#tool-pop')).toBeHidden();
+});
 
-  const widthOf = async () => page.evaluate(() => {
-    const c = document.querySelector('#ink') as HTMLCanvasElement;
-    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-    let n = 0;
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 10) n++;
-    return n;
-  });
+test('设置面板点外面立刻消失', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#btn-settings');
+  await expect(page.locator('#settings-panel')).toBeVisible();
+  await page.mouse.click(60, 120);
+  await expect(page.locator('#settings-panel')).toBeHidden();
+});
 
-  await page.click('#pen-pop button[data-weight="bold"]');
+test('粗细滑块改了立刻生效，不用关面板', async ({ page }) => {
+  await page.goto('/');
+  await openToolSettings(page, 'pen');
+  await page.locator('#tool-pop .slider').fill('0.11');
+  await page.mouse.click(60, 300);
+
   await drawOne(page, 120, 220);
-  const bold = await widthOf();
+  const bold = await inkPixels(page);
+  await page.click('#dock-pinned .tool[data-block="undo"]');
 
-  await page.click('#btn-undo');
-  await page.click('#pen-pop button[data-weight="thin"]');
+  await openToolSettings(page, 'pen');
+  await page.locator('#tool-pop .slider').fill('0.02');
+  await page.mouse.click(60, 300);
   await drawOne(page, 120, 220);
-  const thin = await widthOf();
+  const thin = await inkPixels(page);
 
   expect(bold).toBeGreaterThan(thin);
+});
+
+test('调色板改颜色立刻生效', async ({ page }) => {
+  await page.goto('/');
+  await openToolSettings(page, 'pen');
+  await page.click('#tool-pop .palette-btn');
+  await page.click('#tool-pop .swatch[aria-label="红"]');
+  await page.mouse.click(60, 300);
+
+  await drawOne(page, 120, 220);
+  const red = await page.evaluate(() => {
+    const c = document.querySelector('#ink') as HTMLCanvasElement;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] > 60 && d[i] > 120 && d[i + 1] < 90) return true;
+    }
+    return false;
+  });
+  expect(red).toBe(true);
+});
+
+test('橡皮设置里先开橡皮，才出现滑动清空', async ({ page }) => {
+  await page.goto('/');
+  await openToolSettings(page, 'eraser');
+  await expect(page.locator('#tool-pop .slide-track')).toHaveCount(0);
+  await page.click('#tool-pop .mode-btn');
+  await expect(page.locator('#tool-pop .slide-track')).toBeVisible();
+});
+
+test('滑动清空要拉到底，没拉到底不动纸面', async ({ page }) => {
+  await page.goto('/');
+  await drawOne(page, 120, 220);
+  await expect(page.locator('#hint')).toBeHidden();
+
+  await openToolSettings(page, 'eraser');
+  await page.click('#tool-pop .mode-btn');
+  const knob = page.locator('#tool-pop .slide-knob');
+  const box = (await knob.boundingBox())!;
+  const track = (await page.locator('#tool-pop .slide-track').boundingBox())!;
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + track.width / 2, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('#hint')).toBeHidden();
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width - 2, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('#hint')).toBeVisible();
+});
+
+test('清空之后撤销能恢复', async ({ page }) => {
+  await page.goto('/');
+  await drawOne(page, 120, 220);
+  await openToolSettings(page, 'eraser');
+  await page.click('#tool-pop .mode-btn');
+  const knob = page.locator('#tool-pop .slide-knob');
+  const box = (await knob.boundingBox())!;
+  const track = (await page.locator('#tool-pop .slide-track').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width - 2, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('#hint')).toBeVisible();
+
+  await page.click('#dock-pinned .tool[data-block="undo"]');
+  await expect(page.locator('#hint')).toBeHidden();
+});
+
+test('工具柜里钉一下，dock 上立刻出现；取消钉又收回去', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#btn-toolbox');
+  await expect(page.locator('#toolbox')).toBeVisible();
+  await page.click('.toolbox-tile[data-block="pen"] .pin-btn');
+  await page.click('#btn-toolbox-close');
+  await expect(page.locator('#dock-pinned .tool[data-block="pen"]')).toBeHidden();
+  await expect(page.locator('#dock-frequent .tool[data-block="pen"]')).toBeVisible();
+});
+
+test('工具柜里点开是完整版设置，带钉子', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#btn-toolbox');
+  await page.click('.toolbox-tile[data-block="pen"] .toolbox-open');
+  await expect(page.locator('.block-window')).toBeVisible();
+  await expect(page.locator('.block-window .slider')).toBeVisible();
+  await expect(page.locator('.block-window .palette-grid')).toBeVisible();
+  await expect(page.locator('.block-window .pin-btn').first()).toBeVisible();
 });
 
 test('橡皮只擦掉覆盖到的部分，笔画其余部分保留', async ({ page }) => {
   await page.goto('/');
   await drawStroke(page, [[90, 240], [310, 240]]);
-  await page.click('#btn-eraser');
-  await expect(page.locator('#btn-eraser')).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#dock-pinned .tool[data-block="eraser"]');
+  await page.mouse.click(60, 300);
 
   await drawStroke(page, [[185, 240], [215, 240]]);
   await page.waitForTimeout(400);
@@ -129,52 +224,9 @@ test('橡皮只擦掉覆盖到的部分，笔画其余部分保留', async ({ pa
   await expect(page.locator('#hint')).toBeHidden();
 });
 
-test('橡皮里合并了清屏，清屏要二次确认并且可以撤销', async ({ page }) => {
-  await page.goto('/');
-  await drawOne(page, 120, 220);
-  await expect(page.locator('#btn-undo')).toBeEnabled();
-
-  await page.click('#btn-eraser');
-  await page.click('#btn-eraser');
-  await expect(page.locator('#eraser-pop')).toBeVisible();
-
-  await page.click('#btn-clear');
-  await expect(page.locator('#btn-clear')).toHaveText('确认清空？');
-  await page.waitForTimeout(300);
-  await expect(page.locator('#hint')).toBeHidden();
-
-  await page.click('#btn-clear');
-  await expect(page.locator('#hint')).toBeVisible();
-
-  await page.click('#btn-undo');
-  await expect(page.locator('#hint')).toBeHidden();
-});
-
-test('工具条可以自定义，常用的功能留在 dock 上', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('#btn-pen')).toBeVisible();
-  await expect(page.locator('#btn-more')).toBeHidden();
-
-  await openSettings(page);
-  await page.click('#dock-picker .chip:has-text("笔")');
-  await expect(page.locator('#btn-pen')).toBeHidden();
-  await expect(page.locator('#btn-more')).toBeVisible();
-
-  await page.click('#btn-settings-close');
-  await page.click('#btn-more');
-  await expect(page.locator('#more-pop')).toContainText('笔');
-});
-
 test('完全水平或垂直的笔画也要显示出来', async ({ page }) => {
   await page.goto('/');
   await drawStroke(page, [[90, 240], [310, 240]]);
   await page.waitForTimeout(200);
-  const ink = await page.evaluate(() => {
-    const c = document.querySelector('#ink') as HTMLCanvasElement;
-    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-    let n = 0;
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 10) n++;
-    return n;
-  });
-  expect(ink).toBeGreaterThan(100);
+  expect(await inkPixels(page)).toBeGreaterThan(100);
 });
