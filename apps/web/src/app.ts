@@ -97,7 +97,6 @@ export function mount(root: HTMLElement): void {
   const settingsBody = root.querySelector<HTMLElement>('#settings-body')!;
   const toolbox = root.querySelector<HTMLElement>('#toolbox')!;
   const toolboxClose = root.querySelector<HTMLButtonElement>('#btn-toolbox-close')!;
-  const toolboxDock = root.querySelector<HTMLElement>('#toolbox-dock')!;
   const toolboxGrid = root.querySelector<HTMLElement>('#toolbox-grid')!;
   const toolbar = root.querySelector<HTMLElement>('#toolbar')!;
   const dockPinned = root.querySelector<HTMLElement>('#dock-pinned')!;
@@ -1098,7 +1097,6 @@ export function mount(root: HTMLElement): void {
   }
 
   function renderToolbox(): void {
-    toolboxDock.replaceChildren();
     toolboxGrid.replaceChildren();
     for (const id of BLOCKS) {
       const def = blockOf(id);

@@ -472,48 +472,6 @@ body {
   background: var(--paper);
 }
 
-.toolbox-dock {
-  margin-top: 10px;
-  padding: 4px 12px 8px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.8);
-  border: 1px solid var(--tool-line);
-}
-
-.toolbox-dock-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 0 4px;
-}
-
-.toolbox-dock-title { font-size: 13px; font-weight: 600; }
-
-.toolbox-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 0;
-  border-top: 1px solid rgba(23, 32, 46, 0.07);
-}
-
-.toolbox-row:first-of-type { border-top: none; }
-
-.toolbox-icon {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  color: var(--ink-2);
-  background: rgba(23, 32, 46, 0.06);
-  flex: none;
-}
-
-.toolbox-icon svg { width: 15px; height: 15px; }
-.toolbox-name { font-size: 13px; }
-
 /* 工具柜：每个工具是 1:2 的长方形，钉子钉在右边 */
 .toolbox-grid {
   margin-top: 14px;
