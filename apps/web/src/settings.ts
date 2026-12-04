@@ -1,7 +1,12 @@
 export type RenderMode = 'replace' | 'keep';
 
-/** 工具条上可以摆放的功能 */
-export type DockItem = 'undo' | 'eraser' | 'pen';
+/**
+ * 工具（块）的标识。
+ *
+ * 界面上的工具都用同一种结构：图标 + 名称 + 钉子，子设置在下面。
+ * 见 docs/ui-spec.md
+ */
+export type BlockId = 'undo' | 'pen' | 'eraser';
 
 export interface Settings {
   renderMode: RenderMode;
@@ -15,75 +20,107 @@ export interface Settings {
    */
   verifyWithVlm: boolean;
   /**
-   * 笔迹粗细档位。
+   * 笔迹粗细：笔宽占字高的比例。
    *
-   * 粗细明显影响识别率，而且两个后端的最优值相反：
-   * 端侧符号模型按包围盒归一化后线宽固定在 2 像素左右最好，
-   * 太细或太粗都会崩；多模态模型则偏爱更粗的笔画。
-   *
-   * 存的是**相对字高的比例**而不是绝对像素：
-   * 识别端会按包围盒归一化，只有比例才是各端一致的口径。
+   * 存比例而不是绝对像素：识别端按包围盒归一化，
+   * 只有比例才是各端一致的口径。
    */
-  penWeight: 'thin' | 'normal' | 'bold';
+  penRatio: number;
   /** 笔迹颜色 */
   penColor: string;
-  /** 工具条上常驻的功能 */
-  dock: DockItem[];
+  /** 钉在 dock 左组的块 */
+  pinned: BlockId[];
 }
 
 const KEY = 'inkmath.settings.v1';
+const USAGE_KEY = 'inkmath.usage.v1';
 
-/** 笔迹粗细档位：笔宽占字高的比例 */
-export const PEN_WEIGHTS: Record<Settings['penWeight'], number> = {
-  thin: 0.028,
-  normal: 0.05,
-  bold: 0.085,
-};
+/** 粗细滑块的取值范围 */
+export const PEN_RATIO_MIN = 0.02;
+export const PEN_RATIO_MAX = 0.12;
+export const PEN_RATIO_STEP = 0.005;
 
 /** 常用笔色，第一个是默认的墨色 */
 export const PEN_COLORS: { value: string; label: string }[] = [
   { value: '#17202E', label: '墨黑' },
-  { value: '#1D4ED8', label: '蓝' },
+  { value: '#2A4EC4', label: '蓝' },
   { value: '#B91C1C', label: '红' },
   { value: '#047857', label: '绿' },
 ];
 
-/** 全部可选的功能，用户挑哪些常驻工具条 */
-export const DOCK_ITEMS: DockItem[] = ['undo', 'eraser', 'pen'];
+/**
+ * 工具块。
+ *
+ * 只放**在纸面上真的能做事**的：撤销、笔、橡皮。
+ * 规整与识别详情不是画布上的动作，放设置面板里。
+ */
+export const BLOCKS: BlockId[] = ['undo', 'pen', 'eraser'];
 
-/** 各功能在设置里的名字 */
-export const DOCK_LABELS: Record<DockItem, string> = {
+/** 各块的名字 */
+export const BLOCK_LABELS: Record<BlockId, string> = {
   undo: '撤销',
-  eraser: '橡皮',
   pen: '笔',
+  eraser: '橡皮',
 };
+
+/** 默认钉在 dock 上的块 */
+export const DEFAULT_PINNED: BlockId[] = ['undo', 'pen', 'eraser'];
+
+/** 未置顶时按什么顺序排（使用率全为零时用这个） */
+export const BLOCK_ORDER: BlockId[] = ['undo', 'pen', 'eraser'];
+
+/** 粗细档位名，滑块旁显示 */
+export function penRatioLabel(ratio: number): '细' | '中' | '粗' {
+  if (ratio < 0.035) return '细';
+  if (ratio < 0.07) return '中';
+  return '粗';
+}
+
+/** 把比例夹到滑块范围并对齐到步长 */
+export function clampPenRatio(value: number): number {
+  if (!Number.isFinite(value)) return 0.05;
+  const steps = Math.round((value - PEN_RATIO_MIN) / PEN_RATIO_STEP);
+  const clamped = Math.min(PEN_RATIO_MAX, Math.max(PEN_RATIO_MIN, PEN_RATIO_MIN + steps * PEN_RATIO_STEP));
+  return Number(clamped.toFixed(4));
+}
 
 const DEFAULTS: Settings = {
   renderMode: 'replace',
   backendId: 'symbols-onnx',
   verifyWithVlm: true,
-  penWeight: 'normal',
+  penRatio: 0.05,
   penColor: PEN_COLORS[0]!.value,
-  dock: [...DOCK_ITEMS],
+  pinned: [...DEFAULT_PINNED],
 };
+
+/** 旧版本的粗细档位，换算成比例 */
+const LEGACY_RATIO: Record<string, number> = { thin: 0.028, normal: 0.05, bold: 0.085 };
 
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULTS };
-    const parsed = JSON.parse(raw) as Partial<Settings>;
-    const weight = parsed.penWeight;
-    const color = typeof parsed.penColor === 'string' ? parsed.penColor : DEFAULTS.penColor;
-    const dock = Array.isArray(parsed.dock)
-      ? parsed.dock.filter((d): d is DockItem => DOCK_ITEMS.includes(d))
-      : DEFAULTS.dock;
+    const parsed = JSON.parse(raw) as Partial<Settings> & {
+      penWeight?: string;
+      dock?: string[];
+    };
+    const ratio = typeof parsed.penRatio === 'number'
+      ? parsed.penRatio
+      : LEGACY_RATIO[parsed.penWeight ?? ''] ?? DEFAULTS.penRatio;
+
+    const pinned = Array.isArray(parsed.pinned)
+      ? parsed.pinned.filter((id): id is BlockId => BLOCKS.includes(id))
+      : Array.isArray(parsed.dock)
+        ? parsed.dock.filter((id): id is BlockId => (BLOCKS as string[]).includes(id))
+        : DEFAULTS.pinned;
+
     return {
       renderMode: parsed.renderMode === 'keep' ? 'keep' : 'replace',
       backendId: typeof parsed.backendId === 'string' ? parsed.backendId : DEFAULTS.backendId,
       verifyWithVlm: parsed.verifyWithVlm !== false,
-      penWeight: weight === 'thin' || weight === 'bold' ? weight : DEFAULTS.penWeight,
-      penColor: color,
-      dock: dock.length ? dock : [...DEFAULTS.dock],
+      penRatio: clampPenRatio(ratio),
+      penColor: typeof parsed.penColor === 'string' ? parsed.penColor : DEFAULTS.penColor,
+      pinned: [...pinned],
     };
   } catch {
     return { ...DEFAULTS };
@@ -95,5 +132,32 @@ export function saveSettings(settings: Settings): void {
     localStorage.setItem(KEY, JSON.stringify(settings));
   } catch {
     // 隐私模式下写入会失败，设置仅在本次会话生效
+  }
+}
+
+/** 各块的使用次数，用于把高频但没置顶的块排到 dock 右侧 */
+export type Usage = Partial<Record<BlockId, number>>;
+
+export function loadUsage(): Usage {
+  try {
+    const raw = localStorage.getItem(USAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const out: Usage = {};
+    for (const id of BLOCKS) {
+      const n = parsed[id];
+      if (typeof n === 'number' && Number.isFinite(n)) out[id] = n;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveUsage(usage: Usage): void {
+  try {
+    localStorage.setItem(USAGE_KEY, JSON.stringify(usage));
+  } catch {
+    // 隐私模式下写入会失败，使用统计仅在本次会话生效
   }
 }
