@@ -1263,7 +1263,7 @@ export function mount(root: HTMLElement): void {
     layoutHead.append(layoutIcon, layoutName);
     const layoutBody = document.createElement('div');
     layoutBody.className = 'block-body';
-    layoutBody.appendChild(renderModeField(true));
+    layoutBody.appendChild(renderModeField(false));
     const layoutNote = document.createElement('p');
     layoutNote.className = 'field-note';
     layoutNote.textContent = '覆盖原位时，规整后的式子按你写的位置逐个符号落回原处';
