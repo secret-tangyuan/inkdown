@@ -56,12 +56,18 @@ export class InkCapture {
 
   constructor(private readonly el: HTMLElement, private readonly opts: InkCaptureOptions = {}) {}
 
+  /**
+   * 开始采集。
+   *
+   * 只把 pointerup 与 pointercancel 当作笔画结束：
+   * pointerleave 在设置指针捕获时也会触发，把它当成抬笔会让笔画在半途被截断。
+   * 指针捕获本身保证笔画画到画布外也继续跟手。
+   */
   attach(): void {
     this.el.addEventListener('pointerdown', this.onDown);
     this.el.addEventListener('pointermove', this.onMove);
     this.el.addEventListener('pointerup', this.onUp);
     this.el.addEventListener('pointercancel', this.onUp);
-    this.el.addEventListener('pointerleave', this.onUp);
     this.el.style.touchAction = 'none';
   }
 
@@ -70,7 +76,6 @@ export class InkCapture {
     this.el.removeEventListener('pointermove', this.onMove);
     this.el.removeEventListener('pointerup', this.onUp);
     this.el.removeEventListener('pointercancel', this.onUp);
-    this.el.removeEventListener('pointerleave', this.onUp);
   }
 
   getStrokes(): readonly Stroke[] {
@@ -126,13 +131,14 @@ export class InkCapture {
 
     if (source === 'pen') {
       this.lastPenAt = now;
-      if (this.active && this.activePointerId !== null) {
-        this.pointerMap.delete(this.activePointerId);
-        this.active = null;
-        this.activePointerId = null;
-      }
     } else if (source === 'touch' && this.suppressedByPalm(now)) {
       return;
+    }
+
+    // 上一笔还没抬就有新的落笔：先把上一笔按已有点收尾，不能整笔丢掉
+    if (this.active && this.activePointerId !== null && this.activePointerId !== e.pointerId) {
+      this.pointerMap.delete(this.activePointerId);
+      this.finishActive();
     }
 
     this.pointerMap.set(e.pointerId, source);
@@ -171,12 +177,18 @@ export class InkCapture {
 
   private onUp = (e: PointerEvent): void => {
     if (!this.active || this.activePointerId !== e.pointerId) return;
-    const finished = this.active;
-    this.active = null;
-    this.activePointerId = null;
     this.pointerMap.delete(e.pointerId);
     this.eraseSnapshotTaken = false;
     try { this.el.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+    this.finishActive();
+  };
+
+  /** 收尾当前笔画：点够两个才成笔，橡皮擦除不算落笔。 */
+  private finishActive(): void {
+    const finished = this.active;
+    this.active = null;
+    this.activePointerId = null;
+    if (!finished) return;
 
     this.opts.onActiveStroke?.(null);
     if (finished.points.length < 2) return;

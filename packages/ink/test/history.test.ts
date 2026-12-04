@@ -26,8 +26,8 @@ class FakeCanvas {
   }
 }
 
-const pointer = (x: number, y: number) => ({
-  pointerId: 1,
+const pointer = (x: number, y: number, pointerId = 1) => ({
+  pointerId,
   pointerType: 'mouse',
   clientX: x,
   clientY: y,
@@ -44,6 +44,9 @@ function setup(isErasing: () => boolean = () => false) {
     for (const [x, y] of points.slice(1)) el.emit('pointermove', pointer(x, y));
     el.emit('pointerup', pointer(points[points.length - 1]![0], points[points.length - 1]![1]));
   };
+  const down = (x: number, y: number, pointerId = 1) => el.emit('pointerdown', pointer(x, y, pointerId));
+  const move = (x: number, y: number, pointerId = 1) => el.emit('pointermove', pointer(x, y, pointerId));
+  const up = (x: number, y: number, pointerId = 1) => el.emit('pointerup', pointer(x, y, pointerId));
   return { el, capture, write };
 }
 
@@ -83,6 +86,20 @@ describe('撤销栈', () => {
     expect(capture.getStrokes()).toHaveLength(2);
     capture.undo();
     expect(capture.getStrokes()).toHaveLength(1);
+  });
+
+  it('新的落笔到来时上一笔先收尾，不整笔丢掉', () => {
+    const el = new FakeCanvas();
+    const capture = new InkCapture(el as unknown as HTMLElement);
+    capture.attach();
+    el.emit('pointerdown', pointer(10, 10));
+    el.emit('pointermove', pointer(20, 20));
+    // 还没抬笔，第二根手指就落下去了
+    el.emit('pointerdown', pointer(60, 60, 2));
+    expect(capture.getStrokes()).toHaveLength(1);
+    el.emit('pointermove', pointer(70, 70, 2));
+    el.emit('pointerup', pointer(70, 70, 2));
+    expect(capture.getStrokes()).toHaveLength(2);
   });
 
   it('笔画记的是相对字高的比例', () => {
