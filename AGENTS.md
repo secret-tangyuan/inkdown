@@ -70,6 +70,19 @@
 
 下载统一走 `tools/fastdl.py`（并发分段，代理下单连接只有 0.2 MB/s，并发可到 2~7 MB/s）。
 
+# mmx 调用审批
+
+- 任何 `mmx ...` 命令（text / image / video / speech / search / file / vision，含全部子命令）
+  在执行前必须先把**完整命令与参数**贴给用户，等用户**手动回复批准**后才能执行。
+- 只贴命令不算完成审批：**必须停下来**，等用户回话。用户没有回复就是没批准。
+- 审批内容必须写清：完整命令、每个参数的值、预计消耗（时长 / 分辨率 / 张数 / 费用）、
+  本次要达成什么效果、产物落在哪个路径。
+- 一次批准只覆盖当次那一条命令。要跑第二条、换参数重试、或者换模型，都要重新贴参数重新等批准。
+- 未获批准前只允许只读准备：`--help`、`--dry-run`、`mmx quota show`、`mmx auth status`。
+- 定时任务 / 自动化 / 循环重试里的 mmx 调用同样要逐次审批，禁止自行重试。
+- 生图默认模型 `MiniMax-H3-Image`（`mmx image generate --model MiniMax-H3-Image`），
+  不用旧的 `image-01`，除非用户在那一次调用里明确指定。
+
 ## 踩过的坑
 
 - **inkml 的坐标解析**：部分文件把同一组 (X, Y) 点平移复制了三遍，
@@ -130,6 +143,24 @@
 - **全局 DP 解码切分行会组合爆炸**：一行二十多个笔画单位时，
   枚举所有切分组合实测要 73 秒一条。只能做局部修正：
   几何切分打底，只对把握不大的段尝试合并或拆分。
+
+## 桌面端的本地推理服务
+
+桌面端把 llama-server 与模型权重内置在安装包里，应用自己托管这个进程。
+
+| 约定 | 说明 |
+| --- | --- |
+| 不弹窗口 | Windows 上用 `CREATE_NO_WINDOW` 创建，不出现控制台 |
+| 不开机自启 | 不写注册表、Run 键、计划任务 |
+| 端口不写死 | 向系统要空闲端口（绑 `127.0.0.1:0`），被占就换下一个重试 |
+| 退出必回收 | 正常退出时 kill 并 wait；异常退出由 Windows Job Object 兜底 |
+| 日志落盘 | `--log-file` 加上自己接管 stdout/stderr，写到 `%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\` |
+
+**权重不入库**（约 670 MB）。构建前先跑 `tools/prepare-inference-resources.ps1`
+把运行库与权重摆到 `apps/desktop/src-tauri/resources/inference/`。
+
+**release 版必须用 `tauri build` 构建**：`cargo build --release` 不带
+`custom-protocol` feature，会走 devUrl 去连开发服务器，产物是错的。
 
 ## 测试
 

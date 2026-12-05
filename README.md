@@ -53,10 +53,23 @@ npm run dev            # 浏览器打开 http://localhost:5173
 两个后端默认**串成级联**：先用端侧符号模型，它的结果解析不成算式时，
 自动换多模态模型复核（设置里的「复核」可以关掉）。
 
-启动本地推理服务（多模态后端需要）：
+#### 本地推理服务
+
+**桌面端自带推理服务**：安装包里已经内置了 llama-server 与模型权重，
+应用启动时在后台拉起它（不弹窗口、不写开机自启），关闭时确保回收。
+端口由系统分配，占用就换一个；日志写在
+`%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\`。
+
+从源码构建前先摆好推理服务的文件：
 
 ```bash
-tools\serve-vlm-v2.cmd      # 微调过的 0.8B（Q4_K_M，510 MB）
+tools\prepare-inference-resources.ps1   # 运行库与权重，共约 670 MB
+```
+
+**浏览器版需要自己起服务**（浏览器不能拉起本地进程）：
+
+```bash
+tools\serve-vlm-v2.cmd      # 微调过的 0.8B（Q4_K_M，510 MB），固定 8099 端口
 ```
 
 浏览器里 `npm run dev` 会把 `/vlm/*` 转发到 `127.0.0.1:8099`，无需处理跨域。
