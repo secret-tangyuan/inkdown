@@ -6,6 +6,7 @@ import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
 import { refineSegments, type Segment, type SymbolClassifier } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
+import { toInternalSymbol } from '../symbols.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
 export interface OnnxBackendOptions {
@@ -69,7 +70,10 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
     const tensor = new ort.Tensor('float32', data, [1, 1, vocab.size, vocab.size]);
     const out = await session.run({ input: tensor });
     const logits = out.logits?.data ?? out[Object.keys(out)[0]!]!.data;
-    return pickLabel(Array.from(logits), vocab.labels);
+    const guess = pickLabel(Array.from(logits), vocab.labels);
+    // 词表是 LaTeX 标签（方括号、\times、\div……），求值层不认：
+    // 在分类器出口就对齐，切分修正的语法检查与最终输出才都拿得到合法算式
+    return { ...guess, label: toInternalSymbol(guess.label) };
   };
 
   return {

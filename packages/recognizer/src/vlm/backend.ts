@@ -1,5 +1,6 @@
 import { referenceHeight, type Stroke } from '@inkmath/ink';
 import { groupStrokesByRows } from '../segment.js';
+import { LATEX_SYMBOLS } from '../symbols.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
 export interface VlmBackendOptions {
@@ -179,25 +180,22 @@ export function renderRow(
 /**
  * LaTeX 命令到内部记号的映射。
  *
+ * 与内部记号等价的写法（乘除号、方括号、花括号）在 `symbols.ts` 里两个后端共用；
+ * 这里只补多模态特有的：排版命令直接丢掉，`\pm` 退化成加号。
+ *
  * 键里必须写成双反斜杠：单反斜杠的 \t 是制表符、\! 是叹号，
  * 写单反斜杠会让这些命令永远匹配不上模型输出——
  * 乘号就是这样被整条丢掉的。
  */
 const SYMBOL_MAP: Record<string, string> = {
-  '\\times': 'x',
-  '\\div': '/',
-  '\\cdot': 'x',
-  '\\cdotp': 'x',
+  ...LATEX_SYMBOLS,
   '\\pm': '+',
-  '\\ast': 'x',
   '\\left': '',
   '\\right': '',
   '\\!': '',
   '\\,': '',
   '\\;': '',
   '\\ ': '',
-  '\\{': '(',
-  '\\}': ')',
 };
 
 /** 把模型返回的 LaTeX 切成符号序列。 */
@@ -208,7 +206,10 @@ export function tokenize(text: string): RecognizedToken[] {
     .trim();
   const parts = cleaned
     .split(/\s+/)
-    .flatMap((chunk) => chunk.split(/(?=\left)|(?=\right)|(?=[+\-*/=(),])/))
+    // 运算符、括号、LaTeX 命令两边都切开，并把它们本身留下：
+    // 提示词没要求模型用空格分开符号，紧凑的 `(1+2)`、`12\times22` 里
+    // 只在分隔符前面切会留下 `(1`、`+2` 这种半截，整段被丢掉
+    .flatMap((chunk) => chunk.split(/(\\[a-zA-Z]+|\\.|[+\-*/=(),[\]])/))
     .map((s) => s.trim())
     .filter(Boolean);
 

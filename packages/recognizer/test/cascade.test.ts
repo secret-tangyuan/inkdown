@@ -50,6 +50,17 @@ describe('级联后端', () => {
     expect(r.note).toBe('复核未生效，结果可能不准确');
   });
 
+  it('备用后端一个符号都没交出来时，仍交出首选的结果', async () => {
+    const cascade = createCascadeRecognizer({
+      primary: recognizer({ lines: [line('1')] }),
+      fallback: recognizer({ lines: [] }),
+      isAcceptable: () => false,
+    });
+    const r = await cascade.recognize(strokes);
+    expect(r.lines[0]!.tokens[0]!.text).toBe('1');
+    expect(r.note).toBe('复核没有给出结果，显示的是首选引擎的识别');
+  });
+
   it('两个后端都失败时抛错', async () => {
     const cascade = createCascadeRecognizer({
       primary: recognizer({ lines: [] }, true),

@@ -1,5 +1,6 @@
 export * from './types.js';
 export * from './segment.js';
+export * from './symbols.js';
 export * from './backends/index.js';
 export * from './decode.js';
 export * from './cascade.js';
