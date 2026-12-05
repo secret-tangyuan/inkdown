@@ -17,6 +17,18 @@ export interface InkCaptureOptions {
   onErase?: (removed: Stroke[]) => void;
   /** 返回 true 时当前输入按橡皮处理 */
   isErasing?: () => boolean;
+  /**
+   * 返回 false 时不采集。
+   *
+   * 点选与拖动工具下，画布上的指针事件归界面自己处理，不能再被记成笔画。
+   */
+  enabled?: () => boolean;
+  /**
+   * 画布当前的平移量：屏幕坐标 = 世界坐标 + 平移量。
+   *
+   * 纸面是无限画布，笔迹存的是世界坐标，拖动画布不会改动已有笔迹。
+   */
+  offset?: () => { x: number; y: number };
   /** 掌托抑制窗口：此窗口内的触摸输入被忽略 */
   palmWindowMs?: number;
 }
@@ -126,6 +138,8 @@ export class InkCapture {
   }
 
   private onDown = (e: PointerEvent): void => {
+    if (this.opts.enabled && !this.opts.enabled()) return;
+
     const source = this.sourceOf(e);
     const now = e.timeStamp || performance.now();
 
@@ -212,11 +226,12 @@ export class InkCapture {
 
   private toPoint(e: PointerEvent): Point {
     const rect = this.el.getBoundingClientRect();
+    const offset = this.opts.offset?.() ?? { x: 0, y: 0 };
     const raw = e.pressure;
     const p = e.pointerType === 'pen' && raw > 0 ? raw : 0.5;
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      x: e.clientX - rect.left - offset.x,
+      y: e.clientY - rect.top - offset.y,
       p: Math.max(0.05, Math.min(1, p)),
       t: e.timeStamp || performance.now(),
     };

@@ -106,6 +106,13 @@ describe('使用统计', () => {
 
 describe('工具清单', () => {
   it('只有画布上真能用的工具', () => {
-    expect(BLOCKS).toEqual(['undo', 'pen', 'eraser']);
+    expect(BLOCKS).toEqual(['undo', 'pen', 'eraser', 'select', 'pan']);
+  });
+
+  it('新工具不改变默认置顶，落在未置顶组里', () => {
+    reset();
+    const settings = loadSettings();
+    expect(settings.pinned).toEqual(['undo', 'pen', 'eraser']);
+    expect(BLOCKS.filter((id) => !settings.pinned.includes(id))).toEqual(['select', 'pan']);
   });
 });

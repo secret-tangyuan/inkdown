@@ -193,7 +193,8 @@ body {
 }
 
 .tool:hover:not(:disabled) { background: rgba(23, 32, 46, 0.05); }
-.tool[aria-pressed="true"] { background: rgba(42, 78, 196, 0.12); color: var(--print); }
+/* 当前模式的高亮要压过 hover：刚点完那一下最需要看见自己进了哪个模式 */
+.tool[aria-pressed="true"]:not(:disabled) { background: rgba(42, 78, 196, 0.12); color: var(--print); }
 .tool:disabled { opacity: 0.32; cursor: default; }
 .tool svg { width: 21px; height: 21px; }
 
@@ -427,6 +428,76 @@ body {
 }
 
 .swatch[aria-pressed="true"] { border-color: var(--print); box-shadow: none; }
+
+/* ---------- 点选修改浮层 ---------- */
+.edit-pop {
+  position: fixed;
+  z-index: 7;
+  width: min(304px, calc(100vw - 16px));
+  /* 矮屏、横屏下宁可浮层自己滚动，也不能让"删除"掉到屏幕外够不着 */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  display: grid;
+  gap: 9px;
+  padding: 11px 12px 12px;
+  border-radius: 16px;
+  background: var(--tool-bg);
+  border: 1px solid var(--tool-line);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(16px);
+}
+
+.edit-title {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.edit-modes button { flex: 1 1 0; min-height: 36px; }
+
+/* 18 个键排成 6 列 3 行：每键约 42×44，手指够得着 */
+.edit-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+
+.edit-key {
+  height: 44px;
+  padding: 0;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 560;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--tool-line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.edit-key:hover { color: var(--print); border-color: rgba(42, 78, 196, 0.4); }
+.edit-key:active { background: rgba(42, 78, 196, 0.08); }
+
+.edit-delete { justify-content: center; min-height: 44px; color: var(--danger); }
+.edit-delete svg { color: var(--danger); }
+
+/* 矮视口（横屏手机）：浮层压扁一点，整层才落在工具条上方，不盖住工具的小三角 */
+@media (max-height: 480px) {
+  .edit-pop { gap: 7px; padding: 9px 12px 10px; }
+  .edit-key { height: 36px; font-size: 16px; }
+  .edit-modes button { min-height: 32px; }
+  .edit-delete { min-height: 36px; }
+}
+
+.detail-edited {
+  display: inline-block;
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  background: rgba(23, 32, 46, 0.07);
+}
 
 /* ---------- 滑动清空 ---------- */
 .slide-wrap { display: grid; gap: 6px; }

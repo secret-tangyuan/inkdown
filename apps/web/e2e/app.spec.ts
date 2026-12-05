@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { withoutVlm } from './support';
 
 /** 在画布上画一段折线，模拟手写输入。 */
 async function drawStroke(page: Page, points: [number, number][]): Promise<void> {
@@ -22,6 +23,32 @@ async function inkPixels(page: Page): Promise<number> {
     for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 10) n++;
     return n;
   });
+}
+
+/** 画布上某一列着墨的像素数，x 是画布内的坐标。 */
+async function inkColumn(page: Page, x: number): Promise<number> {
+  return page.evaluate((cx) => {
+    const c = document.querySelector('#ink') as HTMLCanvasElement;
+    const dpr = window.devicePixelRatio || 1;
+    const d = c.getContext('2d')!.getImageData(Math.round(cx * dpr), 0, 1, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 10) n++;
+    return n;
+  }, x);
+}
+
+/** 让识别用不了：纸面上只留手写笔迹，测试不去依赖识别结果。 */
+async function withoutRecognition(page: Page): Promise<void> {
+  await withoutVlm(page);
+  await page.route('**/models/symbols.*', (route) => route.abort());
+}
+
+/** 拖动画布：从 from 拖到 to（页面坐标）。 */
+async function dragCanvas(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  await page.mouse.move(from[0], from[1]);
+  await page.mouse.down();
+  await page.mouse.move(to[0], to[1], { steps: 6 });
+  await page.mouse.up();
 }
 
 /** 打开某个工具的设置（图标上方的小三角）。 */
@@ -229,4 +256,67 @@ test('完全水平或垂直的笔画也要显示出来', async ({ page }) => {
   await drawStroke(page, [[90, 240], [310, 240]]);
   await page.waitForTimeout(200);
   expect(await inkPixels(page)).toBeGreaterThan(100);
+});
+
+test('笔、橡皮、点选、拖动四种模式互斥，再点一次当前模式回到笔', async ({ page }) => {
+  await page.goto('/');
+  const tool = (id: string) => page.locator(`.tool[data-block="${id}"]`);
+
+  await page.click('.tool[data-block="pan"]');
+  await expect(tool('pan')).toHaveAttribute('aria-pressed', 'true');
+  await page.click('.tool[data-block="select"]');
+  await expect(tool('select')).toHaveAttribute('aria-pressed', 'true');
+  await expect(tool('pan')).toHaveAttribute('aria-pressed', 'false');
+  await page.click('.tool[data-block="select"]');
+  await expect(tool('select')).toHaveAttribute('aria-pressed', 'false');
+  await expect(tool('pen')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('点选工具下点击和拖动都不落墨', async ({ page }) => {
+  await page.goto('/');
+  await withoutRecognition(page);
+  await page.click('.tool[data-block="select"]');
+  await drawStroke(page, [[100, 200], [200, 240]]);
+  await page.mouse.click(300, 300);
+  await page.waitForTimeout(200);
+  expect(await inkPixels(page)).toBe(0);
+  await expect(page.locator('#edit-pop')).toBeHidden();
+});
+
+test('拖动工具平移纸面：笔迹跟着走，新写的落在平移后的位置', async ({ page }) => {
+  await page.goto('/');
+  await withoutRecognition(page);
+  const box = (await page.locator('#ink').boundingBox())!;
+
+  await drawStroke(page, [[box.x + 100, box.y + 150], [box.x + 200, box.y + 150]]);
+  await expect.poll(() => inkColumn(page, 150)).toBeGreaterThan(0);
+
+  await page.click('.tool[data-block="pan"]');
+  await dragCanvas(page, [box.x + 300, box.y + 300], [box.x + 380, box.y + 360]);
+  // 笔迹整体跟着视野走
+  await expect.poll(() => inkColumn(page, 150)).toBe(0);
+  await expect.poll(() => inkColumn(page, 230)).toBeGreaterThan(0);
+
+  // 回到笔之后接着写：记的是世界坐标，视野移回去时它出现在该在的位置
+  await page.click('.tool[data-block="pen"]');
+  await drawStroke(page, [[box.x + 300, box.y + 300], [box.x + 360, box.y + 300]]);
+  await page.click('.tool[data-block="pan"]');
+  await dragCanvas(page, [box.x + 380, box.y + 360], [box.x + 300, box.y + 300]);
+  await expect.poll(() => inkColumn(page, 300)).toBe(0);
+  await expect.poll(() => inkColumn(page, 220)).toBeGreaterThan(0);
+});
+
+test('拖动工具的"回到笔迹"把视野拉回来', async ({ page }) => {
+  await page.goto('/');
+  await withoutRecognition(page);
+  const box = (await page.locator('#ink').boundingBox())!;
+
+  await drawStroke(page, [[box.x + 100, box.y + 150], [box.x + 200, box.y + 150]]);
+  await page.click('.tool[data-block="pan"]');
+  await dragCanvas(page, [box.x + 20, box.y + 400], [box.x + box.width - 20, box.y + 400]);
+  await expect.poll(() => inkPixels(page)).toBe(0);
+
+  await page.click('.dock-item:has(.tool[data-block="pan"]) .tool-mark');
+  await page.click('#tool-pop .mode-btn');
+  await expect.poll(() => inkColumn(page, box.width / 2)).toBeGreaterThan(0);
 });

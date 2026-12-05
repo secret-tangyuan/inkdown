@@ -1,0 +1,40 @@
+import type { Page } from '@playwright/test';
+
+/**
+ * 让多模态复核不可用。
+ *
+ * E2E 不该依赖本机是否起着推理服务：服务在跑时，级联会用多模态的转写覆盖端侧结果；
+ * 服务不在时则交出端侧结果并说明"复核未生效"。两种情况结果不同，用例就会时过时挂。
+ * 这里统一按"服务不在"来跑，端侧识别链路是确定的。
+ *
+ * 只拦推理请求，不拦模块本身：拦掉模块会让多模态后端创建失败，连累整条识别链路。
+ */
+export async function withoutVlm(page: Page): Promise<void> {
+  await page.route(/chat\/completions/, (route) => route.abort());
+}
+
+/** 等识别开始：状态条进入"识别中"。 */
+export async function waitRecognizing(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => document.querySelector<HTMLElement>('#status')?.dataset.state === 'busy',
+    undefined,
+    { timeout: 30_000 },
+  );
+}
+
+/**
+ * 等识别跑完：状态从"识别中"变成完成、失败或带说明的完成。
+ *
+ * 固定等几秒不可靠：整套用例连跑时端侧模型加载要几秒，
+ * 等短了会在识别完成前就去点纸面，那时还没有规整结果。
+ */
+export async function waitRecognized(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => {
+      const state = document.querySelector<HTMLElement>('#status')?.dataset.state;
+      return !!state && state !== 'busy';
+    },
+    undefined,
+    { timeout: 30_000 },
+  );
+}

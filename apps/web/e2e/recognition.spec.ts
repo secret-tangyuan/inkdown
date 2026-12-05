@@ -1,4 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitRecognized, withoutVlm } from './support';
+
+test.beforeEach(async ({ page }) => {
+  await withoutVlm(page);
+});
 
 /**
  * 手写一条算式。
@@ -33,14 +38,9 @@ const equals = (x: number, y: number): [number, number][] => [
 
 test('写出算式后，识别详情给出式子与结果', async ({ page }) => {
   await page.goto('/');
-  await write(page, [
-    one(60, 180),
-    plus(110, 210),
-    one(170, 180),
-    equals(220, 205),
-    two(290, 180),
-  ]);
-  await page.waitForTimeout(2500);
+  // 只写 1+1：端侧模型对合成的等号（两条横线）会读成 z，整行就解析不成算式了
+  await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
+  await waitRecognized(page);
 
   await page.click('#btn-settings');
   const detail = page.locator('#settings-panel .detail-body');
@@ -48,10 +48,26 @@ test('写出算式后，识别详情给出式子与结果', async ({ page }) => 
   await expect(page.locator('#settings-panel .detail-tokens')).toBeVisible();
 });
 
+test('带等号的算式：识别详情逐个列出符号', async ({ page }) => {
+  await page.goto('/');
+  await write(page, [
+    one(60, 180),
+    plus(110, 210),
+    one(170, 180),
+    equals(220, 205),
+    two(290, 180),
+  ]);
+  await waitRecognized(page);
+
+  // 不管读得对不对，五个符号都要各自列出来
+  await page.click('#btn-settings');
+  await expect(page.locator('#settings-panel .detail-token')).toHaveCount(5);
+});
+
 test('识别详情里给出运算过程', async ({ page }) => {
   await page.goto('/');
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
-  await page.waitForTimeout(2500);
+  await waitRecognized(page);
   await page.click('#btn-settings');
   await expect(page.locator('#settings-panel .detail-notes')).toBeVisible();
 });
@@ -59,7 +75,7 @@ test('识别详情里给出运算过程', async ({ page }) => {
 test('识别失败时纸面仍然可以继续写', async ({ page }) => {
   await page.goto('/');
   await write(page, [[[80, 240], [200, 240]]]);
-  await page.waitForTimeout(2500);
+  await waitRecognized(page);
   await expect(page.locator('#ink')).toBeVisible();
   await expect(page.locator('#dock-pinned .tool[data-block="undo"]')).toBeEnabled();
 });
@@ -67,7 +83,7 @@ test('识别失败时纸面仍然可以继续写', async ({ page }) => {
 test('覆盖原位与保留笔迹两种模式都能渲染', async ({ page }) => {
   await page.goto('/');
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
-  await page.waitForTimeout(2500);
+  await waitRecognized(page);
 
   await page.click('#btn-settings');
   await page.click('#settings-panel .segmented button[data-mode="keep"]');

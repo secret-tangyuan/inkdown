@@ -5,10 +5,11 @@ import {
   fitTypesetSize,
   measureTypeset,
   renderStrokes,
+  typesetFont,
   type Box,
   type Stroke,
 } from '@inkmath/ink';
-import { evaluate, explainSteps, formatLexemes, formatNumber, parse } from '@inkmath/core';
+import { evaluate, explainSteps, formatLexemes, formatNumber, normalizeLexeme, parse } from '@inkmath/core';
 import { clusterStrokesByRows, createRegistry } from '@inkmath/recognizer';
 import type { RecognizedLine, Recognizer } from '@inkmath/recognizer';
 import {
@@ -31,6 +32,9 @@ import {
 } from './settings';
 import { buildRecognizer } from './accept';
 import { inferenceStart, isDesktop } from './desktop';
+import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type TokenEdits } from './edit';
+import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
+import { centerOn, toWorld, type Viewport } from './viewport';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
@@ -45,26 +49,66 @@ import paletteIcon from '@tabler/icons/outline/palette.svg?raw';
 import pinIcon from '@tabler/icons/outline/pinned.svg?raw';
 import pinOffIcon from '@tabler/icons/outline/pinned-off.svg?raw';
 import trashIcon from '@tabler/icons/outline/trash.svg?raw';
+import handClickIcon from '@tabler/icons/outline/hand-click.svg?raw';
+import handMoveIcon from '@tabler/icons/outline/hand-move.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
 /** 停笔多久后开始识别并规整 */
 const IDLE_DELAY_MS = 1000;
-/** 未置顶的高频组最多放几个 */
-const FREQUENT_MAX = 3;
+/**
+ * 未置顶的高频组最多放几个。
+ *
+ * 工具一共五个：放 4 个才能保证每个工具都够得着，不会因为取消置顶就消失。
+ */
+const FREQUENT_MAX = 4;
+/** 字形比原来写的宽时最多探出多少（一条竖线写成的 1） */
+const GLYPH_OVERHANG = 16;
+/** 点选工具下，按下到抬起移动不超过这么多像素才算"点一下" */
+const TAP_SLOP = 10;
+/** 点选的命中区至少这么宽，手指才点得中 */
+const TOUCH_MIN = 24;
+/** 点选时符号上下各放宽这么多像素：点在符号的顶边或底边不该落空 */
+const TAP_MARGIN_Y = 6;
+/** 贴合后的字号范围（像素） */
+const MIN_GLYPH_SIZE = 10;
+const MAX_GLYPH_SIZE = 160;
+/** 手动插入的符号与邻居的间距（相对字高） */
+const INSERT_GAP_RATIO = 0.12;
 
 const INK_COLOR = '#17202e';
 const PRINT_COLOR = '#2A4EC4';
 const DANGER_COLOR = '#c0392b';
 
+/** 纸面上的四种模式，互斥 */
+type Mode = 'pen' | 'eraser' | 'select' | 'pan';
+type EditAction = 'replace' | 'before' | 'after';
+
 interface LineOutcome {
+  /** 套上手动修改之后的符号序列 */
   line: RecognizedLine;
+  /** 识别后端原样给出的结果，改动只发生在 line 上 */
+  source: RecognizedLine;
   expression: string;
   result: string;
   unknown: boolean;
   error?: string;
   /** 拿不到置信度时是空的 */
   minConfidence?: number;
+  /** 用户手动改过这一行 */
+  edited: boolean;
+  /** 结果接在式子右边放不下，落到下一行 */
+  resultBelow: boolean;
+  /** 保留笔迹模式下式子的字号 */
+  keepSize: number;
+}
+
+/** 规整后画在纸面上的一个符号，及其命中区（世界坐标） */
+interface Placement {
+  signature: string;
+  index: number;
+  rect: Box;
+  text: string;
 }
 
 interface RowView {
@@ -124,7 +168,10 @@ export function mount(root: HTMLElement): void {
   const detailNote = document.createElement('p');
   detailNote.className = 'field-note';
 
-  let erasing = false;
+  /** 画布当前的平移量：屏幕坐标 = 世界坐标 + view */
+  const view: Viewport = { x: 0, y: 0 };
+  /** 当前模式：笔、橡皮、点选、拖动四者互斥 */
+  let mode: Mode = 'pen';
   let strokes: Stroke[] = [];
   let active: Stroke | null = null;
   let frame = 0;
@@ -143,6 +190,12 @@ export function mount(root: HTMLElement): void {
   let reviewNote: string | null = null;
   /** 当前展开的块（dock 浮层），null 表示没有展开 */
   let openBlock: BlockId | null = null;
+  /** 手动修改：行的笔画签名 → 修改内容 */
+  const tokenEdits = new Map<string, TokenEdits>();
+  /** 点选工具当前选中的符号 */
+  let selection: { signature: string; index: number } | null = null;
+  /** 上一次绘制时各个符号落在纸面上的位置，点选靠它命中 */
+  let placements: Placement[] = [];
 
   /**
    * 识别结果按"参与识别的笔画集合"缓存。
@@ -157,7 +210,9 @@ export function mount(root: HTMLElement): void {
   const bodyHostsFull = new Map<BlockId, Set<HTMLElement>>();
 
   const capture = new InkCapture(canvas, {
-    isErasing: () => erasing,
+    isErasing: () => mode === 'eraser',
+    enabled: () => mode === 'pen' || mode === 'eraser',
+    offset: () => view,
     strokeRatio: () => settings.penRatio,
     onActiveStroke: (stroke) => {
       active = stroke;
@@ -268,6 +323,9 @@ export function mount(root: HTMLElement): void {
       const dpr = window.devicePixelRatio || 1;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+      // 纸面是无限画布：笔迹存的是世界坐标，画的时候整体平移
+      ctx.translate(view.x, view.y);
+      placements = [];
 
       const rows = computeRows();
       const ref = referenceHeight(strokes);
@@ -283,148 +341,358 @@ export function mount(root: HTMLElement): void {
         }
       }
 
-      if (active && !erasing) renderStrokes(ctx, [active], { color: settings.penColor });
-      if (erasing) drawEraserCursor();
+      if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor });
+      if (mode === 'eraser') drawEraserCursor();
+      drawSelection();
+    });
+  }
+
+  /** 符号的展示写法：内部记号换成印刷体。 */
+  function displayText(text: string): string {
+    return text === 'x' ? '×' : text === '/' ? '÷' : text;
+  }
+
+  /** 数位与小数点连着写，中间不留空。 */
+  function isNumberPart(text: string): boolean {
+    const head = text[0] ?? '';
+    return (head >= '0' && head <= '9') || head === '.';
+  }
+
+  /**
+   * 这个符号有没有笔迹位置。
+   *
+   * 没有位置的符号（多模态后端只给式子、手动插入的符号）包围盒一律是 `{0,0,0,0}`。
+   * 完全水平的横线高度为 0、完全垂直的竖线宽度为 0，它们是有位置的，不能漏掉。
+   */
+  function isLocated(box: Box): boolean {
+    return box.w > 0 || box.h > 0;
+  }
+
+  /**
+   * 量一个字形的墨迹框（参考字号下），结果缓存。
+   *
+   * 浏览器给的四个数是相对落笔点的：墨迹左缘在 x - left，上缘在 y - ascent。
+   */
+  const inkCache = new Map<string, InkMetrics>();
+  function inkMetrics(text: string): InkMetrics {
+    let m = inkCache.get(text);
+    if (!m) {
+      ctx.save();
+      ctx.font = typesetFont(REF_SIZE);
+      const t = ctx.measureText(text);
+      m = {
+        left: t.actualBoundingBoxLeft,
+        right: t.actualBoundingBoxRight,
+        ascent: t.actualBoundingBoxAscent,
+        descent: t.actualBoundingBoxDescent,
+      };
+      ctx.restore();
+      inkCache.set(text, m);
+    }
+    return m;
+  }
+
+  /** 把字形的墨迹框画进目标框：平移到目标框左上角，再横纵缩放。 */
+  function drawInk(text: string, m: InkMetrics, box: Box, sx: number, sy: number): void {
+    ctx.save();
+    ctx.translate(box.x, box.y);
+    ctx.scale(sx, sy);
+    ctx.font = typesetFont(REF_SIZE);
+    ctx.fillStyle = PRINT_COLOR;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillText(text, m.left, m.ascent);
+    ctx.restore();
+  }
+
+  /** 这一行的字高：取非扁符号包围盒高度的中位数；整行都是横笔时按最宽那一笔的一半估。 */
+  function rowCharHeight(tokens: readonly { text: string; bbox: Box }[], fallback: number): number {
+    const located = tokens.filter((t) => isLocated(t.bbox));
+    const heights = located
+      .filter((t) => !isFlat(inkMetrics(displayText(t.text))))
+      .map((t) => t.bbox.h)
+      .sort((a, b) => a - b);
+    if (heights.length) return heights[heights.length >> 1]!;
+    // 只剩减号、等号这类横笔时没有字高可量（行高只是笔宽），用最宽那一笔估
+    const widest = located.reduce((max, t) => Math.max(max, t.bbox.w), 0);
+    return Math.max(fallback, widest * 0.5);
+  }
+
+  /** 贴合时用的上下限：整行字高换算成纵向缩放，外加字号的上下限。 */
+  function fitLimits(char: number): FitLimits {
+    return {
+      rowScale: char / Math.max(1, inkHeight(inkMetrics('0'))),
+      minSize: MIN_GLYPH_SIZE,
+      maxSize: MAX_GLYPH_SIZE,
+    };
+  }
+
+  /** 一个符号按贴合规则画出来会有多大（世界坐标）。 */
+  function drawnSize(text: string, box: Box, limits: FitLimits): { w: number; h: number } {
+    const m = inkMetrics(text);
+    const { sx, sy } = fitInk(m, box, limits);
+    return { w: inkWidth(m) * sx, h: inkHeight(m) * sy };
+  }
+
+  /**
+   * 给每个符号安排落位框（世界坐标）。
+   *
+   * - 有笔迹位置的符号：就用它自己的包围盒，贴合原位。
+   * - 整行都没有位置（多模态后端只给式子）：从行首按字号顺序排。
+   * - 个别没有位置（手动插入的符号）：按整行字号量出它的自然宽高，
+   *   贴在左边那个符号的墨迹右侧；右边被它压到的符号整体让位。
+   *   不能拿邻居的包围盒当它的框 —— 邻居常常是一条竖线写的 1，
+   *   框只有几个像素宽，字形画出来就会压到邻居身上。
+   */
+  function resolveBoxes(tokens: readonly { text: string; bbox: Box }[], row: Box): Box[] {
+    // 退化的那一维（横线的高、竖线的宽）给 1 像素下限：贴合计算要除以它
+    const boxes: (Box | null)[] = tokens.map((t) => (isLocated(t.bbox)
+      ? { ...t.bbox, w: Math.max(t.bbox.w, 1), h: Math.max(t.bbox.h, 1) }
+      : null));
+    if (boxes.every((b) => b === null)) return sequenceBoxes(tokens, row);
+
+    const char = rowCharHeight(tokens, row.h);
+    const limits = fitLimits(char);
+    const gap = Math.max(2, char * INSERT_GAP_RATIO);
+    const scale = char / Math.max(1, inkHeight(inkMetrics('0')));
+    /** 某个符号画出来之后墨迹的左右缘：窄框里的字形会比框宽，按墨迹算才不重叠。 */
+    const inkSpan = (i: number): { left: number; right: number } => {
+      const b = boxes[i]!;
+      const w = drawnSize(displayText(tokens[i]!.text) || '0', b, limits).w;
+      return { left: b.x + (b.w - w) / 2, right: b.x + (b.w + w) / 2 };
+    };
+
+    for (let i = 0; i < boxes.length; i++) {
+      if (boxes[i]) continue;
+      const prev = i > 0 ? boxes[i - 1] : null;
+      let nextIndex = i + 1;
+      while (nextIndex < boxes.length && !boxes[nextIndex]) nextIndex++;
+      const next = nextIndex < boxes.length ? boxes[nextIndex] : null;
+      const anchor = prev ?? next;
+      const m = inkMetrics(displayText(tokens[i]!.text) || '0');
+      const w = Math.max(4, inkWidth(m) * scale);
+      const h = Math.max(anchor?.h ?? char, char);
+      const x = prev ? inkSpan(i - 1).right + gap
+        : next ? inkSpan(nextIndex).left - gap - w
+        : row.x;
+      boxes[i] = { x, y: anchor ? anchor.y + (anchor.h - h) / 2 : row.y, w, h };
+      // 右边的符号只在会被压到时才让位，一旦不再相撞，后面的保持原位
+      let limit = x + w + gap;
+      for (let j = i + 1; j < boxes.length; j++) {
+        if (!boxes[j]) continue;
+        const span = inkSpan(j);
+        if (span.left >= limit) break;
+        const shift = limit - span.left;
+        boxes[j]!.x += shift;
+        limit = span.right + shift + gap;
+      }
+    }
+    return boxes as Box[];
+  }
+
+  /** 没有位置信息时，从行首按字号顺序排。 */
+  function sequenceBoxes(tokens: readonly { text: string }[], row: Box): Box[] {
+    const size = clamp(row.h * 0.72, 14, Math.min(34, lineHeight() * 0.72));
+    const k = size / REF_SIZE;
+    const baseline = row.y + row.h;
+    const space = size * 0.28;
+    let cursor = row.x;
+    return tokens.map((token, i) => {
+      const m = inkMetrics(displayText(token.text) || ' ');
+      const w = Math.max(1, inkWidth(m) * k);
+      const box: Box = { x: cursor, y: baseline - m.ascent * k, w, h: Math.max(1, inkHeight(m) * k) };
+      cursor += w;
+      const next = tokens[i + 1];
+      if (next && !(isNumberPart(token.text) && isNumberPart(next.text))) cursor += space;
+      return box;
     });
   }
 
   /**
-   * 规整后的式子落在手写原位，笔迹让位。
+   * 规整后的式子盖在手写原位，笔迹让位。
    *
-   * 横坐标取每个符号自己原来的位置，字号与基线跟整行走：
-   * 等号、减号这类符号在原纸面上高度本来就小，
-   * 按各自高度定字号会显得又小又浮；
-   * 而横坐标若统一排布，用户写得多松散，规整后就会挤成一团。
+   * 每个符号各自贴合原来的包围盒：左缘、上缘对齐，宽高都跟原来一样，
+   * 位置与大小都跟用户写的一致。减号、等号这类扁符号的纵向只反映
+   * 笔画粗细与抖动，高度按整行字高封顶，不会被撑成粗杠。
    */
   function drawTypesetInPlace(row: RowView, o: LineOutcome): void {
+    const tokens = o.line.tokens;
+    const boxes = resolveBoxes(tokens, row.bbox);
+    const limits = fitLimits(rowCharHeight(tokens, row.bbox.h));
+
+    let right = row.bbox.x;
+    tokens.forEach((token, i) => {
+      const text = displayText(token.text);
+      const box = boxes[i]!;
+      if (!text) return;
+      const m = inkMetrics(text);
+      const { sx, sy } = fitInk(m, box, limits);
+      const { w: width, h: height } = drawnSize(text, box, limits);
+      // 画出来的墨迹框居中盖在原来的包围盒上：完全贴合时四边重合；
+      // 收放有让步时（一条竖线写成的 1），竖笔仍然落在原来那一笔上
+      const rect: Box = {
+        x: box.x + (box.w - width) / 2,
+        y: box.y + (box.h - height) / 2,
+        w: width,
+        h: height,
+      };
+      drawInk(text, m, rect, sx, sy);
+      right = Math.max(right, rect.x + rect.w);
+      placements.push({ signature: row.signature, index: i, rect, text });
+    });
+
     const baseline = row.bbox.y + row.bbox.h;
-    const available = paperWidth() - row.bbox.x - 18;
-    const preferred = clamp(row.bbox.h * 0.72, 14, Math.min(34, lineHeight() * 0.72));
-    const size = fitTypesetSize(ctx, o.expression, preferred, available, { color: PRINT_COLOR });
-
-    const x = placeTokensInPlace(row, o, baseline, size);
-
+    const size = clamp(row.bbox.h * 0.72, 14, Math.min(34, lineHeight() * 0.72));
     if (o.error) {
-      drawTypeset(ctx, o.error, x, baseline, size * 0.8, { color: DANGER_COLOR, weight: 500 });
+      drawTypeset(ctx, o.error, right + 10, baseline, size * 0.8, { color: DANGER_COLOR, weight: 500 });
       return;
     }
     const resultText = `= ${o.unknown ? '?' : o.result}`;
     const resultSize = Math.min(size * 1.14, lineHeight() * 0.8);
-    const need = measureTypeset(ctx, resultText, resultSize, { weight: 700 });
-    if (x + need > paperWidth() - 14) {
-      drawTypeset(ctx, resultText, row.bbox.x, baseline + lineHeight(), resultSize, {
-        color: INK_COLOR, weight: 700,
-      });
-    } else {
-      drawTypeset(ctx, resultText, x, baseline, resultSize, { color: INK_COLOR, weight: 700 });
-    }
-  }
-
-  /**
-   * 逐个符号落在各自原来的横坐标上，返回最右侧的落笔位置。
-   *
-   * 符号没有位置信息时（多模态后端给不出包围盒），
-   * 就退回整行统一排布。
-   */
-  function placeTokensInPlace(row: RowView, o: LineOutcome, baseline: number, size: number): number {
-    const tokens = o.line.tokens;
-    const located = tokens.length > 0 && tokens.every((t) => t.bbox.w > 0 && t.bbox.h > 0);
-    if (!located) {
-      const width = drawTypeset(ctx, o.expression, row.bbox.x, baseline, size, { color: PRINT_COLOR });
-      return row.bbox.x + width + 10;
-    }
-
-    let right = row.bbox.x;
-    for (const group of groupNumberTokens(tokens)) {
-      const text = group.text === 'x' ? '×' : group.text === '/' ? '÷' : group.text;
-      if (!text) continue;
-      // 组内间距按字体自然字距走，只在整组确实超出原来的范围时才缩
-      const room = Math.max(group.span.w, size * text.length * 0.7);
-      const fit = fitTypesetSize(ctx, text, size, room, { color: PRINT_COLOR });
-      const width = drawTypeset(ctx, text, group.x, baseline, fit, { color: PRINT_COLOR });
-      right = Math.max(right, group.x + width);
-    }
-    return right + 10;
-  }
-
-  /**
-   * 把连续的数字与小数点并成一组。
-   *
-   * 数字要连成一个数才像算式，整组落在原来第一个数字的位置，
-   * 这样既读得通，又跟用户写的位置对得上。
-   */
-  function groupNumberTokens(tokens: readonly { text: string; bbox: Box }[]): {
-    text: string; x: number; span: Box;
-  }[] {
-    const groups: { text: string; x: number; span: Box }[] = [];
-    let buffer: { text: string; bbox: Box }[] = [];
-
-    const flush = () => {
-      if (buffer.length === 0) return;
-      const first = buffer[0]!;
-      groups.push({
-        text: buffer.map((t) => t.text).join(''),
-        x: first.bbox.x,
-        span: {
-          x: first.bbox.x,
-          y: Math.min(...buffer.map((t) => t.bbox.y)),
-          w: Math.max(...buffer.map((t) => t.bbox.x + t.bbox.w)) - first.bbox.x,
-          h: Math.max(...buffer.map((t) => t.bbox.y + t.bbox.h)) - Math.min(...buffer.map((t) => t.bbox.y)),
-        },
-      });
-      buffer = [];
-    };
-
-    for (const token of tokens) {
-      const head = token.text[0] ?? '';
-      const isNumber = (head >= '0' && head <= '9') || head === '.';
-      if (isNumber) {
-        buffer.push(token);
-        continue;
-      }
-      flush();
-      groups.push({ text: token.text, x: token.bbox.x, span: token.bbox });
-    }
-    flush();
-    return groups;
+    const at = o.resultBelow
+      ? { x: row.bbox.x, y: baseline + lineHeight() }
+      : { x: right + 10, y: baseline };
+    drawTypeset(ctx, resultText, at.x, at.y, resultSize, { color: INK_COLOR, weight: 700 });
   }
 
   /** 保留笔迹，识别结果写在下方一行。 */
   function drawTypesetBelow(row: RowView, o: LineOutcome): void {
     const y = row.bbox.y + row.bbox.h + 10;
-    const size = clamp(row.bbox.h * 0.55, 13, 20);
-    const available = paperWidth() - row.bbox.x - 18;
-    const exprSize = fitTypesetSize(ctx, o.expression, size, available, { color: PRINT_COLOR });
-    const exprWidth = drawTypeset(ctx, o.expression, row.bbox.x, y, exprSize, {
-      color: PRINT_COLOR, baseline: 'top',
+    const size = o.keepSize;
+    const space = size * 0.3;
+    let x = row.bbox.x;
+    o.line.tokens.forEach((token, i) => {
+      const text = displayText(token.text);
+      if (!text) return;
+      const width = drawTypeset(ctx, text, x, y, size, { color: PRINT_COLOR, baseline: 'top' });
+      placements.push({ signature: row.signature, index: i, rect: { x, y, w: Math.max(1, width), h: size }, text });
+      x += width;
+      const next = o.line.tokens[i + 1];
+      if (next && !(isNumberPart(token.text) && isNumberPart(next.text))) x += space;
     });
 
-    let x = row.bbox.x + exprWidth + 9;
+    const at = x + 4;
     if (o.error) {
-      drawTypeset(ctx, o.error, x, y, exprSize * 0.85, { color: DANGER_COLOR, weight: 500, baseline: 'top' });
+      drawTypeset(ctx, o.error, at, y, size * 0.85, { color: DANGER_COLOR, weight: 500, baseline: 'top' });
       return;
     }
-    const resultSize = exprSize * 1.15;
+    const resultSize = size * 1.15;
     const text = `= ${o.unknown ? '?' : o.result}`;
-    const need = measureTypeset(ctx, text, resultSize, { weight: 700 });
-    if (x + need > paperWidth() - 14) {
-      drawTypeset(ctx, text, row.bbox.x, y + lineHeight(), resultSize, {
-        color: INK_COLOR, weight: 700, baseline: 'top',
-      });
-    } else {
-      drawTypeset(ctx, text, x, y, resultSize, { color: INK_COLOR, weight: 700, baseline: 'top' });
+    const pos = o.resultBelow ? { x: row.bbox.x, y: y + lineHeight() } : { x: at, y };
+    drawTypeset(ctx, text, pos.x, pos.y, resultSize, { color: INK_COLOR, weight: 700, baseline: 'top' });
+  }
+
+  /** 点选工具选中的符号描一圈。 */
+  function drawSelection(): void {
+    if (!selection) return;
+    const hit = placements.find((p) => p.signature === selection!.signature && p.index === selection!.index);
+    if (!hit) return;
+    const pad = 5;
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = PRINT_COLOR;
+    ctx.fillStyle = 'rgba(42, 78, 196, 0.1)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(hit.rect.x - pad, hit.rect.y - pad, hit.rect.w + pad * 2, hit.rect.h + pad * 2, 7);
+    else ctx.rect(hit.rect.x - pad, hit.rect.y - pad, hit.rect.w + pad * 2, hit.rect.h + pad * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * 世界坐标下的命中测试：返回点到的符号。
+   *
+   * 先找字形本身盖住落点的；没有再退到加宽的命中区（字太小，手指容易点偏）。
+   * 不这样做的话，一个很窄的符号的加宽命中区会盖住旁边的符号，点谁就说不清了。
+   */
+  function hitTest(x: number, y: number): Placement | null {
+    const covers = (p: Placement, padded: boolean): boolean => {
+      const w = padded ? Math.max(p.rect.w, TOUCH_MIN) : p.rect.w;
+      const h = padded ? Math.max(p.rect.h, TOUCH_MIN) + TAP_MARGIN_Y * 2 : p.rect.h;
+      const left = p.rect.x + p.rect.w / 2 - w / 2;
+      const top = p.rect.y + p.rect.h / 2 - h / 2;
+      return x >= left && x <= left + w && y >= top && y <= top + h;
+    };
+    const smallest = (a: Placement, b: Placement): boolean => a.rect.w * a.rect.h < b.rect.w * b.rect.h;
+
+    let best: Placement | null = null;
+    for (const p of placements) {
+      if (covers(p, false) && (!best || smallest(p, best))) best = p;
     }
+    if (best) return best;
+    for (const p of placements) {
+      if (covers(p, true) && (!best || smallest(p, best))) best = p;
+    }
+    return best;
   }
 
   let eraserPoint: { x: number; y: number } | null = null;
+  /** 拖动工具正在进行的拖拽 */
+  let panDrag: { id: number; startX: number; startY: number; viewX: number; viewY: number } | null = null;
+  /** 点选工具下刚按下，等抬起时判断是不是"点一下" */
+  let tapStart: { id: number; x: number; y: number } | null = null;
+
+  /** 指针位置换算成世界坐标 */
+  function canvasPoint(e: PointerEvent): { x: number; y: number } {
+    const rect = canvas.getBoundingClientRect();
+    return toWorld(e.clientX - rect.left, e.clientY - rect.top, view);
+  }
+
+  /** 横格线跟着纸面一起走 */
+  function syncPaper(): void {
+    sheet.style.backgroundPositionY = `${view.y % lineHeight()}px`;
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (mode === 'pan') {
+      panDrag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, viewX: view.x, viewY: view.y };
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      canvas.style.cursor = 'grabbing';
+      e.preventDefault();
+      return;
+    }
+    if (mode === 'select') {
+      const point = canvasPoint(e);
+      tapStart = { id: e.pointerId, x: point.x, y: point.y };
+    }
+  });
 
   canvas.addEventListener('pointermove', (e) => {
-    if (!erasing) return;
-    const rect = canvas.getBoundingClientRect();
-    eraserPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    if (mode === 'eraser') {
+      eraserPoint = canvasPoint(e);
+      draw();
+      return;
+    }
+    if (panDrag && e.pointerId === panDrag.id) {
+      view.x = panDrag.viewX + (e.clientX - panDrag.startX);
+      view.y = panDrag.viewY + (e.clientY - panDrag.startY);
+      syncPaper();
+      draw();
+    }
+  });
+
+  const endCanvasPointer = (e: PointerEvent): void => {
+    if (panDrag && e.pointerId === panDrag.id) {
+      panDrag = null;
+      try { canvas.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      if (mode === 'pan') canvas.style.cursor = 'grab';
+      return;
+    }
+    if (tapStart && e.pointerId === tapStart.id) {
+      const start = tapStart;
+      tapStart = null;
+      const end = canvasPoint(e);
+      if (Math.hypot(end.x - start.x, end.y - start.y) <= TAP_SLOP) tapAt(end);
+    }
+  };
+  canvas.addEventListener('pointerup', endCanvasPointer);
+  canvas.addEventListener('pointercancel', endCanvasPointer);
+  canvas.addEventListener('pointerleave', () => {
+    if (mode !== 'eraser') return;
+    eraserPoint = null;
     draw();
   });
-  canvas.addEventListener('pointerleave', () => { eraserPoint = null; draw(); });
 
   function drawEraserCursor(): void {
     if (!eraserPoint) return;
@@ -449,6 +717,8 @@ export function mount(root: HTMLElement): void {
   async function recognize(): Promise<void> {
     if (strokes.length === 0) {
       outcomeCache.clear();
+      tokenEdits.clear();
+      closeEditor();
       renderDetails([]);
       setStatus(null);
       draw();
@@ -468,11 +738,17 @@ export function mount(root: HTMLElement): void {
       const rows = computeRows();
       for (const row of rows) {
         const line = result.lines.find((l) => overlap(l.bbox, row.bbox) > 0.25);
-        if (line) outcomeCache.set(row.signature, evaluateLine(line));
+        if (!line) continue;
+        // 手动改过的行以用户的修改为准：笔迹没变，就不让识别结果再覆盖它
+        if (tokenEdits.has(row.signature) && outcomeCache.has(row.signature)) continue;
+        outcomeCache.set(row.signature, buildOutcome(line, row.signature, row.bbox));
       }
       const live = new Set(rows.map((r) => r.signature));
       for (const key of [...outcomeCache.keys()]) {
         if (!live.has(key)) outcomeCache.delete(key);
+      }
+      for (const key of [...tokenEdits.keys()]) {
+        if (!live.has(key)) tokenEdits.delete(key);
       }
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
@@ -550,28 +826,64 @@ export function mount(root: HTMLElement): void {
     }
   }
 
-  function evaluateLine(line: RecognizedLine): LineOutcome {
+  /**
+   * 识别结果 → 这一行的结果。
+   *
+   * 先套上用户的手动修改，再解析求值；修改和识别结果对不上时把修改丢掉。
+   * 结果接在哪、式子多大也在此刻按当前可见范围定下来，
+   * 这样之后拖动画布不会让已经写好的结果跳来跳去。
+   */
+  function buildOutcome(source: RecognizedLine, signature: string, row: Box): LineOutcome {
+    const edits = tokenEdits.get(signature);
+    const applied = applyEdits(source.tokens, edits);
+    if (edits && !applied.edited) tokenEdits.delete(signature);
+    const outcome = evaluateLine({ ...source, tokens: applied.tokens }, source, applied.edited);
+    measureOutcome(outcome, row);
+    return outcome;
+  }
+
+  function evaluateLine(line: RecognizedLine, source: RecognizedLine, edited: boolean): LineOutcome {
     // 置信度拿不到时是空的，此时不能因为"没有把握"就把结果判成未知
     const known = line.tokens.map((t) => t.confidence).filter((c): c is number => c !== undefined);
     const minConfidence = known.length ? Math.min(...known) : undefined;
     const lexemes = line.tokens.map((t) => ({ text: t.text, confidence: t.confidence ?? 1 }));
     const expression = formatLexemes(line.tokens);
+    const base = { line, source, edited, expression, minConfidence, resultBelow: false, keepSize: 0 };
 
     const parsed = parse(lexemes);
     if (!parsed.ok) {
-      return { line, expression, result: '', unknown: false, error: parsed.error.message, minConfidence };
+      return { ...base, result: '', unknown: false, error: parsed.error.message };
     }
     const evaluated = evaluate(parsed.value);
     if (!evaluated.ok) {
-      return { line, expression, result: '', unknown: false, error: evaluated.error.message, minConfidence };
+      return { ...base, result: '', unknown: false, error: evaluated.error.message };
     }
     return {
-      line,
-      expression,
+      ...base,
       result: formatNumber(evaluated.value),
       unknown: minConfidence !== undefined && minConfidence < UNKNOWN_CONFIDENCE,
-      minConfidence,
     };
+  }
+
+  /** 按当前可见范围定下结果的位置与保留笔迹模式的字号。 */
+  function measureOutcome(o: LineOutcome, row: Box): void {
+    const visibleRight = paperWidth() - view.x - 14;
+    const size = clamp(row.h * 0.72, 14, Math.min(34, lineHeight() * 0.72));
+    const resultText = `= ${o.unknown ? '?' : o.result}`;
+    const right = Math.max(row.x + row.w, ...o.line.tokens.map((t) => t.bbox.x + t.bbox.w));
+
+    o.keepSize = fitTypesetSize(
+      ctx,
+      o.expression,
+      clamp(row.h * 0.55, 13, 20),
+      Math.max(60, visibleRight - row.x - 4),
+      { color: PRINT_COLOR },
+    );
+    const need = Math.max(
+      measureTypeset(ctx, resultText, Math.min(size * 1.14, lineHeight() * 0.8), { weight: 700 }),
+      measureTypeset(ctx, resultText, o.keepSize * 1.15, { weight: 700 }),
+    );
+    o.resultBelow = right + 14 + GLYPH_OVERHANG + need > visibleRight;
   }
 
   /** 这一行的文字说明：运算过程与所用引擎。 */
@@ -602,6 +914,13 @@ export function mount(root: HTMLElement): void {
       title.className = 'detail-title';
       title.textContent = o.error ? `无法求值：${o.error}` : `${o.expression} = ${o.unknown ? '?' : o.result}`;
       item.appendChild(title);
+
+      if (o.edited) {
+        const tag = document.createElement('div');
+        tag.className = 'detail-edited';
+        tag.textContent = '已手动修改';
+        item.appendChild(tag);
+      }
 
       const tokens = document.createElement('div');
       tokens.className = 'detail-tokens';
@@ -691,14 +1010,43 @@ export function mount(root: HTMLElement): void {
       hasSettings: true,
       compact: (host) => {
         host.appendChild(eraserToggle());
-        if (erasing) host.appendChild(slideToClear());
+        if (mode === 'eraser') host.appendChild(slideToClear());
       },
       full: (host) => {
         host.appendChild(eraserToggle());
-        if (erasing) host.appendChild(slideToClear());
+        if (mode === 'eraser') host.appendChild(slideToClear());
         const note = document.createElement('p');
         note.className = 'field-note';
         note.textContent = '清空纸面后可以用撤销恢复';
+        host.appendChild(note);
+      },
+    },
+    {
+      id: 'select',
+      title: BLOCK_LABELS.select,
+      icon: handClickIcon,
+      hasSettings: false,
+      compact: () => {},
+      full: (host) => {
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.textContent = '点一下规整后的符号：可以改成别的符号，也可以在它前面或后面加一个，或者删掉它';
+        host.appendChild(note);
+      },
+    },
+    {
+      id: 'pan',
+      title: BLOCK_LABELS.pan,
+      icon: handMoveIcon,
+      hasSettings: true,
+      compact: (host) => {
+        host.appendChild(recenterButton());
+      },
+      full: (host) => {
+        host.appendChild(recenterButton());
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.textContent = '纸面没有边界：拖到哪里就写到哪里，笔迹不会丢';
         host.appendChild(note);
       },
     },
@@ -812,25 +1160,63 @@ export function mount(root: HTMLElement): void {
     return field;
   }
 
-  /** 进/出橡皮模式。 */
-  function setErasing(on: boolean): void {
-    erasing = on;
-    canvas.style.cursor = on ? 'none' : 'crosshair';
+  /**
+   * 切换纸面模式。
+   *
+   * 笔、橡皮、点选、拖动四者互斥：同一时刻纸面只做一件事。
+   */
+  function setMode(next: Mode): void {
+    if (mode === next) return;
+    mode = next;
+    if (next !== 'select') closeEditor();
+    eraserPoint = null;
+    panDrag = null;
+    tapStart = null;
+    canvas.style.cursor = next === 'eraser' ? 'none' : next === 'pan' ? 'grab' : next === 'select' ? 'pointer' : 'crosshair';
     draw();
     syncDockState();
     refreshBlockBodies('eraser');
+    refreshBlockBodies('pan');
+    if (next === 'select') setStatus('点一下规整后的符号就能改', 'done');
+    if (next === 'pan') setStatus('拖动纸面可以移到任意位置', 'done');
   }
 
   function eraserToggle(): HTMLElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'mode-btn';
-    btn.setAttribute('aria-pressed', String(erasing));
+    const on = mode === 'eraser';
+    btn.setAttribute('aria-pressed', String(on));
     btn.insertAdjacentHTML('afterbegin', eraserIcon);
     const text = document.createElement('span');
-    text.textContent = erasing ? '橡皮已开' : '橡皮';
+    text.textContent = on ? '橡皮已开' : '橡皮';
     btn.appendChild(text);
-    btn.addEventListener('click', () => { setErasing(!erasing); });
+    btn.addEventListener('click', () => { setMode(on ? 'pen' : 'eraser'); });
+    return btn;
+  }
+
+  /** 拖动工具的子设置：把视野拉回有笔迹的地方。 */
+  function recenterButton(): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mode-btn';
+    btn.insertAdjacentHTML('afterbegin', handMoveIcon);
+    const text = document.createElement('span');
+    text.textContent = '回到笔迹';
+    btn.appendChild(text);
+    btn.addEventListener('click', () => {
+      if (strokes.length === 0) {
+        view.x = 0;
+        view.y = 0;
+      } else {
+        const rect = canvas.getBoundingClientRect();
+        const next = centerOn(strokesBox(), rect.width, rect.height);
+        view.x = next.x;
+        view.y = next.y;
+      }
+      syncPaper();
+      draw();
+    });
     return btn;
   }
 
@@ -896,7 +1282,7 @@ export function mount(root: HTMLElement): void {
       if (ratio > 0.98) {
         setRatio(1);
         capture.clear();
-        setErasing(false);
+        setMode('pen');
         updateButtons();
         draw();
         return;
@@ -981,8 +1367,8 @@ export function mount(root: HTMLElement): void {
   /**
    * dock 上的一个工具。
    *
-   * 图标本身就是动作：撤销就撤销，橡皮就进橡皮模式，笔就回到写字状态 ——
-   * 点了就能直接用，不用先展开一层菜单。
+   * 图标本身就是动作：撤销就撤销；笔、橡皮、点选、拖动是四种模式，
+   * 点哪个进哪个，再点一次当前模式回到笔 —— 点了就能直接用，不用先展开一层菜单。
    * 图标上方的小三角才是它的设置。
    */
   function makeDockItem(id: BlockId, def: BlockDef): HTMLElement {
@@ -1003,12 +1389,7 @@ export function mount(root: HTMLElement): void {
         updateButtons();
         return;
       }
-      if (id === 'eraser') {
-        setErasing(!erasing);
-        return;
-      }
-      // 笔：退出橡皮模式，接着就能写
-      setErasing(false);
+      setMode(id === mode ? 'pen' : id);
     });
 
     item.appendChild(btn);
@@ -1023,6 +1404,8 @@ export function mount(root: HTMLElement): void {
       mark.addEventListener('click', (e) => {
         e.stopPropagation();
         noteUsage(id);
+        // 浮层互斥：同时出现两层会让人不知道该关哪个
+        closeEditor();
         toggleBlockPop(id, btn);
       });
       item.appendChild(mark);
@@ -1038,11 +1421,10 @@ export function mount(root: HTMLElement): void {
 
   const dockButtons = new Map<BlockId, HTMLElement>();
 
-  /** 让 dock 上的按钮反映当前状态（橡皮开了要亮出来）。 */
+  /** 让 dock 上的按钮反映当前模式（进了哪个模式，哪个就亮）。 */
   function syncDockState(): void {
     for (const [id, el] of dockButtons) {
-      const pressed = id === 'eraser' ? erasing : false;
-      el.setAttribute('aria-pressed', String(pressed));
+      el.setAttribute('aria-pressed', String(id === mode));
     }
   }
 
@@ -1229,6 +1611,7 @@ export function mount(root: HTMLElement): void {
         settings.backendId = d.id;
         recognizer = null;
         outcomeCache.clear();
+        tokenEdits.clear();
         saveSettings(settings);
         renderSettingsPanel();
         void recognize();
@@ -1253,6 +1636,7 @@ export function mount(root: HTMLElement): void {
         settings.verifyWithVlm = on;
         recognizer = null;
         outcomeCache.clear();
+        tokenEdits.clear();
         saveSettings(settings);
         renderSettingsPanel();
         void recognize();
@@ -1286,7 +1670,7 @@ export function mount(root: HTMLElement): void {
     layoutBody.appendChild(renderModeField(false));
     const layoutNote = document.createElement('p');
     layoutNote.className = 'field-note';
-    layoutNote.textContent = '覆盖原位时，规整后的式子按你写的位置逐个符号落回原处';
+    layoutNote.textContent = '覆盖原位时，每个符号贴合你原来写的位置与大小';
     layoutBody.appendChild(layoutNote);
     layoutBlock.append(layoutHead, layoutBody);
     settingsBody.appendChild(layoutBlock);
@@ -1329,6 +1713,175 @@ export function mount(root: HTMLElement): void {
     settingsBody.appendChild(about);
   }
 
+  // ---------- 点选修改 ----------
+
+  /** 可选的符号：算术里会出现的全部。 */
+  const EDIT_SYMBOLS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', 'x', '/', '=', '(', ')'];
+  let editAction: EditAction = 'replace';
+
+  /** 点选工具的修改浮层 */
+  const editPop = document.createElement('div');
+  editPop.className = 'edit-pop';
+  editPop.id = 'edit-pop';
+  editPop.hidden = true;
+
+  /** 点一下纸面：点中规整后的符号就打开修改浮层。 */
+  function tapAt(point: { x: number; y: number }): void {
+    const hit = hitTest(point.x, point.y);
+    if (hit) openEditor(hit);
+    else closeEditor();
+  }
+
+  function openEditor(hit: Placement): void {
+    closeOverlays();
+    selection = { signature: hit.signature, index: hit.index };
+    editAction = 'replace';
+    renderEditor(hit.text);
+    editPop.hidden = false;
+    positionEditor(hit);
+    draw();
+  }
+
+  function closeEditor(): void {
+    if (!selection && editPop.hidden) return;
+    selection = null;
+    editPop.hidden = true;
+    editPop.replaceChildren();
+    draw();
+  }
+
+  function renderEditor(symbol: string): void {
+    const title = document.createElement('div');
+    title.className = 'edit-title';
+    title.textContent = editAction === 'replace' ? `把「${symbol}」改成`
+      : editAction === 'before' ? `在「${symbol}」前面加`
+      : `在「${symbol}」后面加`;
+
+    const modes = document.createElement('div');
+    modes.className = 'segmented edit-modes';
+    for (const [action, text] of [['replace', '改成'], ['before', '前面加'], ['after', '后面加']] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.action = action;
+      btn.textContent = text;
+      btn.setAttribute('aria-pressed', String(editAction === action));
+      btn.addEventListener('click', () => {
+        editAction = action;
+        renderEditor(symbol);
+      });
+      modes.appendChild(btn);
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'edit-grid';
+    for (const s of EDIT_SYMBOLS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'edit-key';
+      btn.dataset.symbol = s;
+      btn.textContent = displayText(s);
+      btn.setAttribute('aria-label', `符号 ${displayText(s)}`);
+      btn.addEventListener('click', () => { applyEdit(editAction, s); });
+      grid.appendChild(btn);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'edit-actions';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'mode-btn edit-delete';
+    remove.insertAdjacentHTML('afterbegin', trashIcon);
+    const removeText = document.createElement('span');
+    removeText.textContent = '删除这个符号';
+    remove.appendChild(removeText);
+    remove.addEventListener('click', () => { applyEdit('delete'); });
+    actions.appendChild(remove);
+
+    editPop.replaceChildren(title, modes, grid, actions);
+  }
+
+  /**
+   * 修改浮层贴着选中的符号：默认在它上方，放不下依次试下方、右侧、左侧；
+   * 都放不下（横屏、矮屏）就夹在屏幕内，至少保证每个键都够得着。
+   */
+  function positionEditor(hit: Placement): void {
+    const canvasRect = canvas.getBoundingClientRect();
+    const left = canvasRect.left + hit.rect.x + view.x;
+    const top = canvasRect.top + hit.rect.y + view.y;
+    const pop = editPop.getBoundingClientRect();
+    const margin = 8;
+    const gap = 12;
+    // 上下都按整行的边留位：同一行里更高的符号和右边的结果不会被浮层压住半截
+    const row = computeRows().find((r) => r.signature === hit.signature);
+    const rowTop = row ? canvasRect.top + row.bbox.y + view.y : top;
+    const rowBottom = row ? canvasRect.top + row.bbox.y + row.bbox.h + view.y : top + hit.rect.h;
+    // 浮层不能压到工具条上
+    const floor = Math.min(window.innerHeight, toolbar.getBoundingClientRect().top) - margin;
+    const maxY = Math.max(margin, floor - pop.height);
+    const x = (v: number): number => Math.max(margin, Math.min(window.innerWidth - pop.width - margin, v));
+    const y = (v: number): number => Math.max(margin, Math.min(maxY, v));
+    const centreX = left + hit.rect.w / 2 - pop.width / 2;
+    const above = Math.min(top, rowTop) - pop.height - gap;
+    const below = Math.max(top + hit.rect.h, rowBottom) + gap;
+
+    if (above >= margin) {
+      editPop.style.left = `${x(centreX)}px`;
+      editPop.style.top = `${above}px`;
+    } else if (below + pop.height <= floor) {
+      editPop.style.left = `${x(centreX)}px`;
+      editPop.style.top = `${below}px`;
+    } else if (left + hit.rect.w + gap + pop.width <= window.innerWidth - margin) {
+      editPop.style.left = `${left + hit.rect.w + gap}px`;
+      editPop.style.top = `${y(top + hit.rect.h / 2 - pop.height / 2)}px`;
+    } else if (left - gap - pop.width >= margin) {
+      editPop.style.left = `${left - gap - pop.width}px`;
+      editPop.style.top = `${y(top + hit.rect.h / 2 - pop.height / 2)}px`;
+    } else {
+      editPop.style.left = `${x(centreX)}px`;
+      editPop.style.top = `${y(below)}px`;
+    }
+  }
+
+  /** 落实一次修改：替换、在前面或后面插入、删除。 */
+  function applyEdit(action: EditAction | 'delete', symbol?: string): void {
+    const sel = selection;
+    const outcome = sel ? outcomeCache.get(sel.signature) : undefined;
+    if (!sel || !outcome || sel.index >= outcome.line.tokens.length) {
+      closeEditor();
+      return;
+    }
+
+    const current = tokenEdits.get(sel.signature)?.slots ?? slotsOf(outcome.source.tokens);
+    const slots = action === 'delete' ? removeAt(current, sel.index)
+      : action === 'replace' ? replaceAt(current, sel.index, symbol!)
+      : insertAt(current, action === 'before' ? sel.index : sel.index + 1, symbol!);
+    tokenEdits.set(sel.signature, { base: textsOf(outcome.source.tokens), slots });
+    outcomeCache.set(sel.signature, buildOutcome(outcome.source, sel.signature, outcome.source.bbox));
+
+    closeEditor();
+    draw();
+    renderDetails(computeRows());
+    setStatus('已修改', 'done');
+  }
+
+  // 键盘也能改：数字、运算符、括号直接替换，Delete 删除，Esc 关闭
+  document.addEventListener('keydown', (e) => {
+    if (editPop.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') {
+      closeEditor();
+      return;
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      applyEdit('delete');
+      e.preventDefault();
+      return;
+    }
+    const symbol = normalizeLexeme(e.key);
+    if (!EDIT_SYMBOLS.includes(symbol)) return;
+    applyEdit(editAction, symbol);
+    e.preventDefault();
+  });
+
   // ---------- 本地推理服务 ----------
 
   /**
@@ -1347,6 +1900,7 @@ export function mount(root: HTMLElement): void {
       // 端点变了，识别后端要重新组装
       recognizer = null;
       outcomeCache.clear();
+      tokenEdits.clear();
       setModelState(null);
       return;
     }
@@ -1378,6 +1932,7 @@ export function mount(root: HTMLElement): void {
   settingsClose.innerHTML = closeIcon;
   toolboxClose.innerHTML = closeIcon;
   root.appendChild(blockWindow);
+  root.appendChild(editPop);
 
   toolboxBtn.addEventListener('click', () => {
     const open = toolbox.hidden;
@@ -1398,13 +1953,16 @@ export function mount(root: HTMLElement): void {
 
   document.addEventListener('pointerdown', (e) => {
     const target = e.target as Node;
+    // 修改浮层是"点外面就消失"的：工具条的留白、撤销也算外面
+    if (!editPop.contains(target)) closeEditor();
     if (toolbox.contains(target) || settingsPanel.contains(target) || blockWindow.contains(target)) return;
-    if (toolbar.contains(target) || toolPop.contains(target)) return;
+    if (toolbar.contains(target) || toolPop.contains(target) || editPop.contains(target)) return;
     closeOverlays();
   });
 
   function closeOverlays(): void {
     closeBlockPop();
+    closeEditor();
     if (!settingsPanel.hidden) settingsPanel.hidden = true;
     if (!toolbox.hidden) toolbox.hidden = true;
     if (!blockWindow.hidden) blockWindow.hidden = true;
@@ -1418,9 +1976,13 @@ export function mount(root: HTMLElement): void {
     canvas.style.width = `${rect.width}px`;
     canvas.style.height = `${rect.height}px`;
     draw();
+    // 视口变了，修改浮层要跟着符号走，别留在屏幕外
+    const current = selection && placements.find((p) => p.signature === selection!.signature && p.index === selection!.index);
+    if (current) positionEditor(current);
   });
   resize.observe(sheet);
 
+  canvas.style.cursor = 'crosshair';
   renderDock();
   renderToolbox();
 

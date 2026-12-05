@@ -50,6 +50,16 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
   界面拿不到就不显示，`evaluateLine` 里没有置信度时也不会把结果判成"未知"。
 - **笔宽存的是比例**：`Stroke.r` 相对字高，渲染与行图再按 `referenceHeight` 换算成像素，
   所以同一档粗细在手机小字与桌面大字上归一化后一致。
+- **纸面是无限画布**：笔迹存的是世界坐标，画布只是窗口（`screen = world + view`，
+  见 `apps/web/src/viewport.ts`）。`InkCapture` 用 `offset()` 把屏幕坐标换回世界坐标，
+  用 `enabled()` 在点选/拖动模式下不收笔画；拖动只改视野，不改已有笔迹。
+  笔、橡皮、点选、拖动四种模式互斥，再点一次当前模式回到笔。
+- **点选手动能改识别结果**：`apps/web/src/edit.ts` 把一行的修改记成 `{ base, slots }`，
+  按行的笔画签名缓存；笔迹没变时以手动修改为准，不会被重新识别覆盖。
+  插入的符号没有原始包围盒，渲染时排在它前一个符号的右边。
+- **覆盖原位是逐符号贴合**：每个字形的墨迹盒（`apps/web/src/overlay.ts` 的 `fitInk`）
+  映射到该符号原来的包围盒，而不是整行按统一字号排版。
+  `app.ts` 里的 `Placement`（规整后每个符号的矩形）是点选命中与贴合渲染共用的依据。
 - **识别结果按行对回纸面**：`app.ts` 用 `clusterStrokesByRows` 算各行包围盒，
   按 bbox 重叠把 `result.lines` 对回各行；结果按行的笔画签名缓存，
   `renderMode` 决定规整后是替换原笔迹（`replace`）还是保留（`keep`）。
@@ -131,7 +141,12 @@ npm test --workspace @inkmath/core -- test/core.test.ts    # 一个文件
 npm test --workspace @inkmath/core -- -t "用例名"           # 一个用例
 cd apps/web && npx playwright test                         # E2E：phone 与 desktop 两个 project
 cd apps/web && npx playwright test e2e/app.spec.ts --project=phone
+PORT=5199 npx playwright test                              # 5173 已被占用（如主检出起着 dev）时换端口
 ```
+
+E2E 的 `reuseExistingServer` 会直接复用端口上已有的服务器：在 worktree 里跑而不换端口，
+量到的是主检出的代码。跑之前先确认端口对的是哪份代码（`curl localhost:<端口>/src/settings.ts`）。
+用例里的 `e2e/support.ts` 会拦掉多模态复核，识别结果不依赖本机是否起着推理服务。
 
 桌面与移动：
 

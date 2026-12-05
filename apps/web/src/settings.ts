@@ -6,7 +6,7 @@ export type RenderMode = 'replace' | 'keep';
  * 界面上的工具都用同一种结构：图标 + 名称 + 钉子，子设置在下面。
  * 见 docs/ui-spec.md
  */
-export type BlockId = 'undo' | 'pen' | 'eraser';
+export type BlockId = 'undo' | 'pen' | 'eraser' | 'select' | 'pan';
 
 export interface Settings {
   renderMode: RenderMode;
@@ -51,23 +51,25 @@ export const PEN_COLORS: { value: string; label: string }[] = [
 /**
  * 工具块。
  *
- * 只放**在纸面上真的能做事**的：撤销、笔、橡皮。
+ * 只放**在纸面上真的能做事**的：撤销、笔、橡皮、点选、拖动。
  * 规整与识别详情不是画布上的动作，放设置面板里。
  */
-export const BLOCKS: BlockId[] = ['undo', 'pen', 'eraser'];
+export const BLOCKS: BlockId[] = ['undo', 'pen', 'eraser', 'select', 'pan'];
 
 /** 各块的名字 */
 export const BLOCK_LABELS: Record<BlockId, string> = {
   undo: '撤销',
   pen: '笔',
   eraser: '橡皮',
+  select: '点选',
+  pan: '拖动',
 };
 
 /** 默认钉在 dock 上的块 */
 export const DEFAULT_PINNED: BlockId[] = ['undo', 'pen', 'eraser'];
 
 /** 未置顶时按什么顺序排（使用率全为零时用这个） */
-export const BLOCK_ORDER: BlockId[] = ['undo', 'pen', 'eraser'];
+export const BLOCK_ORDER: BlockId[] = ['undo', 'pen', 'eraser', 'select', 'pan'];
 
 /** 粗细档位名，滑块旁显示 */
 export function penRatioLabel(ratio: number): '细' | '中' | '粗' {
