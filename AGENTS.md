@@ -21,6 +21,49 @@
 
 跨端共用代码一律回真源改，不在壳里手改副本。
 
+## 架构：一条笔迹怎么变成结果
+
+```
+packages/ink   InkCapture 采集指针事件 → Stroke[]（点带 x/y/p/t；r 是笔宽占字高的比例）
+      │
+apps/web/src/app.ts   停笔 1 秒（IDLE_DELAY_MS）触发 recognize()
+      │
+packages/recognizer
+  ├─ segment.ts    groupStrokesByRows（按垂直间隙分行）→ groupStrokesByX（行内 x 投影）
+  ├─ onnx 后端     几何切分 → decode.ts 的 refineSegments 局部拆/合
+  │                → raster.ts 栅格化 → ONNX 分类 → 带置信度的 token
+  ├─ vlm 后端      每行渲染成 PNG → llama-server 转写 LaTeX → tokenize（不给置信度）
+  └─ cascade.ts    首选结果解析不成算式（apps/web/src/accept.ts）就换备用后端；
+                   备用后端失败时仍交出首选结果，并附 note 说明复核没跑成
+      │
+packages/core   lex → parse（递归下降）→ evaluate → formatNumber / explainSteps
+```
+
+只有读多个文件才看得出来的事实：
+
+- **包之间没有构建步骤**：`@inkmath/core|ink|recognizer` 的 `main` 直接指向 `src/index.ts`，
+  Vite（`apps/web/vite.config.ts`）与 tsconfig 用别名指到源码。改包立即生效，不用先 build。
+- **依赖方向**：`core` 零 DOM、零依赖；`recognizer` 依赖 `ink`（类型与 `referenceHeight`）
+  和 `core`（只拿 `lex` / `parse` 做语法合法性检查）；`apps/web` 依赖三者。
+  `decode.ts` 的 `SyntaxCheck` 由调用方注入，识别层不反向依赖界面层。
+- **置信度是可选字段**：ONNX 后端给 `confidence`，多模态后端留空。
+  界面拿不到就不显示，`evaluateLine` 里没有置信度时也不会把结果判成"未知"。
+- **笔宽存的是比例**：`Stroke.r` 相对字高，渲染与行图再按 `referenceHeight` 换算成像素，
+  所以同一档粗细在手机小字与桌面大字上归一化后一致。
+- **识别结果按行对回纸面**：`app.ts` 用 `clusterStrokesByRows` 算各行包围盒，
+  按 bbox 重叠把 `result.lines` 对回各行；结果按行的笔画签名缓存，
+  `renderMode` 决定规整后是替换原笔迹（`replace`）还是保留（`keep`）。
+- **桌面壳只做两件事**：创建窗口、托管推理服务（`inference.rs` 暴露
+  `inference_status` / `inference_start` / `inference_stop`）。前端产物直接用
+  `apps/web/dist`（`frontendDist`）；前端经 `apps/web/src/desktop.ts` 调
+  `__TAURI_INTERNALS__.invoke`，并在桌面端反注册 Service Worker。
+- **生成物不入库**（见 `.gitignore`）：`models/out/`、`data/raw/`、
+  `apps/web/public/{models,data,ort}/`、`apps/desktop/src-tauri/resources/`。
+  其中 `public/models` 由 Vite 的 `copyAssets` 插件在 dev/build 启动时从 `models/out` 拷入
+  （`symbols.onnx`、`symbols.vocab.json`）；onnxruntime 运行库放在
+  `packages/recognizer/assets/ort/`，由后端用 `?url` 引入；
+  `public/data` 由 `models/export_eval_data.py` 写入。
+
 ## 识别后端约定
 
 识别后端只做一件事：**把笔迹转写成式子**。求值、几何与函数的求解一律由
@@ -64,11 +107,57 @@
 | --- | --- | --- |
 | Rust | 1.100.1（stable msvc） | Tauri 编译；经 rsproxy 镜像安装 |
 | Visual Studio Build Tools | 2022 | MSVC 链接器，Tauri 必需 |
-| JDK | 17 | Android 构建 |
-| Android SDK | platform 34 / build-tools 34.0.0 | Capacitor Android |
+| JDK | 21 | Android 构建（AGP 9 拒绝 JDK 17） |
+| Android SDK | platform 37 / build-tools 36、37 | Capacitor Android（`apps/mobile/android/variables.gradle`） |
 | Node | 24 | 前端与工具 |
 
 下载统一走 `tools/fastdl.py`（并发分段，代理下单连接只有 0.2 MB/s，并发可到 2~7 MB/s）。
+
+## 命令
+
+```bash
+npm install        # 根目录装一次，npm workspaces 带上所有包
+npm run dev        # Web 开发服务器，http://localhost:5173
+npm run build      # 各工作区按需构建（Web 是 tsc --noEmit && vite build）
+npm test           # 各工作区的 vitest
+npm run typecheck  # 各工作区的 tsc --noEmit
+```
+
+只跑一部分：
+
+```bash
+npm test --workspace @inkmath/core                         # 一个包
+npm test --workspace @inkmath/core -- test/core.test.ts    # 一个文件
+npm test --workspace @inkmath/core -- -t "用例名"           # 一个用例
+cd apps/web && npx playwright test                         # E2E：phone 与 desktop 两个 project
+cd apps/web && npx playwright test e2e/app.spec.ts --project=phone
+```
+
+桌面与移动：
+
+```bash
+tools\prepare-inference-resources.ps1            # 摆好推理服务的运行库与权重（约 670 MB）
+npm run build --workspace @inkmath/desktop       # tauri build
+npm run sync  --workspace @inkmath/mobile        # 先构建 Web 再 cap sync
+```
+
+精度评测（三个脚本都要求 `npm run dev` 正在跑，它们打开的是开发服务器上的 `audit.html`；
+生产构建只有 `index.html` 一个入口，`vite preview` 跑不了评测）：
+
+```bash
+node tools/audit_browser.mjs     # 环境变量 BACKENDS（默认 symbols-onnx）、SPLITS（train,test,arith）
+node tools/audit_semantic.mjs    # 参数是数据文件（默认 /data/horiz_train.json），BACKENDS=onnx,vlm,cascade
+node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认 shots/audit_dump.json）
+```
+
+评测的前提：`apps/web/public/data/` 里有 `models/export_eval_data.py` 导出的数据，
+`models/out/` 里有 `symbols.onnx` 与 `symbols.vocab.json`（dev 启动时自动拷进 `public/models`），
+用到多模态时另有 `tools\serve-vlm-v2.cmd` 在 8099 端口提供推理服务。
+
+`audit_semantic.mjs` 与 `audit_dump.mjs` 里写死了主检出目录的绝对路径
+（`/@fs/REPO_ROOT/...`）。在 git worktree 里跑它们，
+导入的是主检出的 `packages/core`、`packages/recognizer` 与 `apps/web/src/accept.ts`，
+量出来的不是 worktree 里的代码 —— 要么改路径，要么回主检出跑。
 
 # mmx 调用审批
 
@@ -164,8 +253,10 @@
 
 ## 测试
 
-- 单元测试：`packages/core`、`packages/recognizer`（vitest）
-- E2E：Playwright（复用系统 Chrome，不单独下载浏览器），在 `apps/web/e2e`
+- 单元测试：vitest，在 `packages/core`、`packages/ink`、`packages/recognizer`、`apps/web`
+  （`apps/web` 的 vitest 排除 `e2e/**`）
+- E2E：Playwright（复用系统 Chrome，不单独下载浏览器），在 `apps/web/e2e`，
+  配置在 `apps/web/playwright.config.ts`，会自己拉起 `npm run dev`
 - 识别精度：
   - `tools/audit_browser.mjs` —— 浏览器内跑真实识别链路，按引擎与数据集出报告
   - `tools/audit_semantic.mjs` —— 语义级对比：端侧 / 多模态 / 级联
