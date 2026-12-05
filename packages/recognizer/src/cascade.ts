@@ -20,24 +20,39 @@ export interface CascadeOptions {
  *
  * 首选后端的结果可用就用它，否则用备用后端。
  * 这样在规整手写上走快路径，在潦草手写上自动退到更稳的路径。
+ *
+ * 备用后端不可用时（推理服务没起来、加载中、崩溃），
+ * 仍然交出首选后端的结果：识别不出完美的式子，
+ * 也比一句"识别失败"有用 —— 用户至少能看到写了什么，
+ * 再决定要不要改写。但要说明复核没跑成，
+ * 否则用户会把没复核过的结果当成最终答案。
  */
 export function createCascadeRecognizer(options: CascadeOptions): Recognizer {
   return {
     async recognize(strokes) {
+      let primaryLines: readonly RecognizedLine[] | null = null;
       let primaryError: unknown = null;
       try {
         const result = await options.primary.recognize(strokes);
+        primaryLines = result.lines;
         if (options.isAcceptable(result.lines)) return result;
       } catch (error) {
         primaryError = error;
       }
+
       try {
         return await options.fallback.recognize(strokes);
-      } catch (error) {
+      } catch (fallbackError) {
+        // 首选后端有结果就交它，别把已经识别出来的东西丢掉
+        if (primaryLines) {
+          return {
+            lines: [...primaryLines],
+            note: '复核未生效，结果可能不准确',
+          };
+        }
         if (primaryError) throw primaryError;
-        throw error;
+        throw fallbackError;
       }
     },
   };
 }
-

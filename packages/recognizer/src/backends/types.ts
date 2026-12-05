@@ -21,4 +21,6 @@ export interface BackendDescriptor {
 export interface BackendRegistry {
   list: () => BackendDescriptor[];
   get: (id: string) => BackendDescriptor | undefined;
+  /** 多模态后端当前该用的地址 */
+  endpoint: () => string;
 }

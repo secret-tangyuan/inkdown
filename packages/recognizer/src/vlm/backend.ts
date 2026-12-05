@@ -3,8 +3,13 @@ import { groupStrokesByRows } from '../segment.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
 export interface VlmBackendOptions {
-  /** 本地推理服务地址，例如 http://127.0.0.1:8099/v1/chat/completions */
-  endpoint: string;
+  /**
+   * 本地推理服务地址，例如 http://127.0.0.1:8099/v1/chat/completions。
+   *
+   * 可以给函数：桌面端的推理服务由应用拉起，端口每次运行都可能不同，
+   * 地址要等到真正发请求时才知道。
+   */
+  endpoint: string | (() => string);
   /** 备用地址：同源转发不可用时直连本机 */
   fallbackEndpoint?: string;
   /** 给模型的指令，只要求转写，不要计算 */
@@ -59,7 +64,8 @@ export async function createVlmRecognizer(options: VlmBackendOptions): Promise<R
 }
 
 async function askModel(options: VlmBackendOptions, prompt: string, imageDataUrl: string): Promise<string> {
-  const endpoints = [options.endpoint, options.fallbackEndpoint].filter(Boolean) as string[];
+  const primary = typeof options.endpoint === 'function' ? options.endpoint() : options.endpoint;
+  const endpoints = [primary, options.fallbackEndpoint].filter(Boolean) as string[];
   let lastError: unknown = null;
   for (const endpoint of endpoints) {
     try {

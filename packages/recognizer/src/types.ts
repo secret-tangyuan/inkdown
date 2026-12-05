@@ -22,6 +22,14 @@ export interface RecognizedLine {
 
 export interface RecognitionResult {
   lines: RecognizedLine[];
+  /**
+   * 结果不完整时的说明。
+   *
+   * 级联里首选后端的结果不好用、备用后端又连不上时，
+   * 仍然把首选后端的识别结果交出去 —— 但要说明白"复核没跑成"，
+   * 不能让用户以为这就是最终答案。
+   */
+  note?: string;
 }
 
 export interface Recognizer {
