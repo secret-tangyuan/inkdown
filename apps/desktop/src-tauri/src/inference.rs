@@ -1,0 +1,375 @@
+//! 本地推理服务的生命周期管理。
+//!
+//! 桌面端内置 llama-server：启动应用时在后台拉起，退出时确保回收。
+//! 全程不弹窗、不写开机自启，端口由系统分配，占用就换一个。
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Manager, RunEvent};
+
+#[cfg(windows)]
+mod job {
+    //! 把子进程放进 Job Object，父进程一死它立刻被杀。
+    //!
+    //! 正常退出时我们自己会 kill 一遍，这里兜底：
+    //! 应用崩溃或被强杀时，不给推理服务留下占着 1GB 内存的孤儿进程。
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+
+    /// Job Object 句柄。析构时关闭，绑定的进程随之被杀。
+    pub struct Job(HANDLE);
+
+    // 句柄本身是线程安全的：所有操作都在锁内完成，
+    // 这里只是让 Tauri 的状态要求满足。
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        pub fn new() -> Option<Self> {
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    handle,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if ok == 0 {
+                    CloseHandle(handle);
+                    return None;
+                }
+                Some(Self(handle))
+            }
+        }
+
+        /// 把指定进程收进这个 Job。
+        pub fn adopt(&self, pid: u32) -> bool {
+            unsafe {
+                let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid);
+                if process.is_null() {
+                    return false;
+                }
+                let ok = AssignProcessToJobObject(self.0, process);
+                CloseHandle(process);
+                ok != 0
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// 推理服务当前的状态。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InferenceStatus {
+    /// 是否已经就绪，可以接受请求
+    pub ready: bool,
+    /// 服务实际监听的地址，前端用它拼请求 URL
+    pub endpoint: Option<String>,
+    /// 失败原因，就绪前会持续更新
+    pub error: Option<String>,
+    /// 日志文件位置
+    pub log_path: Option<String>,
+}
+
+/// 托管中的推理服务进程。
+pub struct Inference {
+    child: Mutex<Option<Child>>,
+    status: Mutex<InferenceStatus>,
+    /// 兜底回收：应用崩溃或被强杀时，推理服务跟着一起死
+    #[cfg(windows)]
+    job: Option<job::Job>,
+}
+
+impl Inference {
+    pub fn new() -> Self {
+        Self {
+            child: Mutex::new(None),
+            status: Mutex::new(InferenceStatus {
+                ready: false,
+                endpoint: None,
+                error: None,
+                log_path: None,
+            }),
+            #[cfg(windows)]
+            job: job::Job::new(),
+        }
+    }
+
+    fn set_error(&self, message: String) {
+        let mut status = self.status.lock().unwrap();
+        status.ready = false;
+        status.endpoint = None;
+        status.error = Some(message);
+    }
+}
+
+/// 让操作系统分配一个空闲端口。
+///
+/// 端口不写死：先向系统要一个空闲号，绑定成功就立刻释放，
+/// 交给 llama-server 去占。中间存在极短的竞态窗口，
+/// 真撞上了就换一个端口重来。
+fn pick_port() -> std::io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    Ok(listener.local_addr()?.port())
+}
+
+/// 推理服务需要的文件在哪儿。
+///
+/// 打包后放在资源目录里；开发时资源目录不存在，
+/// 回退到仓库内的原始目录，方便本地调试。
+fn resource_dir(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = app.path().resource_dir() {
+        let candidate = dir.join("inference");
+        if candidate.join("llama-server.exe").exists() {
+            return Some(candidate);
+        }
+    }
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..");
+    let candidate = repo.join("apps/desktop/src-tauri/resources/inference");
+    if candidate.join("llama-server.exe").exists() {
+        return Some(candidate);
+    }
+    None
+}
+
+/// 日志写到应用数据目录，出问题时有据可查。
+fn log_dir(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app
+        .path()
+        .app_log_dir()
+        .ok()
+        .map(|d| d.join("inference"))
+        .or_else(|| {
+            std::env::var("LOCALAPPDATA")
+                .ok()
+                .map(|d| PathBuf::from(d).join("app.inkmath.desktop").join("logs").join("inference"))
+        })?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// 拉起推理服务，等到它能应答为止。
+fn spawn_server(app: &AppHandle, inference: &Inference) {
+    let Some(dir) = resource_dir(app) else {
+        inference.set_error("推理服务文件缺失".into());
+        return;
+    };
+    let Some(logs) = log_dir(app) else {
+        inference.set_error("日志目录不可写".into());
+        return;
+    };
+
+    let exe = dir.join("llama-server.exe");
+    let model = dir.join("vlm-v2-q4.gguf");
+    let mmproj = dir.join("mmproj-Qwen3.5-0.8B-Q8_0.gguf");
+    let log_path = logs.join("llama-server.log");
+    let stdout_path = logs.join("llama-server.out.log");
+    let stderr_path = logs.join("llama-server.err.log");
+
+    let Ok(out_file) = std::fs::File::create(&stdout_path) else {
+        inference.set_error("日志文件不可写".into());
+        return;
+    };
+    let Ok(err_file) = std::fs::File::create(&stderr_path) else {
+        inference.set_error("日志文件不可写".into());
+        return;
+    };
+    let Ok(err_clone) = err_file.try_clone() else {
+        inference.set_error("日志文件不可写".into());
+        return;
+    };
+    let Ok(out_clone) = out_file.try_clone() else {
+        inference.set_error("日志文件不可写".into());
+        return;
+    };
+
+    // 端口被占用是常事：换一个再试
+    let mut last_error = String::from("推理服务启动失败");
+    for _ in 0..8 {
+        let Ok(port) = pick_port() else {
+            inference.set_error("没有可用端口".into());
+            return;
+        };
+
+        let mut cmd = Command::new(&exe);
+        cmd.arg("-m")
+            .arg(&model)
+            .arg("--mmproj")
+            .arg(&mmproj)
+            .arg("--host")
+            .arg("127.0.0.1")
+            .arg("--port")
+            .arg(port.to_string())
+            .arg("-ngl")
+            .arg("0")
+            .arg("-c")
+            .arg("4096")
+            .arg("--no-webui")
+            .arg("--log-file")
+            .arg(&log_path)
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(out_clone.try_clone().unwrap()))
+            .stderr(Stdio::from(err_clone.try_clone().unwrap()));
+
+        // Windows 上不弹控制台窗口
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                inference.set_error(format!("推理服务启动失败：{e}"));
+                return;
+            }
+        };
+
+        let endpoint = format!("http://127.0.0.1:{port}");
+        match wait_ready(&mut child, &endpoint, Duration::from_secs(120)) {
+            Ok(()) => {
+                #[cfg(windows)]
+                if let Some(job) = &inference.job {
+                    job.adopt(child.id());
+                }
+                *inference.child.lock().unwrap() = Some(child);
+                let mut status = inference.status.lock().unwrap();
+                status.ready = true;
+                status.endpoint = Some(endpoint);
+                status.error = None;
+                status.log_path = Some(log_path.to_string_lossy().to_string());
+                return;
+            }
+            Err(reason) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                last_error = reason;
+                if last_error.contains("端口") {
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    inference.set_error(last_error);
+}
+
+/// 轮询服务，直到它能应答。
+fn wait_ready(child: &mut Child, endpoint: &str, timeout: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Err(format!("推理服务已退出（{status}），可能是端口被占用"));
+            }
+            Ok(None) => {}
+            Err(e) => return Err(format!("无法查询推理服务状态：{e}")),
+        }
+        if probe(endpoint) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    Err("推理服务加载超时".into())
+}
+
+/// 问服务一句 health，答得上就算就绪。
+fn probe(endpoint: &str) -> bool {
+    let addr = endpoint.trim_start_matches("http://");
+    let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let req = format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    buf.contains("200 OK")
+}
+
+/// 结束推理服务，确保不留残余进程。
+fn shutdown(child: &mut Option<Child>) {
+    if let Some(mut c) = child.take() {
+        let _ = c.kill();
+        // 等它真的退出，显存与内存才会还回去
+        let _ = c.wait();
+    }
+}
+
+/// 暴露给前端：现在能不能用推理服务。
+#[tauri::command]
+pub fn inference_status(inference: tauri::State<'_, Inference>) -> InferenceStatus {
+    inference.status.lock().unwrap().clone()
+}
+
+/// 暴露给前端：启动推理服务。
+///
+/// 幂等：已经在跑就直接返回当前状态。
+#[tauri::command]
+pub fn inference_start(app: AppHandle, inference: tauri::State<'_, Inference>) -> InferenceStatus {
+    {
+        let status = inference.status.lock().unwrap();
+        if status.ready {
+            return status.clone();
+        }
+    }
+    if inference.child.lock().unwrap().is_some() {
+        return inference.status.lock().unwrap().clone();
+    }
+    spawn_server(&app, &inference);
+    inference.status.lock().unwrap().clone()
+}
+
+/// 暴露给前端：停掉推理服务。
+#[tauri::command]
+pub fn inference_stop(inference: tauri::State<'_, Inference>) {
+    let mut guard = inference.child.lock().unwrap();
+    shutdown(&mut guard);
+    let mut status = inference.status.lock().unwrap();
+    status.ready = false;
+    status.endpoint = None;
+}
+
+pub fn run(app: tauri::App) {
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            // 退出前必须回收推理服务，否则会留下占着内存的孤儿进程
+            let state = handle.state::<Inference>();
+            let mut guard = state.child.lock().unwrap();
+            shutdown(&mut guard);
+        }
+    });
+}
