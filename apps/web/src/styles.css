@@ -40,6 +40,35 @@ body {
   grid-template-rows: auto 1fr;
 }
 
+
+/* ---------- 启动画面 ---------- */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  /* 半透明：动画盖在纸面之上，写下的字仍能看见 */
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  transition: opacity 0.4s ease;
+  /* 动画期间不拦截输入：用户可以立刻开始写，不必等动画放完 */
+  pointer-events: none;
+}
+
+.splash[data-done="1"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-video {
+  width: min(62vmin, 320px);
+  height: min(62vmin, 320px);
+  object-fit: contain;
+  /* 视频本身不透明，会把正下方的笔迹完全盖住。
+     压到半透明，写的内容能透出来。 */
+  opacity: 0.55;
+}
+
 /* ---------- 顶栏 ---------- */
 .topbar {
   display: flex;
@@ -55,6 +84,21 @@ body {
   font-size: 15px;
   font-weight: 620;
   letter-spacing: 0.04em;
+}
+
+.model-state {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  background: rgba(23, 32, 46, 0.07);
+}
+
+.model-state[data-state="error"] {
+  color: var(--danger);
+  background: rgba(192, 57, 43, 0.1);
 }
 
 .input-badge {
@@ -156,11 +200,12 @@ body {
 /* 图标上方的小三角：这个工具的设置入口 */
 .tool-mark {
   position: absolute;
-  top: -1px;
+  top: 0;
   left: 50%;
   transform: translateX(-50%);
   width: 24px;
-  height: 13px;
+  /* 点击区只占图标上方那条空带，不能压到图标上 */
+  height: 10px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -605,6 +650,11 @@ body {
   opacity: 0.8;
 }
 
+.detail-warn {
+  font-size: 12px;
+  color: var(--warn);
+}
+
 .detail-notes {
   margin-top: 8px;
   display: grid;
@@ -642,6 +692,7 @@ body {
 }
 
 .status-pill[data-state="error"] { color: var(--danger); border-color: rgba(192, 57, 43, 0.28); }
+.status-pill[data-state="warn"] { color: var(--warn); border-color: rgba(194, 116, 10, 0.28); }
 
 .status-dot {
   width: 7px;
