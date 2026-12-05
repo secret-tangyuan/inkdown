@@ -296,12 +296,27 @@ export function mount(root: HTMLElement): void {
     return b;
   }
 
+  /**
+   * 两个包围盒的重叠比例（相对面积较小的那个）。
+   *
+   * 完全水平或垂直的笔画面积为 0：给退化的那一维垫 1 像素再算，
+   * 否则一条笔直的横线或竖线永远判成"和谁都不重叠"，识别结果对不回纸面。
+   */
   function overlap(a: Box, b: Box): number {
-    const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
-    const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+    const pa = padDegenerate(a);
+    const pb = padDegenerate(b);
+    const ix = Math.max(0, Math.min(pa.x + pa.w, pb.x + pb.w) - Math.max(pa.x, pb.x));
+    const iy = Math.max(0, Math.min(pa.y + pa.h, pb.y + pb.h) - Math.max(pa.y, pb.y));
     const inter = ix * iy;
-    const smaller = Math.min(a.w * a.h, b.w * b.h);
+    const smaller = Math.min(pa.w * pa.h, pb.w * pb.h);
     return smaller === 0 ? 0 : inter / smaller;
+  }
+
+  function padDegenerate(box: Box): Box {
+    if (box.w > 0 && box.h > 0) return box;
+    const dx = box.w > 0 ? 0 : 1;
+    const dy = box.h > 0 ? 0 : 1;
+    return { x: box.x - dx, y: box.y - dy, w: Math.max(box.w, 2 * dx), h: Math.max(box.h, 2 * dy) };
   }
 
   // ---------- 绘制 ----------

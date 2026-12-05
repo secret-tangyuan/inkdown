@@ -66,7 +66,9 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
     const filled = new Uint8Array(width);
     for (const g of others) {
       const from = Math.max(0, Math.floor(g.left - minX));
-      const to = Math.min(width, Math.ceil(g.right - minX));
+      // 完全垂直的笔画宽度为 0，from == to，不占任何列：
+      // 投影里没有它，它和邻居之间就分不出间隙，竖线会被并进左边的符号
+      const to = Math.max(from + 1, Math.min(width, Math.ceil(g.right - minX)));
       for (let i = from; i < to; i++) filled[i] = 1;
     }
     const cuts: number[] = [];

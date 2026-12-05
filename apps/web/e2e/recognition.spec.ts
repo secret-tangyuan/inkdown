@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitRecognized, withoutVlm } from './support';
+import { waitRecognized, waitRecognizing, withoutVlm } from './support';
 
 test.beforeEach(async ({ page }) => {
   await withoutVlm(page);
@@ -70,6 +70,23 @@ test('识别详情里给出运算过程', async ({ page }) => {
   await waitRecognized(page);
   await page.click('#btn-settings');
   await expect(page.locator('#settings-panel .detail-notes')).toBeVisible();
+});
+
+test('一条笔直的横线或竖线也能识别出结果', async ({ page }) => {
+  await page.goto('/');
+  // 完全水平、没有一点抖动：包围盒高度为 0，识别结果也要能对回纸面
+  await write(page, [[[80, 240], [200, 240]]]);
+  await waitRecognized(page);
+  await page.click('#btn-settings');
+  await expect(page.locator('#settings-panel .detail-token')).toHaveCount(1);
+  await page.mouse.click(60, 120);
+
+  // 再写一条完全垂直的线（宽度为 0）
+  await write(page, [[[300, 150], [300, 210]]]);
+  await waitRecognizing(page);
+  await waitRecognized(page);
+  await page.click('#btn-settings');
+  await expect(page.locator('#settings-panel .detail-token')).toHaveCount(2);
 });
 
 test('识别失败时纸面仍然可以继续写', async ({ page }) => {

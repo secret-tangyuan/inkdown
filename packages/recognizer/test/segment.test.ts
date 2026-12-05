@@ -40,6 +40,17 @@ describe('按 x 投影切符号', () => {
     expect(groups[0]).toHaveLength(2);
   });
 
+  it('完全垂直的笔画不会被并进左边的符号', () => {
+    // 竖线宽度为 0，在 x 投影里不占列：分不出它和邻居之间的间隙，
+    // 整个"1 - 1"会被切成"-"和"1"两段
+    const groups = groupStrokesByX([
+      stroke('one', 0, 0, 0, 60),
+      stroke('minus', 30, 30, 70, 30),
+      stroke('two', 100, 0, 100, 60),
+    ]);
+    expect(groups.map((g) => g.map((s) => s.id))).toEqual([['one'], ['minus'], ['two']]);
+  });
+
   it('空笔画列表返回空', () => {
     expect(groupStrokesByX([])).toEqual([]);
   });
