@@ -14,10 +14,9 @@
     "@inkmath/core": "*",
     "@inkmath/ink": "*",
     "@inkmath/recognizer": "*",
-    "@tabler/icons": "^3.19.0",
-    "onnxruntime-web": "^1.20.1"
+    "@tabler/icons": "^3.55.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.48.2"
+    "@playwright/test": "^1.65.2"
   }
 }

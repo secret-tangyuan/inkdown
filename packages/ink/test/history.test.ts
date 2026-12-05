@@ -44,9 +44,6 @@ function setup(isErasing: () => boolean = () => false) {
     for (const [x, y] of points.slice(1)) el.emit('pointermove', pointer(x, y));
     el.emit('pointerup', pointer(points[points.length - 1]![0], points[points.length - 1]![1]));
   };
-  const down = (x: number, y: number, pointerId = 1) => el.emit('pointerdown', pointer(x, y, pointerId));
-  const move = (x: number, y: number, pointerId = 1) => el.emit('pointermove', pointer(x, y, pointerId));
-  const up = (x: number, y: number, pointerId = 1) => el.emit('pointerup', pointer(x, y, pointerId));
   return { el, capture, write };
 }
 
