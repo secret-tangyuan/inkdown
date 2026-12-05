@@ -30,6 +30,7 @@ import {
   type Usage,
 } from './settings';
 import { buildRecognizer } from './accept';
+import { inferenceStart, isDesktop } from './desktop';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
@@ -92,6 +93,7 @@ export function mount(root: HTMLElement): void {
   const statusPill = root.querySelector<HTMLElement>('#status')!;
   const statusText = root.querySelector<HTMLElement>('#status-text')!;
   const badge = root.querySelector<HTMLElement>('#input-badge')!;
+  const modelState = root.querySelector<HTMLElement>('#model-state')!;
   const settingsPanel = root.querySelector<HTMLElement>('#settings-panel')!;
   const settingsClose = root.querySelector<HTMLButtonElement>('#btn-settings-close')!;
   const settingsBody = root.querySelector<HTMLElement>('#settings-body')!;
@@ -109,7 +111,14 @@ export function mount(root: HTMLElement): void {
   const toolPopBody = root.querySelector<HTMLElement>('#tool-pop-body')!;
 
   const ctx = canvas.getContext('2d')!;
-  const registry = createRegistry();
+  /**
+   * 多模态后端要用的地址。
+   *
+   * 桌面端的推理服务由应用自己拉起，端口每次运行都可能不同，
+   * 所以地址等推理服务起来之后才知道，这里给的是个函数。
+   */
+  let vlmEndpoint = '/vlm/chat/completions';
+  const registry = createRegistry({ vlmEndpoint: () => vlmEndpoint });
   const settings = loadSettings();
   const usage: Usage = loadUsage();
   const detailNote = document.createElement('p');
@@ -130,6 +139,8 @@ export function mount(root: HTMLElement): void {
    */
   let recognizePending = false;
   let lastElapsed = 0;
+  /** 复核没跑成时的说明，没有则为空 */
+  let reviewNote: string | null = null;
   /** 当前展开的块（dock 浮层），null 表示没有展开 */
   let openBlock: BlockId | null = null;
 
@@ -465,9 +476,10 @@ export function mount(root: HTMLElement): void {
       }
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
+      reviewNote = result.note ?? null;
       draw();
       renderDetails(computeRows());
-      setStatus(`识别完成 · ${formatElapsed(elapsed)}`, 'done');
+      setStatus(`识别完成 · ${formatElapsed(elapsed)}`, result.note ? 'warn' : 'done');
     } catch (error) {
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
@@ -484,7 +496,7 @@ export function mount(root: HTMLElement): void {
 
   let statusTimer = 0;
 
-  function setStatus(text: string | null, state: 'busy' | 'done' | 'error' = 'busy'): void {
+  function setStatus(text: string | null, state: 'busy' | 'done' | 'error' | 'warn' = 'busy'): void {
     window.clearTimeout(statusTimer);
     if (!text) {
       statusPill.hidden = true;
@@ -493,7 +505,7 @@ export function mount(root: HTMLElement): void {
     statusPill.hidden = false;
     statusPill.dataset.state = state;
     statusText.textContent = text;
-    if (state === 'done') {
+    if (state === 'done' || state === 'warn') {
       statusTimer = window.setTimeout(() => { statusPill.hidden = true; }, 2200);
     }
   }
@@ -608,6 +620,13 @@ export function mount(root: HTMLElement): void {
       timing.className = 'detail-timing';
       timing.textContent = `识别耗时 ${formatElapsed(lastElapsed)} · ${detailNote.textContent || '识别引擎'}`;
       item.appendChild(timing);
+
+      if (reviewNote) {
+        const warn = document.createElement('div');
+        warn.className = 'detail-warn';
+        warn.textContent = reviewNote;
+        item.appendChild(warn);
+      }
 
       const notes = explainNotes(o);
       if (notes.length) {
@@ -1048,6 +1067,9 @@ export function mount(root: HTMLElement): void {
       closeBlockPop();
       return;
     }
+    // 设置面板、工具柜与工具浮层互斥：同时出现两层会让人不知道该关哪个
+    if (!settingsPanel.hidden) settingsPanel.hidden = true;
+    if (!toolbox.hidden) toolbox.hidden = true;
     closeBlockPop();
     openBlock = id;
     toolPopBody.replaceChildren();
@@ -1307,6 +1329,48 @@ export function mount(root: HTMLElement): void {
     settingsBody.appendChild(about);
   }
 
+  // ---------- 本地推理服务 ----------
+
+  /**
+   * 桌面端把推理服务拉起来，浏览器里没有这个能力。
+   *
+   * 拉起过程要几秒（模型有几百 MB），期间界面照常用 ——
+   * 端侧符号模型已经能识别，多模态只是复核时用得上。
+   */
+  async function startInference(): Promise<void> {
+    if (!isDesktop()) return;
+    setModelState('loading', '正在加载模型');
+    const status = await inferenceStart();
+    if (!status) return;
+    if (status.ready && status.endpoint) {
+      vlmEndpoint = `${status.endpoint}/v1/chat/completions`;
+      // 端点变了，识别后端要重新组装
+      recognizer = null;
+      outcomeCache.clear();
+      setModelState(null);
+      return;
+    }
+    setModelState('error', status.error ?? '模型加载失败');
+  }
+
+  /** 顶栏显示当前模型状态。传 null 表示一切正常，把提示撤掉。 */
+  function setModelState(state: 'loading' | 'error' | null, text = ''): void {
+    if (state === null) {
+      modelState.hidden = true;
+      modelState.textContent = '';
+      delete modelState.dataset.state;
+      return;
+    }
+    modelState.textContent = text;
+    modelState.dataset.state = state;
+    modelState.hidden = false;
+    if (state === 'loading') {
+      window.setTimeout(() => {
+        if (modelState.dataset.state === 'loading') modelState.hidden = true;
+      }, 60000);
+    }
+  }
+
   // ---------- 事件 ----------
 
   toolboxBtn.innerHTML = appsIcon;
@@ -1359,6 +1423,8 @@ export function mount(root: HTMLElement): void {
 
   renderDock();
   renderToolbox();
+
+  void startInference();
 }
 
 /** 耗时显示：快于 10 毫秒用毫秒，更慢用秒。 */

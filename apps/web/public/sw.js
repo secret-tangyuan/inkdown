@@ -2,17 +2,17 @@
  * 离线缓存：应用外壳、识别模型与推理运行时全部预缓存，
  * 之后完全在本地运行，不产生任何网络请求。
  */
-const CACHE = 'inkmath-v1';
+const CACHE = 'inkmath-v2';
 const ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/maskable-192.png',
+  '/icons/maskable-512.png',
   '/models/symbols.onnx',
   '/models/symbols.vocab.json',
-  '/ort/ort-wasm-simd-threaded.wasm',
-  '/ort/ort-wasm-simd-threaded.mjs',
 ];
 
 self.addEventListener('install', (event) => {
@@ -36,6 +36,21 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // 文档请求先走网络：旧版本缓存下来的 HTML 指向已经不存在的旧脚本，
+  // 直接吐缓存会让整个应用白屏
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put('/index.html', copy));
+          return res;
+        })
+        .catch(() => caches.match('/index.html').then((hit) => hit || Response.error())),
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(req).then((hit) => {
