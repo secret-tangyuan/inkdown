@@ -188,8 +188,11 @@ body {
 
 .tool {
   position: relative;
-  width: 42px;
-  height: 42px;
+  /* 44px 是手指点得准的下限，桌面也按这个来，别为了鼠标小一点 */
+  width: 44px;
+  height: 44px;
+  /* 宁可工具条挤不下，也不让某个按钮被压扁成一条 */
+  flex: none;
   display: grid;
   place-items: center;
   border: 0;
@@ -208,10 +211,12 @@ body {
 
 /* 图标上方的小三角：这个工具的设置入口。
    命中区要够大：小三角本身只有几像素，手指根本点不准，
-   所以把可点的范围往上探出一块，视觉上仍是那个小三角。 */
+   所以把可点的范围往上探出一块，视觉上仍是那个小三角。
+   这块命中区不能压到图标上：压上去的话，点图标的上半截会弹出设置，
+   而不是切到那个模式。 */
 .tool-mark {
   position: absolute;
-  top: -10px;
+  top: -20px;
   left: 50%;
   transform: translateX(-50%);
   width: 44px;
@@ -225,7 +230,7 @@ body {
 .tool-mark::before {
   content: '';
   position: absolute;
-  top: 10px;
+  top: 13px;
   left: 50%;
   transform: translateX(-50%);
   width: 0;
@@ -838,7 +843,19 @@ body {
   .status-pill { animation: none; }
 }
 
-@media (max-width: 400px) {
+/* 窄屏（手机）：按钮不能缩到 38px —— 那已经不够手指点准了。
+   改成 44px（够手指点），把间隙和分隔线收紧，七个按钮仍然一行放得下。
+   注意别给工具条加 overflow：小三角的命中区探到工具条外面，
+   一旦工具条自己会滚，那块命中区就被裁掉了。 */
+/* 极窄屏（320 一类的老机器）：七个 44px 按钮放不下，
+   退回 38px，总宽还在屏内 —— 比被压成 33px 的不匀称好。 */
+@media (max-width: 359px) {
   .tool { width: 38px; height: 38px; }
   .tool svg { width: 19px; height: 19px; }
+}
+
+@media (max-width: 400px) {
+  .toolbar { gap: 1px; padding: 4px; }
+  .dock-group { gap: 1px; }
+  .tool-sep { margin: 6px 2px; }
 }
