@@ -59,16 +59,22 @@ npm run dev            # 浏览器打开 http://localhost:5173
 
 #### 本地推理服务
 
-**桌面端自带推理服务**：安装包里已经内置了 llama-server 与模型权重，
+**桌面端与移动端自带推理服务**：安装包里已经内置了 llama-server 与模型权重，
 应用启动时在后台拉起它（不弹窗口、不写开机自启），关闭时确保回收。
-端口由系统分配，占用就换一个；日志写在
-`%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\`。
+端口由系统分配，占用就换一个；桌面端日志写在
+`%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\`，安卓端写在应用私有目录的
+`files/logs/inference/`。
 
 从源码构建前先摆好推理服务的文件：
 
 ```bash
-tools\prepare-inference-resources.ps1   # 运行库与权重，共约 670 MB
+tools\prepare-inference-resources.ps1   # 桌面端：运行库与权重，共约 670 MB
+tools\prepare-mobile-inference.ps1      # 移动端：安卓运行库与权重，共约 660 MB
 ```
+
+安卓版运行库取自 llama.cpp 官方发布包（arm64），随 APK 装进原生库目录，
+权重在首次启动时从安装包里拷进应用私有目录，之后不再重拷。
+设备上没装模型时，小模型在设置里标成不可选，端侧符号模型照常可用。
 
 **浏览器版需要自己起服务**（浏览器不能拉起本地进程）：
 

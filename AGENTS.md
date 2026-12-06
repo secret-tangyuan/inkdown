@@ -67,6 +67,9 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
   `inference_status` / `inference_start` / `inference_stop`）。前端产物直接用
   `apps/web/dist`（`frontendDist`）；前端经 `apps/web/src/desktop.ts` 调
   `__TAURI_INTERNALS__.invoke`，并在桌面端反注册 Service Worker。
+- **移动壳也托管推理服务**：`InferencePlugin` 在安卓应用内起 llama-server，
+  前端经 `apps/web/src/mobile.ts` 调 Capacitor 插件；`apps/web/src/host.ts`
+  按宿主把两边的调用收成一套。推理服务没就绪时，多模态后端不进识别链路。
 - **生成物不入库**（见 `.gitignore`）：`models/out/`、`data/raw/`、
   `apps/web/public/{models,data,ort}/`、`apps/desktop/src-tauri/resources/`。
   其中 `public/models` 由 Vite 的 `copyAssets` 插件在 dev/build 启动时从 `models/out` 拷入
@@ -154,7 +157,13 @@ E2E 的 `reuseExistingServer` 会直接复用端口上已有的服务器：在 w
 tools\prepare-inference-resources.ps1            # 摆好推理服务的运行库与权重（约 670 MB）
 npm run build --workspace @inkmath/desktop       # tauri build
 npm run sync  --workspace @inkmath/mobile        # 先构建 Web 再 cap sync
+tools\prepare-mobile-inference.ps1               # 摆安卓版的运行库与权重（约 660 MB）
 ```
+
+安卓版运行库来自 llama.cpp 官方发布包 `llama-b12898-bin-android-arm64.tar.gz`
+（GitHub releases，下载走 `tools/fastdl.py`）。发布包里带调试信息有二百多兆，
+`prepare-mobile-inference.ps1` 会剥掉（找 `llvm-strip`，找不到就用 Rust 工具链里的
+`rust-objcopy --strip-debug`），剥完约 40 MB。
 
 精度评测（三个脚本都要求 `npm run dev` 正在跑，它们打开的是开发服务器上的 `audit.html`；
 生产构建只有 `index.html` 一个入口，`vite preview` 跑不了评测）：
@@ -261,10 +270,32 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   括号自然也没了。要在分隔符两边切，并把 LaTeX 命令也当分隔符。
 - **级联不能把首选结果丢在空结果上**：备用后端连不上时本来就交首选结果，
   但它"活着却一个符号都交不出来"时也要交首选结果并附说明，否则纸面空白。
+- **安卓运行库要剥调试信息**：llama.cpp 官方发布包里的 `.so` 带调试信息，
+  七个库加起来二百八十兆，剥完只剩四十兆 —— 打进 APK 时差别很大。
+  `strip`（GNU）不认 aarch64，用 `llvm-strip` 或 Rust 工具链里的
+  `rust-objcopy --strip-debug`。
+- **安卓上不能在私有目录里执行文件**：Android 10 起，targetSdk 29+ 的应用
+  exec 私有目录里的文件会被 sepolicy 拦掉（W^X 限制），`chmod +x` 也没用。
+  唯一能执行的地方是应用自己的原生库目录，所以运行库要装进 `jniLibs`，
+  配 `packaging { jniLibs { useLegacyPackaging = true } }` 让系统解压出来，
+  再从 `ApplicationInfo.nativeLibraryDir` 启动。可执行文件本身也得改名成
+  `lib*.so`，jniLibs 只收这种名字。
+- **ggml 的 CPU 后端是动态加载的**：`libggml.so` 起来时扫自己所在目录，
+  找 `libggml-` 开头的库 dlopen。那些 `libggml-cpu-android_armv*.so`
+  必须和 `libggml.so` 放在同一个目录，缺一个就等于没有 CPU 后端。
+- **安卓上权重得先拷出 assets**：llama-server 要的是文件路径，
+  不能直接喂 assets 里的流。首次启动拷进应用私有目录，
+  用 `manifest.json` 里记的字节数判断要不要重拷。
+- **页面走 https、本机服务走 http**：不放开混合内容与明文流量，
+  WebView 里的请求根本发不出去（`allowMixedContent` + `usesCleartextTraffic`）。
+- **安卓运行库要求 API 28 起**：llama.cpp 的安卓发布包是按 API 28 编译的，
+  本项目 minSdk 26，Android 8.0/8.1 上跑不起来 —— 插件会直接报"系统版本太低"，
+  端侧符号模型照常可用。
 
-## 桌面端的本地推理服务
+## 本地推理服务
 
-桌面端把 llama-server 与模型权重内置在安装包里，应用自己托管这个进程。
+桌面端与移动端都把 llama-server 与模型权重内置在安装包里，应用自己托管这个进程。
+浏览器里没有这个能力，多模态后端只在开发服务器上通过同源转发连本机 8099 端口。
 
 | 约定 | 说明 |
 | --- | --- |
@@ -279,6 +310,25 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 
 **release 版必须用 `tauri build` 构建**：`cargo build --release` 不带
 `custom-protocol` feature，会走 devUrl 去连开发服务器，产物是错的。
+
+### 移动端（Capacitor）
+
+安卓壳用原生插件做同一件事：`InferencePlugin`（`apps/mobile/android/app/src/main/java/`）
+在 `MainActivity.onCreate` 里登记，暴露 `status` / `start` / `stop` 三个方法。
+
+| 环节 | 做法 |
+| --- | --- |
+| 运行库 | 摆在 `android/app/src/main/jniLibs/arm64-v8a/`，由 `tools/prepare-mobile-inference.ps1` 摆好（不入库） |
+| 权重 | 摆在 `android/app/src/main/assets/llama/`，同一脚本摆好 |
+| 首次启动 | 把 assets 里的权重拷进应用私有目录；`manifest.json` 记着每个文件的字节数，对得上就跳过，不重拷六百多兆 |
+| 跑起来 | 从 `ApplicationInfo.nativeLibraryDir` 启动 `libllama-server-bin.so`，`LD_LIBRARY_PATH` 指向同一目录，`-ngl 0 -c 4096 --no-webui`，轮询 `/health` 等它就绪 |
+| 回收 | `handleOnDestroy` 里 kill 进程 |
+| 页面到服务 | 页面本身走 https，本机服务走 http，要放开混合内容（`capacitor.config.ts` 的 `allowMixedContent`）与明文流量（清单里的 `usesCleartextTraffic`） |
+| 没打包模型 | 插件报 `modelPresent: false`，界面把小模型标成不可选，不当成故障 |
+
+前端侧，桌面壳（Tauri）与移动壳（Capacitor）的调用方式不同，
+`apps/web/src/host.ts` 按宿主分发，界面只认 `inferenceStart` / `inferenceStatus`。
+
 
 ## 测试
 

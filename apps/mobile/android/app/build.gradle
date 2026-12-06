@@ -21,6 +21,13 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+    packaging {
+        jniLibs {
+            // 推理服务的可执行文件要从原生库目录启动，
+            // 而 Android 10 起只有解压出来的原生库才能执行
+            useLegacyPackaging true
+        }
+    }
 }
 
 repositories {

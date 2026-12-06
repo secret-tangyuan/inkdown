@@ -31,7 +31,7 @@ import {
   type Usage,
 } from './settings';
 import { buildRecognizer } from './accept';
-import { inferenceStart, isDesktop } from './desktop';
+import { canHostInference, inferenceStart } from './host';
 import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type TokenEdits } from './edit';
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
@@ -162,6 +162,18 @@ export function mount(root: HTMLElement): void {
    * 所以地址等推理服务起来之后才知道，这里给的是个函数。
    */
   let vlmEndpoint = '/vlm/chat/completions';
+  /**
+   * 本机推理服务是不是已经就绪。
+   *
+   * 桌面壳与移动壳都由应用自己拉起服务，起来之前多模态后端用不了，
+   * 这时别把它放进识别链路，免得整条链子卡在它身上。
+   * 浏览器里不知道本机有没有起服务，先当作有，坏了由级联兜底。
+   */
+  let vlmReady = !canHostInference();
+  /** 这台设备上有没有装小模型。移动端没打包模型时为假。 */
+  let vlmModelPresent = true;
+  /** 本地推理服务起不来的原因，顶栏放不下，细节放设置里 */
+  let inferenceError = '';
   const registry = createRegistry({ vlmEndpoint: () => vlmEndpoint });
   const settings = loadSettings();
   const usage: Usage = loadUsage();
@@ -810,9 +822,13 @@ export function mount(root: HTMLElement): void {
    */
   async function createRecognizer(): Promise<Recognizer> {
     const backends = registry.list();
-    const preferred = registry.get(settings.backendId) ?? backends[0]!;
+    // 服务没就绪或本机没装模型时，多模态后端不参与识别
+    const usable = backends.filter(
+      (b) => b.available && (b.id !== 'vlm-local' || (vlmReady && vlmModelPresent)),
+    );
+    const preferred = usable.find((b) => b.id === settings.backendId) ?? usable[0] ?? backends[0]!;
     const verify = settings.verifyWithVlm
-      ? backends.find((b) => b.id !== preferred.id && b.id === 'vlm-local')
+      ? usable.find((b) => b.id !== preferred.id && b.id === 'vlm-local')
       : undefined;
 
     const create = async (id: string): Promise<Recognizer> => {
@@ -1610,17 +1626,23 @@ export function mount(root: HTMLElement): void {
     const list = document.createElement('div');
     list.className = 'option-list';
     for (const d of registry.list()) {
+      // 本机没装小模型时别把它列成可选，选了只会识别失败
+      const missing = d.id === 'vlm-local' && !vlmModelPresent;
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'option-item';
       item.setAttribute('aria-pressed', String(d.id === settings.backendId));
-      item.disabled = !d.available;
+      item.disabled = !d.available || missing;
       const name = document.createElement('span');
       name.className = 'option-name';
       name.textContent = d.label;
       const note = document.createElement('span');
       note.className = 'option-note';
-      note.textContent = d.sizeHint ? `${d.note} · ${d.sizeHint}` : d.note;
+      note.textContent = missing
+        ? '本机用不了这个模型'
+        : d.sizeHint
+          ? `${d.note} · ${d.sizeHint}`
+          : d.note;
       item.append(name, note);
       item.addEventListener('click', () => {
         settings.backendId = d.id;
@@ -1665,6 +1687,14 @@ export function mount(root: HTMLElement): void {
     engineNote.className = 'field-note';
     engineNote.textContent = detailNote.textContent;
     engineBody.appendChild(engineNote);
+
+    // 本地模型没起来时，原因放这里：顶栏放不下长句子
+    if (inferenceError) {
+      const errorNote = document.createElement('p');
+      errorNote.className = 'field-note';
+      errorNote.textContent = `本地模型没能起来：${inferenceError}`;
+      engineBody.appendChild(errorNote);
+    }
 
     engineBlock.append(engineHead, engineBody);
     settingsBody.appendChild(engineBlock);
@@ -1900,26 +1930,44 @@ export function mount(root: HTMLElement): void {
   // ---------- 本地推理服务 ----------
 
   /**
-   * 桌面端把推理服务拉起来，浏览器里没有这个能力。
+   * 桌面端与移动端把推理服务拉起来，浏览器里没有这个能力。
    *
-   * 拉起过程要几秒（模型有几百 MB），期间界面照常用 ——
-   * 端侧符号模型已经能识别，多模态只是复核时用得上。
+   * 拉起过程要一会儿（模型有几百 MB，手机上还要先把文件拷出来），
+   * 期间界面照常用 —— 端侧符号模型已经能识别，多模态只是复核时用得上。
    */
   async function startInference(): Promise<void> {
-    if (!isDesktop()) return;
+    if (!canHostInference()) return;
     setModelState('loading', '正在加载模型');
     const status = await inferenceStart();
     if (!status) return;
+    vlmModelPresent = status.modelPresent !== false;
     if (status.ready && status.endpoint) {
       vlmEndpoint = `${status.endpoint}/v1/chat/completions`;
+      vlmReady = true;
+      inferenceError = '';
       // 端点变了，识别后端要重新组装
       recognizer = null;
       outcomeCache.clear();
       tokenEdits.clear();
       setModelState(null);
+      refreshSettings();
       return;
     }
-    setModelState('error', status.error ?? '模型加载失败');
+    if (!vlmModelPresent) {
+      // 本机没装小模型：那不是故障，端侧符号模型照样能用
+      setModelState(null);
+      refreshSettings();
+      return;
+    }
+    vlmReady = false;
+    // 顶栏只放一句短话，失败原因可能很长，塞进去会把顶栏挤变形
+    inferenceError = status.error ?? '未知原因';
+    setModelState('error', '模型加载失败');
+  }
+
+  /** 设置面板开着的时候重画一遍：模型可用性可能刚变。 */
+  function refreshSettings(): void {
+    if (!settingsPanel.hidden) renderSettingsPanel();
   }
 
   /** 顶栏显示当前模型状态。传 null 表示一切正常，把提示撤掉。 */

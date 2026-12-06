@@ -1,5 +1,6 @@
 import './styles.css';
 import { mount } from './app';
+import { isMobile } from './mobile';
 import { playSplash } from './splash';
 
 // 启动失败时把原因显示在页面上：白屏没法排查
@@ -21,10 +22,10 @@ if (video instanceof HTMLVideoElement) playSplash(video);
 
 mount(root);
 
-// 桌面壳里资源本来就在本地，Service Worker 只会拿旧缓存来添乱：
+// 壳里资源本来就在本地，Service Worker 只会拿旧缓存来添乱：
 // 旧版本缓存的 HTML 指向已经不存在的旧脚本，会让整个应用白屏
-const inTauri = '__TAURI_INTERNALS__' in window;
-if (inTauri) {
+const inShell = '__TAURI_INTERNALS__' in window || isMobile();
+if (inShell) {
   navigator.serviceWorker?.getRegistrations().then((list) => list.forEach((r) => r.unregister()));
   caches?.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
 } else if ('serviceWorker' in navigator && import.meta.env.PROD) {

@@ -1,5 +1,15 @@
 package app.inkmath.mobile;
 
+import android.os.Bundle;
+
 import com.getcapacitor.BridgeActivity;
 
-public class MainActivity extends BridgeActivity {}
+public class MainActivity extends BridgeActivity {
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        // 插件要在桥建起来之前登记，否则前端找不到它
+        registerPlugin(InferencePlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}
