@@ -59,7 +59,7 @@ export function formatLexemes(tokens: readonly { text: string }[]): string {
     const head = text[0] ?? '';
     if (head >= '0' && head <= '9' || head === '.') { buffer += text; continue; }
     flush();
-    parts.push(text === 'x' ? '\u00d7' : text === '/' ? '\u00f7' : text);
+    parts.push(text === 'x' ? '\u00d7' : text === '/' ? '\u00f7' : text === '-' ? '\u2212' : text);
   }
   flush();
   return parts.join(' ');

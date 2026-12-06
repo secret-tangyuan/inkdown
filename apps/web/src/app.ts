@@ -49,7 +49,8 @@ import paletteIcon from '@tabler/icons/outline/palette.svg?raw';
 import pinIcon from '@tabler/icons/outline/pinned.svg?raw';
 import pinOffIcon from '@tabler/icons/outline/pinned-off.svg?raw';
 import trashIcon from '@tabler/icons/outline/trash.svg?raw';
-import handClickIcon from '@tabler/icons/outline/hand-click.svg?raw';
+// 点选用箭头、拖动用手：两个都是手形时，二十一像素下几乎分不出来
+import pointerIcon from '@tabler/icons/outline/pointer.svg?raw';
 import handMoveIcon from '@tabler/icons/outline/hand-move.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
@@ -376,7 +377,8 @@ export function mount(root: HTMLElement): void {
 
   /** 符号的展示写法：内部记号换成印刷体。 */
   function displayText(text: string): string {
-    return text === 'x' ? '×' : text === '/' ? '÷' : text;
+    // 减号用真正的减号 U+2212：连字号下，短横看着像连字符而不像减号
+    return text === 'x' ? '×' : text === '/' ? '÷' : text === '-' ? '−' : text;
   }
 
   /** 数位与小数点连着写，中间不留空。 */
@@ -569,16 +571,18 @@ export function mount(root: HTMLElement): void {
     });
 
     const baseline = row.bbox.y + row.bbox.h;
-    const size = clamp(row.bbox.h * 0.72, 14, Math.min(34, lineHeight() * 0.72));
+    const answer = answerSize(row.bbox, o.line.tokens);
     if (o.error) {
-      drawTypeset(ctx, o.error, right + 10, baseline, size * 0.8, { color: DANGER_COLOR, weight: 500 });
+      drawTypeset(ctx, o.error, right + 10, baseline, answer * 0.55, { color: DANGER_COLOR, weight: 500 });
       return;
     }
     const resultText = `= ${o.unknown ? '?' : o.result}`;
-    const resultSize = Math.min(size * 1.14, lineHeight() * 0.8);
     const at = o.resultBelow
       ? { x: row.bbox.x, y: baseline + lineHeight() }
       : { x: right + 10, y: baseline };
+    // 答案太宽就缩字号，别顶出纸面
+    const visibleRight = paperWidth() - view.x - 14;
+    const resultSize = fitTypesetSize(ctx, resultText, answer, Math.max(48, visibleRight - at.x), { weight: 700 });
     drawTypeset(ctx, resultText, at.x, at.y, resultSize, { color: INK_COLOR, weight: 700 });
   }
 
@@ -896,10 +900,22 @@ export function mount(root: HTMLElement): void {
     };
   }
 
+  /**
+   * 答案的字号。
+   *
+   * 答案跟规整后的式子同一档：写多大，答案就有多大。
+   * 原来答案只有式子的一半高，看上去像脚注，不像结论 ——
+   * 这个应用的价值就在这一行最后那个数上，它不该是最小的那个字。
+   */
+  function answerSize(row: Box, tokens: readonly { text: string; bbox: Box }[]): number {
+    const char = rowCharHeight(tokens, row.h);
+    const scale = char / Math.max(1, inkHeight(inkMetrics('0')));
+    return clamp(scale * REF_SIZE * 0.9, 16, 72);
+  }
+
   /** 按当前可见范围定下结果的位置与保留笔迹模式的字号。 */
   function measureOutcome(o: LineOutcome, row: Box): void {
     const visibleRight = paperWidth() - view.x - 14;
-    const size = clamp(row.h * 0.72, 14, Math.min(34, lineHeight() * 0.72));
     const resultText = `= ${o.unknown ? '?' : o.result}`;
     const right = Math.max(row.x + row.w, ...o.line.tokens.map((t) => t.bbox.x + t.bbox.w));
 
@@ -911,7 +927,7 @@ export function mount(root: HTMLElement): void {
       { color: PRINT_COLOR },
     );
     const need = Math.max(
-      measureTypeset(ctx, resultText, Math.min(size * 1.14, lineHeight() * 0.8), { weight: 700 }),
+      measureTypeset(ctx, resultText, answerSize(row, o.line.tokens), { weight: 700 }),
       measureTypeset(ctx, resultText, o.keepSize * 1.15, { weight: 700 }),
     );
     o.resultBelow = right + 14 + GLYPH_OVERHANG + need > visibleRight;
@@ -960,8 +976,8 @@ export function mount(root: HTMLElement): void {
         const low = t.confidence !== undefined && t.confidence < LOW_CONFIDENCE;
         chip.className = low ? 'detail-token low' : 'detail-token';
         chip.textContent = t.confidence === undefined
-          ? t.text
-          : `${t.text} ${Math.round(t.confidence * 100)}%`;
+          ? displayText(t.text)
+          : `${displayText(t.text)} ${Math.round(t.confidence * 100)}%`;
         tokens.append(chip);
       }
       item.appendChild(tokens);
@@ -1055,7 +1071,7 @@ export function mount(root: HTMLElement): void {
     {
       id: 'select',
       title: BLOCK_LABELS.select,
-      icon: handClickIcon,
+      icon: pointerIcon,
       hasSettings: false,
       compact: () => {},
       full: (host) => {
@@ -1522,6 +1538,7 @@ export function mount(root: HTMLElement): void {
     pin.className = 'pin-btn';
     pin.setAttribute('aria-pressed', String(settings.pinned.includes(id)));
     pin.setAttribute('aria-label', `${def.title}钉到工具条`);
+    pin.title = `${def.title}钉到工具条`;
     pin.innerHTML = settings.pinned.includes(id) ? pinIcon : pinOffIcon;
     pin.addEventListener('click', () => {
       togglePin(id);
@@ -1756,6 +1773,18 @@ export function mount(root: HTMLElement): void {
     aboutBody.appendChild(aboutText);
     about.append(aboutHead, aboutBody);
     settingsBody.appendChild(about);
+
+    syncPanelFade();
+  }
+
+  /**
+   * 面板里还有内容没露出来时，底部压一道渐隐，提示还能往下拉。
+   *
+   * 内容不多时就撤掉这层渐隐，免得最后一行平白被冲淡。
+   */
+  function syncPanelFade(): void {
+    const more = settingsBody.scrollHeight - settingsBody.clientHeight - settingsBody.scrollTop > 4;
+    settingsPanel.classList.toggle('has-more', more);
   }
 
   // ---------- 点选修改 ----------
@@ -2013,6 +2042,7 @@ export function mount(root: HTMLElement): void {
 
   settingsClose.addEventListener('click', () => { settingsPanel.hidden = true; });
   toolboxClose.addEventListener('click', () => { toolbox.hidden = true; });
+  settingsBody.addEventListener('scroll', syncPanelFade);
 
   document.addEventListener('pointerdown', (e) => {
     const target = e.target as Node;

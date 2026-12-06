@@ -48,8 +48,14 @@ body {
   z-index: 20;
   display: grid;
   place-items: center;
-  /* 半透明：动画盖在纸面之上，写下的字仍能看见 */
-  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  /* 只把画面中间压住：整个界面一起洗白，顶栏和纸面都跟着发灰，
+     看着像渲染出错，而不是在放动画 */
+  background: radial-gradient(
+    circle 44vmin at 50% 50%,
+    rgba(250, 247, 240, 0.95) 0%,
+    rgba(250, 247, 240, 0.82) 52%,
+    rgba(250, 247, 240, 0) 100%
+  );
   transition: opacity 0.4s ease;
   /* 动画期间不拦截输入：用户可以立刻开始写，不必等动画放完 */
   pointer-events: none;
@@ -66,7 +72,7 @@ body {
   object-fit: contain;
   /* 视频本身不透明，会把正下方的笔迹完全盖住。
      压到半透明，写的内容能透出来。 */
-  opacity: 0.55;
+  opacity: 0.72;
 }
 
 /* ---------- 顶栏 ---------- */
@@ -143,7 +149,9 @@ body {
   margin: 0;
   text-align: center;
   font-size: 15px;
-  color: rgba(85, 97, 111, 0.38);
+  font-weight: 500;
+  /* 这是全应用唯一的引导文字，太淡就等于没有 */
+  color: rgba(85, 97, 111, 0.72);
   pointer-events: none;
 }
 
@@ -198,15 +206,16 @@ body {
 .tool:disabled { opacity: 0.32; cursor: default; }
 .tool svg { width: 21px; height: 21px; }
 
-/* 图标上方的小三角：这个工具的设置入口 */
+/* 图标上方的小三角：这个工具的设置入口。
+   命中区要够大：小三角本身只有几像素，手指根本点不准，
+   所以把可点的范围往上探出一块，视觉上仍是那个小三角。 */
 .tool-mark {
   position: absolute;
-  top: 0;
+  top: -10px;
   left: 50%;
   transform: translateX(-50%);
-  width: 24px;
-  /* 点击区只占图标上方那条空带，不能压到图标上 */
-  height: 10px;
+  width: 44px;
+  height: 20px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -215,10 +224,12 @@ body {
 
 .tool-mark::before {
   content: '';
-  display: block;
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
   width: 0;
   height: 0;
-  margin: 0 auto;
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
   border-bottom: 6px solid var(--print);
@@ -350,6 +361,8 @@ body {
 
 .segmented {
   display: flex;
+  /* 分段控件按内容收缩：拉满整行时两个按钮挤在左边，像布局坏了 */
+  justify-self: start;
   flex: none;
   padding: 3px;
   border-radius: 11px;
@@ -537,16 +550,31 @@ body {
   z-index: 6;
   right: 10px;
   bottom: calc(76px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
   width: min(420px, calc(100vw - 20px));
-  max-height: min(66vh, calc(100vh - 140px));
-  overflow: auto;
-  overscroll-behavior: contain;
+  max-height: min(70vh, calc(100vh - 132px));
+  /* 面板本身不滚，滚的是里面的内容：标题留在原地，
+     下面还有东西时底部压一道渐隐，提示还能往下拉 */
+  overflow: hidden;
   padding: 12px 14px 14px;
   border-radius: 18px;
   background: var(--tool-bg);
   border: 1px solid var(--tool-line);
   box-shadow: var(--shadow);
   backdrop-filter: blur(16px);
+}
+
+/* 只有内容确实超出一屏时才显示这层渐隐 */
+.settings-panel.has-more::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  height: 28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.92));
 }
 
 .panel-head {
@@ -576,7 +604,14 @@ body {
 .panel-close:hover { background: rgba(23, 32, 46, 0.06); }
 .panel-close svg { width: 17px; height: 17px; }
 
-.panel-body { display: grid; }
+.panel-body {
+  display: grid;
+  /* 内容自己滚：面板外框不动，标题栏不会被滚走 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 
 /* ---------- 全屏工具柜 ---------- */
 .toolbox {
@@ -586,6 +621,19 @@ body {
   overflow-y: auto;
   padding: calc(14px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));
   background: var(--paper);
+}
+
+/* 手机上整屏只为五个工具，空得像个没加载出来的页面：
+   改成底部抽屉，上面那片纸面还看得见 */
+@media (max-width: 640px) {
+  .toolbox {
+    inset: auto 0 0 0;
+    max-height: 74vh;
+    padding-top: 14px;
+    border-radius: 20px 20px 0 0;
+    border-top: 1px solid var(--tool-line);
+    box-shadow: 0 -10px 34px rgba(23, 32, 46, 0.16);
+  }
 }
 
 /* 工具柜：每个工具是 1:2 的长方形，钉子钉在右边 */
