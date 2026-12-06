@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "bundle:prepare": "node scripts/prepare-bundle.mjs",
     "icons": "tauri icon ../web/public/icons/icon-512.png"
   },
   "dependencies": {

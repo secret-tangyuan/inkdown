@@ -303,6 +303,19 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 - **安卓运行库要求 API 28 起**：llama.cpp 的安卓发布包是按 API 28 编译的，
   本项目 minSdk 26，Android 8.0/8.1 上跑不起来 —— 插件会直接报"系统版本太低"，
   端侧符号模型照常可用。
+- **`WordFind` 数不准长列表**：24 条、两千多字符的清单用 `E#` 只数出 11 条，第 11 条还被截断，
+  结果只跳过前 10 个资源。清单改成按序号逐条 `!define`（`INKMATH_RESOURCE_HASH_0` …），
+  模板用 `{{@index}}` 对应。
+- **`certutil -hashfile` 的首行是本地化的**：中文系统输出"SHA256 的 … 哈希:"，
+  按文字找哈希行会失效，只能按形状找——唯一长度正好 64 的那一行（行尾的 `\r` 要先去掉）。
+- **固实压缩会把跳过的资源也解压一遍**：资源全部跳过时，NSIS 仍要先把整个固实数据流解到
+  卸载器才能继续，100 MB 样例的重复安装从 0.6 秒变成 5.7 秒。资源以模型权重为主，
+  本来就压不动，改成逐文件压缩只让安装包大 0.7%。
+- **`SetCompressor` 只能写在脚本最开头**：放进 Section，或写在改过头部的命令之后，
+  makensis 报"can't change compressor after data already got compressed or header already changed!"。
+- **NSIS 脚本不带 BOM 时必须是纯 ASCII**：模板里写中文注释会报"Bad text encoding"。
+- **NSIS 静默模式下不调用自定义页的回调**：重装页（`Page custom`）在 `/S` 下不会执行，
+  静默安装会直接覆盖安装目录并改写卸载项，不会先卸载旧版。
 
 ## 本地推理服务
 
@@ -341,6 +354,21 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 前端侧，桌面壳（Tauri）与移动壳（Capacitor）的调用方式不同，
 `apps/web/src/host.ts` 按宿主分发，界面只认 `inferenceStart` / `inferenceStatus`。
 
+**NSIS 安装包用自定义模板** `src-tauri/nsis/installer.nsi`：从 Tauri CLI 内置的默认模板改来，
+只有 `>>> inkmath` / `<<< inkmath` 标记之间的区块与默认模板不同，模板保持纯 ASCII。
+它让安装时逐个校验已安装资源的 SHA-256，与本次打包的源文件一致就跳过解压，
+不一致或缺失才解压；校验不了（清单里没有这个文件、`certutil` 不可用或失败）一律解压，
+不会装错文件。期望哈希由 `npm run bundle:prepare --workspace @inkmath/desktop`
+在打包前生成（`tauri build` 的 `beforeBundleCommand`），按资源序号逐条 `!define` 写到
+`src-tauri/target/inkmath-resource-hashes.nsh`，模板用 `{{@index}}` 取对应条目。
+模板同时把压缩方式从固实改成逐文件，否则跳过也省不下时间（见「踩过的坑」）。
+实测 615 MB 安装包：首次安装 38 秒，模型没变时再装 5.6 秒且一个资源都不重写，
+把已安装的模型改坏一个字节后只重解压这一个文件。
+**升级 Tauri 之后**这个脚本会核对模板与 CLI 内置版本是否仍然对得上，对不上就中止构建；
+用 `node apps/desktop/scripts/prepare-bundle.mjs --dump-default` 导出新模板，把改动重新套上去。
+
+MSI 安装包不做这件事：Tauri 的 WiX 模板用 `MajorUpgrade Schedule="afterInstallInitialize"`，
+升级时先卸载旧版再装新版，资源每次都会重新落盘。
 
 ## 测试
 

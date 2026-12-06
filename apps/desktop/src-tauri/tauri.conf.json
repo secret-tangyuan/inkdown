@@ -7,7 +7,8 @@
     "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm run dev --workspace @inkmath/web",
-    "beforeBuildCommand": "npm run build --workspace @inkmath/web"
+    "beforeBuildCommand": "npm run build --workspace @inkmath/web",
+    "beforeBundleCommand": "npm run bundle:prepare --workspace @inkmath/desktop"
   },
   "app": {
     "windows": [
@@ -52,7 +53,8 @@
       "nsis": {
         "languages": [
           "SimpChinese"
-        ]
+        ],
+        "template": "nsis/installer.nsi"
       }
     },
     "resources": {
