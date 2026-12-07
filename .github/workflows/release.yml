@@ -155,10 +155,19 @@ jobs:
         shell: pwsh
         run: tools/prepare-mobile-inference.ps1
 
+      - name: 看 runner 的外网通不通
+        run: |
+          for h in services.gradle.org downloads.gradle.org github.com huggingface.co dl.google.com; do
+            echo "== $h"
+            getent hosts "$h" | head -2
+            curl -sI --max-time 15 "https://$h/" | head -1 || echo "连不上"
+          done
+
       - name: 准备 Gradle
         run: |
           # runner 连不上 services.gradle.org（"java.net.ConnectException: Connection refused"），
-          # 所以 Gradle 有三个来源，按顺序试：镜像预装的 → 官方发行包 → 镜像站。
+          # 所以 Gradle 走这几个来源，按顺序试：
+          #   GitHub 上的官方发行包（runner 连 GitHub 是通的）→ 官方站点 → 国内镜像。
           VERSION=9.6.0
           if command -v gradle >/dev/null 2>&1 && gradle --version 2>/dev/null | grep -qE '^Gradle 9'; then
             echo "用 runner 预装的 Gradle"
@@ -166,6 +175,7 @@ jobs:
             exit 0
           fi
           for URL in \
+            "https://github.com/gradle/gradle-distributions/releases/download/v$VERSION/gradle-$VERSION-bin.zip" \
             "https://services.gradle.org/distributions/gradle-$VERSION-bin.zip" \
             "https://services.gradle.org/distributions/gradle-$VERSION-bin.zip" \
             "https://services.gradle.org/distributions/gradle-$VERSION-bin.zip"
