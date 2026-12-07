@@ -424,7 +424,7 @@ CI 上的坑：
   所以 CI 里也要装 Rust 工具链。
 - **本机的代理与镜像不能进仓库**：仓库里一旦写死本机的代理地址，
   CI runner 上没有那个代理，一连就是
-  "Connect to 127.0.0.1:PROXY_PORT failed: Connection refused"，依赖一个都下不来。
+  "Connect to 127.0.0.1 failed: Connection refused"，依赖一个都下不来。
   仓库只留公共设置：官方源、不带代理、不带镜像；
   workflow 里有一道检查，仓库里出现代理就直接失败。
 
