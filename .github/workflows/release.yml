@@ -160,7 +160,11 @@ jobs:
           npm run sync --workspace @inkmath/mobile
           cd apps/mobile/android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          # runner 上 Java 默认先试 IPv6，services.gradle.org 的 AAAA 记录连不上，
+          # 下载 Gradle 发行包时会报 "java.net.ConnectException: Connection refused"。
+          # 强制走 IPv4；发行包已经下了一半时重试一次就能接着走。
+          export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
+          ./gradlew assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
