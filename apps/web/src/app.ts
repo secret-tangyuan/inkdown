@@ -31,10 +31,12 @@ import {
   type Usage,
 } from './settings';
 import { buildRecognizer } from './accept';
-import { canHostInference, inferenceStart } from './host';
+import { canHostInference, inferenceStart, inferenceStatus } from './host';
 import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type TokenEdits } from './edit';
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
+import { describePhase as describeInferencePhase } from './inference-state';
+import type { InferenceStatus } from './types';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
@@ -57,6 +59,10 @@ const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
 /** 停笔多久后开始识别并规整 */
 const IDLE_DELAY_MS = 1000;
+/** 多久问一次推理服务现在到哪一步了 */
+const INFERENCE_POLL_MS = 400;
+/** 等推理服务的最长时间：手机上要把六百多兆的权重拷出来，慢的机器要几分钟 */
+const INFERENCE_WAIT_MS = 600_000;
 /**
  * 未置顶的高频组最多放几个。
  *
@@ -139,6 +145,7 @@ export function mount(root: HTMLElement): void {
   const statusText = root.querySelector<HTMLElement>('#status-text')!;
   const badge = root.querySelector<HTMLElement>('#input-badge')!;
   const modelState = root.querySelector<HTMLElement>('#model-state')!;
+  const splashStatus = document.querySelector<HTMLElement>('#splash-status');
   const settingsPanel = root.querySelector<HTMLElement>('#settings-panel')!;
   const settingsClose = root.querySelector<HTMLButtonElement>('#btn-settings-close')!;
   const settingsBody = root.querySelector<HTMLElement>('#settings-body')!;
@@ -1959,39 +1966,77 @@ export function mount(root: HTMLElement): void {
   // ---------- 本地推理服务 ----------
 
   /**
-   * 桌面端与移动端把推理服务拉起来，浏览器里没有这个能力。
+   * 本地推理服务：拉起来，等它真的就绪。
    *
-   * 拉起过程要一会儿（模型有几百 MB，手机上还要先把文件拷出来），
-   * 期间界面照常用 —— 端侧符号模型已经能识别，多模态只是复核时用得上。
+   * 启动是慢活：桌面上要把模型读进内存，手机上还要先把六百多兆的权重
+   * 从安装包里拷出来。宿主那边是后台慢慢做的，这里轮询状态，
+   * 把真实的阶段与进度显示出来 —— 不显示一句"加载中"然后自己消失，
+   * 那种提示等于骗人。
    */
   async function startInference(): Promise<void> {
     if (!canHostInference()) return;
-    setModelState('loading', '正在加载模型');
-    const status = await inferenceStart();
-    if (!status) return;
-    vlmModelPresent = status.modelPresent !== false;
-    if (status.ready && status.endpoint) {
-      vlmEndpoint = `${status.endpoint}/v1/chat/completions`;
-      vlmReady = true;
-      inferenceError = '';
-      // 端点变了，识别后端要重新组装
-      recognizer = null;
-      outcomeCache.clear();
-      tokenEdits.clear();
-      setModelState(null);
-      refreshSettings();
-      return;
+    setModelState('loading', '正在启动本地推理服务');
+    // 启动是后台做的，不等这个调用返回：等的是状态，不是调用
+    void inferenceStart().catch(() => undefined);
+
+    const deadline = Date.now() + INFERENCE_WAIT_MS;
+    while (Date.now() < deadline) {
+      await sleep(INFERENCE_POLL_MS);
+      const status = await inferenceStatus();
+      if (!status) break;
+
+      if (status.ready && status.endpoint) {
+        vlmEndpoint = `${status.endpoint}/v1/chat/completions`;
+        vlmReady = true;
+        vlmModelPresent = true;
+        inferenceError = '';
+        // 端点变了，识别后端要重新组装
+        recognizer = null;
+        outcomeCache.clear();
+        tokenEdits.clear();
+        setModelState(null);
+        refreshSettings();
+        // 模型是加载期间才就绪的：把纸面上已经写的东西用新链路重认一次，
+        // 免得用户看到的是"只有端侧结果"的旧样子
+        void recognize();
+        return;
+      }
+
+      // 本机没有这个模型：那不是故障，端侧符号模型照样能用
+      if (status.phase === 'missing' || status.modelPresent === false) {
+        vlmModelPresent = false;
+        vlmReady = false;
+        setModelState(null);
+        refreshSettings();
+        return;
+      }
+
+      if (status.phase === 'failed') {
+        vlmReady = false;
+        // 顶栏只放一句短话，失败原因可能很长，塞进去会把顶栏挤变形
+        inferenceError = status.error ?? '未知原因';
+        setModelState('error', '模型加载失败');
+        refreshSettings();
+        return;
+      }
+
+      // 还在进行：把真实阶段说出来
+      setModelState('loading', describePhase(status));
     }
-    if (!vlmModelPresent) {
-      // 本机没装小模型：那不是故障，端侧符号模型照样能用
-      setModelState(null);
-      refreshSettings();
-      return;
-    }
+
     vlmReady = false;
-    // 顶栏只放一句短话，失败原因可能很长，塞进去会把顶栏挤变形
-    inferenceError = status.error ?? '未知原因';
-    setModelState('error', '模型加载失败');
+    inferenceError = '推理服务一直没就绪';
+    setModelState('error', '模型加载超时');
+  }
+
+  /** 把宿主报来的阶段说成人话。宿主给了细节就用它的，没给就按阶段说。 */
+  function describePhase(status: InferenceStatus): string {
+    return describeInferencePhase(status);
+  }
+
+  /** 歇一会儿再问下一轮状态。 */
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
 
   /** 设置面板开着的时候重画一遍：模型可用性可能刚变。 */
@@ -1999,21 +2044,30 @@ export function mount(root: HTMLElement): void {
     if (!settingsPanel.hidden) renderSettingsPanel();
   }
 
-  /** 顶栏显示当前模型状态。传 null 表示一切正常，把提示撤掉。 */
+  /**
+   * 顶栏显示当前模型状态。传 null 表示一切正常，把提示撤掉。
+   *
+   * 提示不会自己消失：它反映的是真实状态，
+   * 服务就绪或起不来时才换掉 —— 半路自己跑掉等于什么都没说。
+   */
   function setModelState(state: 'loading' | 'error' | null, text = ''): void {
     if (state === null) {
       modelState.hidden = true;
       modelState.textContent = '';
       delete modelState.dataset.state;
+      if (splashStatus) {
+        splashStatus.hidden = true;
+        splashStatus.textContent = '';
+      }
       return;
     }
     modelState.textContent = text;
     modelState.dataset.state = state;
     modelState.hidden = false;
-    if (state === 'loading') {
-      window.setTimeout(() => {
-        if (modelState.dataset.state === 'loading') modelState.hidden = true;
-      }, 60000);
+    // 启动画面还在就同步说同样的话：画面上的字与顶栏一样，都是真的
+    if (splashStatus) {
+      splashStatus.textContent = text;
+      splashStatus.hidden = false;
     }
   }
 

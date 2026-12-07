@@ -81,6 +81,27 @@ mod job {
     }
 }
 
+/// 推理服务当前到哪一步了。
+///
+/// 以前只有"在加载"和"好了"两种状态，加载到哪儿、还差多久都不知道，
+/// 界面上的提示还会自己消失。现在把真实阶段报出去，界面照着说。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    /// 还没起
+    Idle,
+    /// 正在拉起推理服务进程
+    Starting,
+    /// 服务起来了，正在把模型读进内存
+    Loading,
+    /// 就绪
+    Ready,
+    /// 推理服务的文件不在
+    Missing,
+    /// 起不来
+    Failed,
+}
+
 /// 推理服务当前的状态。
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,12 +114,21 @@ pub struct InferenceStatus {
     pub error: Option<String>,
     /// 日志文件位置
     pub log_path: Option<String>,
+    /// 现在到哪一步了
+    pub phase: Phase,
+    /// 一句话说明正在干什么，给界面直接显示
+    pub detail: Option<String>,
 }
 
 /// 托管中的推理服务进程。
 pub struct Inference {
     child: Mutex<Option<Child>>,
     status: Mutex<InferenceStatus>,
+    /// 正在启动中。
+    ///
+    /// 启动放到后台线程之后，子进程要等就绪才写回 child，
+    /// 这中间再调一次启动就会起第二个服务 —— 用这个标记挡住。
+    starting: Mutex<bool>,
     /// 兜底回收：应用崩溃或被强杀时，推理服务跟着一起死
     #[cfg(windows)]
     job: Option<job::Job>,
@@ -113,10 +143,20 @@ impl Inference {
                 endpoint: None,
                 error: None,
                 log_path: None,
+                phase: Phase::Idle,
+                detail: None,
             }),
+            starting: Mutex::new(false),
             #[cfg(windows)]
             job: job::Job::new(),
         }
+    }
+
+    /// 记下当前阶段。界面照着这个显示，别再显示一句没头没尾的"加载中"。
+    fn set_phase(&self, phase: Phase, detail: Option<&str>) {
+        let mut status = self.status.lock().unwrap();
+        status.phase = phase;
+        status.detail = detail.map(|s| s.to_string());
     }
 
     fn set_error(&self, message: String) {
@@ -124,6 +164,18 @@ impl Inference {
         status.ready = false;
         status.endpoint = None;
         status.error = Some(message);
+        status.phase = Phase::Failed;
+        status.detail = None;
+    }
+
+    /// 文件不在：这不是"起不来"，是"还没准备好"（比如模型还没下载）。
+    fn set_missing(&self, message: &str) {
+        let mut status = self.status.lock().unwrap();
+        status.ready = false;
+        status.endpoint = None;
+        status.error = Some(message.to_string());
+        status.phase = Phase::Missing;
+        status.detail = None;
     }
 }
 
@@ -178,7 +230,7 @@ fn log_dir(app: &AppHandle) -> Option<PathBuf> {
 /// 拉起推理服务，等到它能应答为止。
 fn spawn_server(app: &AppHandle, inference: &Inference) {
     let Some(dir) = resource_dir(app) else {
-        inference.set_error("推理服务文件缺失".into());
+        inference.set_missing("推理服务文件缺失");
         return;
     };
     let Some(logs) = log_dir(app) else {
@@ -211,6 +263,7 @@ fn spawn_server(app: &AppHandle, inference: &Inference) {
     };
 
     // 端口被占用是常事：换一个再试
+    inference.set_phase(Phase::Starting, Some("正在启动本地推理服务"));
     let mut last_error = String::from("推理服务启动失败");
     for _ in 0..8 {
         let Ok(port) = pick_port() else {
@@ -256,7 +309,7 @@ fn spawn_server(app: &AppHandle, inference: &Inference) {
         };
 
         let endpoint = format!("http://127.0.0.1:{port}");
-        match wait_ready(&mut child, &endpoint, Duration::from_secs(120)) {
+        match wait_ready(&mut child, &endpoint, Duration::from_secs(120), inference) {
             Ok(()) => {
                 #[cfg(windows)]
                 if let Some(job) = &inference.job {
@@ -268,6 +321,8 @@ fn spawn_server(app: &AppHandle, inference: &Inference) {
                 status.endpoint = Some(endpoint);
                 status.error = None;
                 status.log_path = Some(log_path.to_string_lossy().to_string());
+                status.phase = Phase::Ready;
+                status.detail = None;
                 return;
             }
             Err(reason) => {
@@ -285,8 +340,26 @@ fn spawn_server(app: &AppHandle, inference: &Inference) {
     inference.set_error(last_error);
 }
 
+/// 服务现在是什么状态。
+enum Health {
+    /// 好了，能接请求
+    Ready,
+    /// 服务在跑，模型还在读进内存
+    Loading,
+    /// 连不上
+    Unknown,
+}
+
 /// 轮询服务，直到它能应答。
-fn wait_ready(child: &mut Child, endpoint: &str, timeout: Duration) -> Result<(), String> {
+///
+/// 服务起来但模型还没读完时，它会回 503 —— 这时候要如实告诉界面
+/// "还在载入模型"，而不是干等着让人以为卡死了。
+fn wait_ready(
+    child: &mut Child,
+    endpoint: &str,
+    timeout: Duration,
+    inference: &Inference,
+) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         match child.try_wait() {
@@ -296,8 +369,10 @@ fn wait_ready(child: &mut Child, endpoint: &str, timeout: Duration) -> Result<()
             Ok(None) => {}
             Err(e) => return Err(format!("无法查询推理服务状态：{e}")),
         }
-        if probe(endpoint) {
-            return Ok(());
+        match probe(endpoint) {
+            Health::Ready => return Ok(()),
+            Health::Loading => inference.set_phase(Phase::Loading, Some("正在把模型读进内存")),
+            Health::Unknown => {}
         }
         std::thread::sleep(Duration::from_millis(400));
     }
@@ -305,19 +380,26 @@ fn wait_ready(child: &mut Child, endpoint: &str, timeout: Duration) -> Result<()
 }
 
 /// 问服务一句 health，答得上就算就绪。
-fn probe(endpoint: &str) -> bool {
+fn probe(endpoint: &str) -> Health {
     let addr = endpoint.trim_start_matches("http://");
     let Ok(mut stream) = std::net::TcpStream::connect(addr) else {
-        return false;
+        return Health::Unknown;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let req = format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
-        return false;
+        return Health::Unknown;
     }
     let mut buf = String::new();
     let _ = stream.read_to_string(&mut buf);
-    buf.contains("200 OK")
+    if buf.contains("200 OK") {
+        Health::Ready
+    } else if buf.contains("503") {
+        // 服务在，模型还在读
+        Health::Loading
+    } else {
+        Health::Unknown
+    }
 }
 
 /// 结束推理服务，确保不留残余进程。
@@ -338,6 +420,10 @@ pub fn inference_status(inference: tauri::State<'_, Inference>) -> InferenceStat
 /// 暴露给前端：启动推理服务。
 ///
 /// 幂等：已经在跑就直接返回当前状态。
+///
+/// 启动是慢活（模型有几百 MB），不能占住调用线程 ——
+/// 这里起个后台线程跑，立刻把当前状态返回给前端，
+/// 前端轮询 `inference_status` 看真实进度（阶段、原因）。
 #[tauri::command]
 pub fn inference_start(app: AppHandle, inference: tauri::State<'_, Inference>) -> InferenceStatus {
     {
@@ -346,10 +432,21 @@ pub fn inference_start(app: AppHandle, inference: tauri::State<'_, Inference>) -
             return status.clone();
         }
     }
-    if inference.child.lock().unwrap().is_some() {
-        return inference.status.lock().unwrap().clone();
+    // 已经在起了就别再起一个：子进程要等就绪才写回 child，
+    // 这中间 child 还是空的，光看它挡不住第二次启动。
+    {
+        let mut starting = inference.starting.lock().unwrap();
+        if *starting {
+            return inference.status.lock().unwrap().clone();
+        }
+        *starting = true;
     }
-    spawn_server(&app, &inference);
+    let worker = app.clone();
+    std::thread::spawn(move || {
+        let state = worker.state::<Inference>();
+        spawn_server(&worker, &state);
+        *state.starting.lock().unwrap() = false;
+    });
     inference.status.lock().unwrap().clone()
 }
 

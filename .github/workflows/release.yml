@@ -219,9 +219,12 @@ jobs:
       - name: 上传产物
         env:
           GH_TOKEN: ${{ github.token }}
+          # 这个 job 没有 checkout，gh 不知道是哪个仓库，得显式说
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          ls -l dist
+          find dist -type f -printf '%P\n'
           gh release view "$TAG" > /dev/null 2>&1 \
             || gh release create "$TAG" --prerelease --title "$TAG" --generate-notes
-          gh release upload "$TAG" dist/* --clobber
+          # 产物在子目录里（安装包在 nsis/ 下），要递归找，不然只传得上去一半
+          find dist -type f -print0 | xargs -0 gh release upload "$TAG" --clobber

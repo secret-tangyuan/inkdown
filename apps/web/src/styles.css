@@ -75,6 +75,15 @@ body {
   opacity: 0.72;
 }
 
+/* 启动画面上那一行字：说真实状态，不说"加载中"这种没头没尾的话 */
+.splash-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
 /* ---------- 顶栏 ---------- */
 .topbar {
   display: flex;

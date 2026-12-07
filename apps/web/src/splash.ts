@@ -1,7 +1,9 @@
 // 启动画面。
 //
-// 视频只有 5 秒，作用是让"正在加载模型"这件事有画面可说：
-// 纸飘进来、笔落下写出徽章，徽章成形时模型也就绪了。
+// 视频只有 5 秒，是一段引子，不是加载进度：
+// 模型什么时候就绪由顶栏与画面上的那行字说（真实阶段与进度），
+// 画面不假装自己在等模型 —— 之前那句"徽章成形时模型也就绪了"
+// 说的其实是不存在的事，视频放完模型照样可能没起来。
 
 /**
  * 最短显示时长。
@@ -11,18 +13,14 @@
  */
 const FALLBACK_HIDE_MS = 800;
 
-export interface Splash {
-  /** 应用与模型都就绪后调用，画面淡出 */
-  finish(): void;
-}
-
 /**
  * 播放启动画面。
  *
- * 遮罩一直挂到视频播完 —— 动画本身就是加载提示，
- * 放一半就撤等于没说。视频起不来时才提前撤。
+ * 遮罩一直挂到视频播完 —— 这是引子，不是进度条：
+ * 模型什么时候就绪由那行状态文字说（真实阶段与进度）。
+ * 视频起不来时才提前撤，不能让界面卡在动画上。
  */
-export function playSplash(video: HTMLVideoElement): Splash {
+export function playSplash(video: HTMLVideoElement): void {
   const splash = video.closest<HTMLElement>('.splash');
   let done = false;
 
@@ -48,6 +46,4 @@ export function playSplash(video: HTMLVideoElement): Splash {
     // 自动播放被拦下时直接跳过动画，不能挡住应用
     hide();
   });
-
-  return { finish: hide };
 }

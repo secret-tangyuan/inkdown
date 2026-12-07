@@ -73,6 +73,16 @@ public class InferencePlugin extends Plugin {
     private Process server;
     private String endpoint;
     private String lastError;
+    /**
+     * 现在到哪一步了。
+     *
+     * 手机上最慢的一段是把六百多兆的权重从安装包里拷出来 ——
+     * 以前界面上只有一句"正在加载模型"，其实在拷文件，拷到哪儿没人知道。
+     * 现在把阶段与进度如实报出去。
+     */
+    private volatile String phase = "idle";
+    private volatile Double progress;
+    private volatile String detail;
 
     @PluginMethod
     public void status(PluginCall call) {
@@ -86,6 +96,8 @@ public class InferencePlugin extends Plugin {
             try {
                 if (android.os.Build.VERSION.SDK_INT < MIN_SDK) {
                     // llama.cpp 的安卓运行库按 API 28 编译，老系统上加载不了
+                    phase = "missing";
+                    detail = "系统版本低于 Android 9，本机跑不了本地模型";
                     result.put("ready", false);
                     result.put("endpoint", nullValue());
                     result.put("error", "系统版本低于 Android 9，本机跑不了本地模型");
@@ -94,9 +106,13 @@ public class InferencePlugin extends Plugin {
                     call.resolve(result);
                     return;
                 }
+                phase = "preparing";
+                detail = "正在准备模型文件";
                 File dir = prepare();
                 if (dir == null) {
                     // 没打包模型：不是故障，只是这台设备上没有小模型可用
+                    phase = "missing";
+                    detail = "这台设备上没有小模型";
                     result.put("ready", false);
                     result.put("endpoint", nullValue());
                     result.put("error", nullValue());
@@ -108,10 +124,16 @@ public class InferencePlugin extends Plugin {
                     result.put("error", nullValue());
                     result.put("logPath", serverLog().getAbsolutePath());
                     result.put("modelPresent", true);
+                    phase = "ready";
+                    detail = null;
+                    progress = null;
                 }
             } catch (Exception e) {
                 Log.e(TAG, "启动推理服务失败", e);
                 lastError = e.getMessage() == null ? e.toString() : e.getMessage();
+                phase = "failed";
+                detail = null;
+                progress = null;
                 result.put("ready", false);
                 result.put("endpoint", nullValue());
                 result.put("error", lastError);
@@ -144,6 +166,9 @@ public class InferencePlugin extends Plugin {
         result.put("error", lastError == null ? nullValue() : lastError);
         result.put("logPath", serverLog().getAbsolutePath());
         result.put("modelPresent", hasModel());
+        result.put("phase", phase);
+        result.put("progress", progress == null ? nullValue() : progress);
+        result.put("detail", detail == null ? nullValue() : detail);
         return result;
     }
 
@@ -197,14 +222,48 @@ public class InferencePlugin extends Plugin {
         File dir = new File(context.getFilesDir(), ASSET_DIR);
         if (!dir.exists() && !dir.mkdirs()) throw new IOException("建不了目录：" + dir);
 
+        // 先算一遍要拷多少：manifest 里记着每个文件的字节数，对得上就跳过
+        long total = 0;
+        long already = 0;
+        for (String name : names) {
+            if (name.equals("manifest.json")) continue;
+            int expected = sizes.optInt(name, -1);
+            File target = new File(dir, name);
+            if (expected > 0 && target.exists() && target.length() == expected) {
+                already += expected;
+            } else if (expected > 0) {
+                total += expected;
+            }
+        }
+
+        long copied = 0;
         for (String name : names) {
             if (name.equals("manifest.json")) continue;
             int expected = sizes.optInt(name, -1);
             File target = new File(dir, name);
             if (expected > 0 && target.exists() && target.length() == expected) continue;
-            copyAsset(assets, ASSET_DIR + "/" + name, target);
+            copied += copyAsset(assets, ASSET_DIR + "/" + name, target);
+            reportPrepare(already + copied, already + total);
         }
         return dir;
+    }
+
+    /**
+     * 报一下准备到哪儿了。
+     *
+     * 进度按字节算：拷了多少 / 一共要拷多少。
+     * 界面照着显示百分比，用户知道还要等多久。
+     */
+    private void reportPrepare(long done, long total) {
+        progress = total > 0 ? Math.min(1.0, (double) done / total) : null;
+        detail = String.format(
+            java.util.Locale.US,
+            "正在准备模型文件 %d%%（%d / %d MB）",
+            progress == null ? 0 : Math.round(progress * 100),
+            done / 1048576,
+            total / 1048576
+        );
+        phase = "preparing";
     }
 
     private String readAsset(AssetManager assets, String path) throws IOException {
@@ -225,8 +284,10 @@ public class InferencePlugin extends Plugin {
         }
     }
 
-    private void copyAsset(AssetManager assets, String path, File target) throws IOException {
+    /** 把 assets 里的一个文件拷出来，返回拷了多少字节。 */
+    private long copyAsset(AssetManager assets, String path, File target) throws IOException {
         Log.i(TAG, "拷出 " + path);
+        long copied = 0;
         InputStream in = assets.open(path);
         try {
             OutputStream out = new FileOutputStream(target);
@@ -235,6 +296,7 @@ public class InferencePlugin extends Plugin {
                 int read;
                 while ((read = in.read(buffer)) > 0) {
                     out.write(buffer, 0, read);
+                    copied += read;
                 }
             } finally {
                 out.close();
@@ -242,6 +304,7 @@ public class InferencePlugin extends Plugin {
         } finally {
             in.close();
         }
+        return copied;
     }
 
     // ---------- 起服务 ----------
@@ -289,6 +352,9 @@ public class InferencePlugin extends Plugin {
 
     /** 服务起来之前会一直返回 503，加载完才是 200。 */
     private boolean waitHealthy(int port, Process process) throws InterruptedException {
+        phase = "loading";
+        detail = "正在把模型读进内存";
+        progress = null;
         long deadline = System.currentTimeMillis() + READY_TIMEOUT_SECONDS * 1000L;
         while (System.currentTimeMillis() < deadline) {
             if (!process.isAlive()) return false;
