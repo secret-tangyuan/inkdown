@@ -1,8 +1,10 @@
 // semantic audit: compares evaluated values instead of token sequences
 import { chromium } from 'playwright';
+import { mainCheckout } from './main-checkout.mjs';
 
 const file = process.argv[2] ?? '/data/horiz_train.json';
 const want = (process.env.BACKENDS ?? 'onnx,vlm,cascade').split(',');
+const root = mainCheckout();
 
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage();
@@ -10,10 +12,10 @@ page.on('pageerror', (e) => console.log('[pageerror]', String(e).slice(0, 200)))
 await page.goto('http://localhost:5173/audit.html', { waitUntil: 'networkidle' });
 await page.waitForFunction(() => typeof window.runAudit === 'function', { timeout: 30000 });
 
-const out = await page.evaluate(async ([f, want]) => {
-  const core = await import('/@fs/REPO_ROOT/packages/core/src/index.ts');
-  const reg = await import('/@fs/REPO_ROOT/packages/recognizer/src/index.ts');
-  const accept = await import('/@fs/REPO_ROOT/apps/web/src/accept.ts');
+const out = await page.evaluate(async ([f, want, root]) => {
+  const core = await import(`/@fs/${root}/packages/core/src/index.ts`);
+  const reg = await import(`/@fs/${root}/packages/recognizer/src/index.ts`);
+  const accept = await import(`/@fs/${root}/apps/web/src/accept.ts`);
   const samples = await (await fetch(f)).json();
   const registry = reg.createRegistry();
   const onnx = await registry.get('symbols-onnx').create();
@@ -60,7 +62,7 @@ const out = await page.evaluate(async ([f, want]) => {
   if (want.includes('vlm')) { const b = await run(vlm); out.vlm = stat(b.res, b.ms); }
   if (want.includes('cascade')) { const c = await run(cascade); out.cascade = stat(c.res, c.ms); }
   return out;
-}, [file, want]);
+}, [file, want, root]);
 
 console.log('file ' + file);
 for (const [k, v] of Object.entries(out)) console.log('  ' + k + ':', JSON.stringify(v));

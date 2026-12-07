@@ -1,9 +1,11 @@
 // dump per-sample recognition results for offline analysis
 import { chromium } from 'playwright';
 import { writeFileSync } from 'node:fs';
+import { mainCheckout } from './main-checkout.mjs';
 
 const file = process.argv[2] ?? '/data/horiz_train.json';
 const outFile = process.argv[3] ?? 'shots/audit_dump.json';
+const root = mainCheckout();
 
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage();
@@ -11,9 +13,9 @@ page.on('pageerror', (e) => console.log('[pageerror]', String(e).slice(0, 200)))
 await page.goto('http://localhost:5173/audit.html', { waitUntil: 'networkidle' });
 await page.waitForFunction(() => typeof window.runAudit === 'function', { timeout: 30000 });
 
-const rows = await page.evaluate(async ([f]) => {
-  const core = await import('/@fs/REPO_ROOT/packages/core/src/index.ts');
-  const reg = await import('/@fs/REPO_ROOT/packages/recognizer/src/index.ts');
+const rows = await page.evaluate(async ([f, root]) => {
+  const core = await import(`/@fs/${root}/packages/core/src/index.ts`);
+  const reg = await import(`/@fs/${root}/packages/recognizer/src/index.ts`);
   const samples = await (await fetch(f)).json();
   const registry = reg.createRegistry();
   const onnx = await registry.get('symbols-onnx').create();
@@ -48,7 +50,7 @@ const rows = await page.evaluate(async ([f]) => {
     });
   }
   return out;
-}, [file]);
+}, [file, root]);
 
 writeFileSync(outFile, JSON.stringify(rows));
 console.log('rows', rows.length, '->', outFile);

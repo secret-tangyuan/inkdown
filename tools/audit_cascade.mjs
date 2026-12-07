@@ -1,17 +1,19 @@
 // 最终评估：级联（端侧符号模型优先，解析不成算式时用多模态模型复核）
 import { chromium } from 'playwright';
+import { mainCheckout } from './main-checkout.mjs';
 
 const file = process.argv[2] ?? '/data/horiz_train.json';
+const root = mainCheckout();
 const browser = await chromium.launch({ channel: 'chrome' });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('[pageerror]', String(e).slice(0, 200)));
 await page.goto('http://localhost:5173/audit.html', { waitUntil: 'networkidle' });
 await page.waitForFunction(() => typeof window.runAudit === 'function', { timeout: 30000 });
 
-const out = await page.evaluate(async ([f]) => {
-  const core = await import('/@fs/REPO_ROOT/packages/core/src/index.ts');
-  const reg = await import('/@fs/REPO_ROOT/packages/recognizer/src/index.ts');
-  const accept = await import('/@fs/REPO_ROOT/apps/web/src/accept.ts');
+const out = await page.evaluate(async ([f, root]) => {
+  const core = await import(`/@fs/${root}/packages/core/src/index.ts`);
+  const reg = await import(`/@fs/${root}/packages/recognizer/src/index.ts`);
+  const accept = await import(`/@fs/${root}/apps/web/src/accept.ts`);
   const samples = await (await fetch(f)).json();
   const registry = reg.createRegistry();
   const onnx = await registry.get('symbols-onnx').create();
@@ -53,7 +55,7 @@ const out = await page.evaluate(async ([f]) => {
     crashed: r.filter((x) => x.failed).length,
   });
   return { onnx: stat(a), cascade: stat(b) };
-}, [file]);
+}, [file, root]);
 
 console.log(`文件 ${file}`);
 console.log('  仅端侧符号模型:', JSON.stringify(out.onnx));
