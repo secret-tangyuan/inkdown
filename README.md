@@ -1,16 +1,111 @@
-# 墨落笔
+# 墨落笔 InkDown
 
-手写算式识别计算器。**落笔记式，下笔就行。** 
+手写算式识别计算器。落笔记式，下笔就行。
 
+## 这是什么
+
+在纸上写算式，停笔一秒，结果就落在**原来那个位置** —— 蓝色的式子是机器读到的，
+黑色的答案是算出来的。
+
+- ✍️ **写完就出结果**：停笔 1 秒自动识别，不需要"识别"按钮，也不用摆弄界面。
+- 🧠 **模型在你机器上**：端侧符号模型 + 本机多模态模型复核，模型权重随安装包一起装好。
+- 🔌 **桌面端和手机端都自带推理服务**：应用在后台拉起 llama-server，退出时确保回收。
+- 📜 **纸面是无限画布**：写满了拖走接着写，已有笔迹跟着走。
+- ✏️ **认错了能改**：点一下式子里的某个符号，换成别的、加一个、或者删掉。
+- **没有账号、没有云端接口**：识别与求值都在本机算。
+
+<div align="center">
+  <img src="docs/screenshot-phone.png" alt="手机上的墨落笔" width="260" />
+  <img src="docs/screenshot-desktop.png" alt="桌面上的墨落笔" width="620" />
+  <img src="docs/screenshot-settings.png" alt="设置面板" width="380" />
+</div>
 
 ## 下载
 
 试用版（beta）在 [Releases](https://github.com/secret-tangyuan/inkdown/releases) 上：
-Windows 安装包（NSIS 与 MSI）与安卓 APK（arm64，Android 9 及以上）。
 
-识别、复核、求值都在本机跑。
+| 平台 | 产物 | 说明 |
+| --- | --- | --- |
+| Windows x64 | `墨落笔_0.1.0-beta.1_x64-setup.exe` | NSIS 安装包，内置本地推理服务与模型权重 |
+| Android arm64 | `app-debug.apk` | 需 Android 9（API 28）及以上；8.x 只能用端侧符号模型 |
 
-## 快速开始
+安装包里的模型约 670 MB。**模型没变时重装不会重复解压**，只有变了的文件才会重新落盘。
+
+> 预发布版本只出 NSIS 安装包：Tauri 不允许带 `beta` 的版本号打 MSI。
+> 正式版会把 MSI 一并放出。
+
+## 它是怎么算的
+
+```mermaid
+flowchart LR
+  A[笔迹] --> B[packages/ink<br/>采集与渲染]
+  B --> C[packages/recognizer<br/>切分与识别]
+  C --> D[端侧符号模型<br/>ONNX · 1.2 MB]
+  C --> E[本机多模态模型<br/>Qwen3.5-0.8B · 510 MB]
+  D --> F[packages/core<br/>词法 → 解析 → 求值]
+  E --> F
+  F --> G[结果贴回原位]
+```
+
+一句话分工：**识别后端只负责把笔迹转写成式子，求值一律由 `packages/core` 用确定性代码完成**，
+所以模型不会"好心算错"；多模态模型读不出来时，端侧模型的结果照样顶上。
+
+两个后端默认**串成级联**：先用端侧符号模型，它的结果解析不成算式时才换多模态模型复核
+（设置里的「复核」可以关掉）。
+
+| 后端 | 体积 | 单条耗时 | 作用 |
+| --- | --- | --- | --- |
+| `symbols-onnx` | 1.2 MB | < 10 ms | InkML 手写训练的符号分类器 |
+| `vlm-local` | 510 MB | 约 100 ms | 本机多模态模型，只输出式子，答案仍由 core 算 |
+
+<details>
+<summary><b>本地推理服务是怎么起来的</b></summary>
+
+桌面端与移动端都把 llama-server 与模型权重内置在安装包里，应用启动时在后台拉起它：
+不弹窗口、不写开机自启、端口由系统分配（占用就换一个）、退出时确保回收。
+
+- 桌面端日志：`%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\`
+- 安卓端日志：应用私有目录的 `files/logs/inference/`
+- 设备上没装模型时，小模型在设置里标成不可选，端侧符号模型照常可用。
+
+浏览器版没有拉起本地进程的能力，多模态后端要自己起服务：
+
+```bash
+tools\serve-vlm-v2.cmd      # 微调过的 0.8B，固定 8099 端口
+```
+
+`npm run dev` 会把 `/vlm/*` 转发到 `127.0.0.1:8099`，不用管跨域。
+
+</details>
+
+## 识别准确率
+
+评测集是 **横排四则运算**（不含上下标、分式、根号 —— 分式的分数线也标成 `-`，
+只看符号标签会把分式误判成减号），共 484 条。
+
+| 方案 | 整式逐字符正确 | 字符级相似度 | 语义正确（求值相等） | 体积 | 单条耗时 |
+| --- | --- | --- | --- | --- | --- |
+| 端侧符号模型（ONNX） | **65.3%** | **0.761** | 53.9% | 1.2 MB | < 10 ms |
+| Qwen3.5-0.8B 微调后 | — | — | 31.6% | 510 MB | 约 100 ms |
+| Qwen3.5-9B 零样本 | — | — | 5% | 6.3 GB | 4.2 s |
+| **级联（符号模型 + 多模态复核）** | — | — | **54.9%** | 1.2 MB + 510 MB | 按需 |
+
+- **语义正确**指识别结果求值后与真值求值相等 —— 用户关心的是算出来的对不对，
+  不是逐字符一致（`86` 与 `8 6` 一样对）。
+- 孤立符号的准确率是 **87.5%**（模型没见过的 test 划分）。
+- 端到端的主要损失在**符号边界切分**而不是分类：
+
+| 式子长度 | 条数 | 语义正确 |
+| --- | --- | --- |
+| 1–3 个符号 | 284 | 80.6% |
+| 4–6 个符号 | 93 | 30.1% |
+| 7–12 个符号 | 46 | 8.7% |
+| 13 个以上 | 61 | 0% |
+
+  也就是说：**短算式可靠，长算式不行**。InkML 的长表达式把二十多个符号挤在十几个单位宽里，
+  切分几乎没有解 —— 这是当前模型的硬伤，不是界面的问题。
+
+## 本地开发
 
 ```bash
 npm install
@@ -19,24 +114,24 @@ npm run dev            # 浏览器打开 http://localhost:5173
 
 手机与电脑同一 Wi-Fi 时，用手机访问 `http://<电脑IP>:5173/` 可以直接用手写笔试。
 
-## 界面
+```bash
+npm test              # 各工作区的 vitest
+npm run typecheck     # 各工作区的 tsc --noEmit
+npm run build         # Web
+npm run build --workspace @inkmath/desktop   # 桌面（Tauri）
+npm run sync  --workspace @inkmath/mobile    # 移动（Capacitor）
+cd apps/web && npx playwright test            # E2E
+```
 
-| 区域 | 内容 |
-| --- | --- |
-| 纸面 | 笔迹与规整后的算式；停笔 1 秒自动识别，结果落在原位置 |
-| 底部工具条（dock） | 撤销 / 笔 / 橡皮 / 点选 / 拖动（可直接使用）；图标上方的小三角是它们的设置 |
-| 工具柜 | dock 最右的按钮，点开是全部工具，每个工具 1:2 长方形、钉子在右边 |
-| 设置面板 | 只放工具之外的东西：识别模型、复核、规整、识别详情、关于；从设置按钮上方弹出 |
+从源码打包桌面端 / 安卓端之前，先把推理服务的运行库与权重摆好（不进 Git）：
 
-- 改设置**立即生效**，不用保存、不用关面板。
-- 点浮层或面板**外面立刻消失**。
-- 笔、橡皮、点选、拖动四种模式**互斥**，图标高亮当前模式；再点一次当前模式回到笔。
-- 纸面是**无限画布**：拖动工具平移纸面，已有笔迹跟着走；它的设置里有"回到笔迹"。
-- 点选工具点一下规整后的符号，可以**改成别的符号、在前面或后面加一个、或者删掉**；
-  手动改过的行在笔迹不变时以修改为准。
-- 清空纸面要把滑块**拉到底**才执行，清空后可用撤销恢复。
-- 识别详情里有每个符号的置信度与逐步运算过程。**置信度拿不到就不显示**，
-  不编百分比。
+```bash
+tools\prepare-inference-resources.ps1   # 桌面端：运行库与权重，约 670 MB
+tools\prepare-mobile-inference.ps1      # 移动端：安卓运行库与权重，约 660 MB
+```
+
+安卓构建需要 **JDK 21** 与 Android SDK（platform 37 / build-tools 36、37），
+路径写在 `apps\mobile\android\local.properties`。
 
 ## 目录
 
@@ -52,112 +147,26 @@ npm run dev            # 浏览器打开 http://localhost:5173
 | `tools` | 下载器、工具链安装、图标生成、推理服务启动、离线精度评测 |
 | `docs/ui-spec.md` | **界面与交互需求真源** |
 
-## 识别后端
+## 发版
 
-后端通过 `packages/recognizer/src/backends` 的注册表接入，业务代码只认 `id`：
-
-| id | 说明 | 体积 | 单条耗时 |
-| --- | --- | --- | --- |
-| `symbols-onnx` | InkML 手写训练的符号分类器，ONNX + onnxruntime-web | 1.2 MB | <10ms |
-| `vlm-local` | 本机多模态模型（Qwen3.5-0.8B 微调），只输出式子，答案由 `packages/core` 算 | 510 MB | 约 100ms |
-
-两个后端默认**串成级联**：先用端侧符号模型，它的结果解析不成算式时，
-自动换多模态模型复核（设置里的「复核」可以关掉）。
-
-#### 本地推理服务
-
-**桌面端与移动端自带推理服务**：安装包里已经内置了 llama-server 与模型权重，
-应用启动时在后台拉起它（不弹窗口、不写开机自启），关闭时确保回收。
-端口由系统分配，占用就换一个；桌面端日志写在
-`%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\`，安卓端写在应用私有目录的
-`files/logs/inference/`。
-
-从源码构建前先摆好推理服务的文件：
+打 tag 就自动构建并挂到 Release：
 
 ```bash
-tools\prepare-inference-resources.ps1   # 桌面端：运行库与权重，共约 670 MB
-tools\prepare-mobile-inference.ps1      # 移动端：安卓运行库与权重，共约 660 MB
+git tag v0.1.0-beta.1
+git push origin master --tags
 ```
 
-安卓版运行库取自 llama.cpp 官方发布包（arm64），随 APK 装进原生库目录，
-权重在首次启动时从安装包里拷进应用私有目录，之后不再重拷。
-设备上没装模型时，小模型在设置里标成不可选，端侧符号模型照常可用。
-
-**浏览器版需要自己起服务**（浏览器不能拉起本地进程）：
-
-```bash
-tools\serve-vlm-v2.cmd      # 微调过的 0.8B（Q4_K_M，510 MB），固定 8099 端口
-```
-
-浏览器里 `npm run dev` 会把 `/vlm/*` 转发到 `127.0.0.1:8099`，无需处理跨域。
-
-### 识别与求值的分工
-
-识别后端只负责**把笔迹转写成式子**；求值一律由 `packages/core` 的递归下降解析器完成，
-模型不参与计算，因此不会"好心算错"。几何与函数求解沿用同一套分工。
-
-## 识别准确率
-
-评测集是 **横排四则运算**（不含上下标、分式、根号 —— 分式的分数线也标成 `-`，
-只看符号标签会把分式误判成减号）。共 484 条。
-
-| 方案 | 整式逐字符正确 | 字符级相似度 | 语义正确（求值相等） | 体积 | 单条耗时 |
-| --- | --- | --- | --- | --- | --- |
-| 端侧符号模型（ONNX） | **65.3%** | **0.761** | 53.9% | 1.2 MB | <10ms |
-| Qwen3.5-0.8B 微调后 | — | — | 31.6% | 510 MB | 约 100ms |
-| Qwen3.5-9B 零样本 | — | — | 5% | 6.3 GB | 4.2s |
-| **级联（符号模型 + 多模态复核）** | — | — | **54.9%** | 1.2 MB + 510 MB | 按需 |
-
-- **语义正确**指识别结果求值后与真值求值相等 —— 用户关心的是算出来的对不对，
-  不是逐字符一致（`86` 与 `8 6` 一样对）。
-- 孤立符号的准确率是 **87.5%**（模型没见过的 test 划分）。
-- 端到端的主要损失在**符号边界切分**而不是分类。按式子长度分开看：
-
-| 式子长度 | 条数 | 语义正确 |
-| --- | --- | --- |
-| 1–3 个符号 | 284 | 80.6% |
-| 4–6 个符号 | 93 | 30.1% |
-| 7–12 个符号 | 46 | 8.7% |
-| 13 个以上 | 61 | 0% |
-
-  也就是说：**短算式可靠，长算式不行**。InkML 的长表达式把二十多个符号
-  挤在十几个单位宽里，切分几乎没有解，这是当前模型的硬伤，
-  不是界面的问题。几何与函数求解要覆盖长式子，得先换分割方案。
-
-评测脚本：
-
-```bash
-node tools\audit_browser.mjs       # 浏览器内跑真实链路，按引擎与数据集出报告
-node tools\audit_semantic.mjs      # 语义级对比：端侧 / 多模态 / 级联
-node tools\audit_dump.mjs          # 导出逐条结果，离线分析用
-```
-
-数据由 `models/export_eval_data.py` 从 InkML 导出，
-端侧模型的准确率与推理端的栅格化必须一致，否则数字没有可比性。
-
-推理服务不要加 `--image-min-tokens`：强行放大图像既慢又降低准确率。
-
-## 构建
-
-```bash
-npm run build                                   # Web
-npm run build --workspace @inkmath/desktop      # 桌面（Tauri）
-npm run sync  --workspace @inkmath/mobile       # 移动（Capacitor）
-```
-
-产物位置：
-
-| 端 | 产物 |
-| --- | --- |
-| Windows | `apps\desktop\src-tauri\target\release\inkmath-desktop.exe` |
-| Windows 安装包 | `apps\desktop\src-tauri\target\release\bundle\nsis\墨落笔_0.1.0_x64-setup.exe` |
-| Android | `apps\mobile\android\app\build\outputs\apk\debug\app-debug.apk` |
-
-Android 需要 JDK 17 与 Android SDK（platform 34 / build-tools 34.0.0），
-路径写在 `apps\mobile\android\local.properties`。
+`.github/workflows/release.yml` 出 Windows 安装包与安卓 APK。模型权重不在 Git 里，
+CI 从本仓库的 `models-v1` release 取（换模型后重传一次即可）。
 
 ## 文档
 
-- [PLAN.md](./PLAN.md) —— 计划、模型选型、实测数据
-- [AGENTS.md](./AGENTS.md) —— 项目级规范与真源位置
-- [docs/design.md](./docs/design.md) —— 设计规范
+- [PLAN.md](PLAN.md) —— 计划、模型选型、实测数据
+- [AGENTS.md](AGENTS.md) —— 项目级规范与真源位置
+- [docs/design.md](docs/design.md) —— 设计规范
+- [docs/ui-spec.md](docs/ui-spec.md) —— 界面与交互需求
+
+## 许可证
+
+本仓库暂未选定开源许可证，试用版仅供内部测试。模型权重来自 Qwen3.5 的微调，
+分发前请先确认基座模型的许可条款。

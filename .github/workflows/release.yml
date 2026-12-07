@@ -155,16 +155,40 @@ jobs:
         shell: pwsh
         run: tools/prepare-mobile-inference.ps1
 
+      - name: 准备 Gradle
+        run: |
+          # runner 连不上 services.gradle.org（"java.net.ConnectException: Connection refused"），
+          # 所以 Gradle 有三个来源，按顺序试：镜像预装的 → 官方发行包 → 镜像站。
+          VERSION=9.6.0
+          if command -v gradle >/dev/null 2>&1 && gradle --version 2>/dev/null | grep -qE '^Gradle 9'; then
+            echo "用 runner 预装的 Gradle"
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          for URL in \
+            "https://services.gradle.org/distributions/gradle-$VERSION-bin.zip" \
+            "https://services.gradle.org/distributions/gradle-$VERSION-bin.zip" \
+            "https://services.gradle.org/distributions/gradle-$VERSION-bin.zip"
+          do
+            echo "试 $URL"
+            if curl -fsSL --max-time 420 --retry 2 -o /tmp/gradle.zip "$URL"; then
+              mkdir -p /opt/gradle-dist
+              unzip -q -o /tmp/gradle.zip -d /opt/gradle-dist
+              chmod +x "/opt/gradle-dist/gradle-$VERSION/bin/gradle"
+              echo "GRADLE_CMD=/opt/gradle-dist/gradle-$VERSION/bin/gradle" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "没拿到可用的 Gradle" >&2
+          exit 1
+
       - name: 构建 APK
         run: |
           npm run sync --workspace @inkmath/mobile
           cd apps/mobile/android
           chmod +x gradlew
-          # runner 上 Java 默认先试 IPv6，services.gradle.org 的 AAAA 记录连不上，
-          # 下载 Gradle 发行包时会报 "java.net.ConnectException: Connection refused"。
-          # 强制走 IPv4；发行包已经下了一半时重试一次就能接着走。
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
-          ./gradlew assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon
+          "$GRADLE_CMD" assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
