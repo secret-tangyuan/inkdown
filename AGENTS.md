@@ -300,14 +300,18 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   用 `manifest.json` 里记的字节数判断要不要重拷。
 - **页面走 https、本机服务走 http**：不放开混合内容与明文流量，
   WebView 里的请求根本发不出去（`allowMixedContent` + `usesCleartextTraffic`）。
-- **`platforms;android-37` 装不上**：官方仓库把 API 37 的平台包改名成
-  `platforms;android-37.0` 了，旧的 `platforms;android-37` 已经下架，
+- **`platforms;android-37` 装不上**：官方仓库把 API 37 的平台包改名成 `platforms;android-37.0` 了，旧的 `platforms;android-37` 已经下架，
   `sdkmanager` 会报 "Failed to find package"。装完新名字再复制一份成
   `platforms/android-37`（`package.xml` 里的 path 也要一起改）——
   AGP 是按 hash string `android-37` 找平台的。
 - **安卓运行库要求 API 28 起**：llama.cpp 的安卓发布包是按 API 28 编译的，
   本项目 minSdk 26，Android 8.0/8.1 上跑不起来 —— 插件会直接报"系统版本太低"，
   端侧符号模型照常可用。
+- **带 beta 的版本打不了 MSI**：Tauri 说 "optional pre-release identifier in app
+  version must be numeric-only" —— WiX 的版本号里放不了 `beta.1`。
+  所以预发布版本只出 NSIS 安装包（`npm run build --workspace @inkmath/desktop`
+  已经只打 NSIS）；正式版把版本号里的预发布号去掉，再用
+  `npm run build:all --workspace @inkmath/desktop` 一并出 MSI。
 - **`WordFind` 数不准长列表**：24 条、两千多字符的清单用 `E#` 只数出 11 条，第 11 条还被截断，
   结果只跳过前 10 个资源。清单改成按序号逐条 `!define`（`INKMATH_RESOURCE_HASH_0` …），
   模板用 `{{@index}}` 对应。
@@ -408,6 +412,8 @@ CI 上的坑：
 
 - **AGP 9 不接受 JDK 17**，安卓那步要用 JDK 21。
 - **`platforms;android-37` 有时在预览通道**：`sdkmanager` 装不上就加 `--channel=3`。
+  实际上 API 37 的平台包改名叫 `platforms;android-37.0` 了，CI 里装新名字再复制一份
+  成 `platforms/android-37`（见「踩过的坑」）。
 - **安卓运行库要剥调试信息**（见「踩过的坑」），Linux 上没有 `llvm-strip`，
   脚本会退到 Rust 工具链里的 `rust-objcopy --strip-debug`，
   所以 CI 里也要装 Rust 工具链。
