@@ -191,9 +191,20 @@ fn pick_port() -> std::io::Result<u16> {
 
 /// 推理服务需要的文件在哪儿。
 ///
-/// 打包后放在资源目录里；开发时资源目录不存在，
-/// 回退到仓库内的原始目录，方便本地调试。
+/// 按顺序找，第一个齐备的目录胜出：
+/// 1. 应用数据目录下的 resources —— 用户下载的那份（小包走这条）
+/// 2. 打包资源目录下的 inference —— 完整包随包安装的那份
+/// 3. 开发时回退到仓库内的原始目录，方便本地调试
+///
+/// 三样东西（llama-server.exe、模型权重、mmproj）必须在同一个目录里：
+/// 拉起进程时路径是拼出来的，`current_dir` 也指着这个目录。
+/// 下载来的资源是平铺的，所以运行库与权重落在一处。
 fn resource_dir(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(dir) = crate::resources::Resources::dir(app) {
+        if dir.join("llama-server.exe").exists() {
+            return Some(dir);
+        }
+    }
     if let Ok(dir) = app.path().resource_dir() {
         let candidate = dir.join("inference");
         if candidate.join("llama-server.exe").exists() {
@@ -230,7 +241,8 @@ fn log_dir(app: &AppHandle) -> Option<PathBuf> {
 /// 拉起推理服务，等到它能应答为止。
 fn spawn_server(app: &AppHandle, inference: &Inference) {
     let Some(dir) = resource_dir(app) else {
-        inference.set_missing("推理服务文件缺失");
+        // 不是故障：模型还没下载。界面照着说，用户知道下一步该做什么
+        inference.set_missing("模型还没下载");
         return;
     };
     let Some(logs) = log_dir(app) else {

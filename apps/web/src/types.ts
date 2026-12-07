@@ -52,3 +52,34 @@ export interface InferenceStatus {
   /** 一句话说明正在干什么，给界面直接显示 */
   detail?: string | null;
 }
+
+/** 运行时资源（模型权重、推理运行库）里一个文件的状态。 */
+export interface ResourceFileState {
+  /** 文件名 */
+  name: string;
+  /** 应有的字节数 */
+  size: number;
+  /** 已经在盘上且大小对得上 */
+  present: boolean;
+  /** 已经下载了多少字节 */
+  downloaded: number;
+}
+
+/**
+ * 运行时资源的总状态。
+ *
+ * 小安装包里没有模型：装完只有应用本体，模型与运行库在第一次使用时下载。
+ */
+export interface ResourceStatus {
+  /** 资源放在哪个目录 */
+  dir: string;
+  /** 是不是齐了 */
+  installed: boolean;
+  files: ResourceFileState[];
+  /** 还缺哪些 */
+  missing: string[];
+  /** 正在下载 */
+  downloading: boolean;
+  /** 出错了，原因 */
+  error: string | null;
+}

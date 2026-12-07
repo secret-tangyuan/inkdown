@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* ipc: http://ipc.localhost; wasm-unsafe-eval; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:"
+      "csp": "default-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* ipc: http://ipc.localhost https:; wasm-unsafe-eval; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:"
     }
   },
   "bundle": {
@@ -45,7 +45,7 @@
     ],
     "category": "Utility",
     "shortDescription": "手写算式识别计算器",
-    "longDescription": "在纸上写算式，抬手就出结果。识别与求值在本机完成；模型权重首次使用时下载一次。",
+    "longDescription": "在纸上写算式，抬手就出结果。识别与求值全在本机完成。",
     "windows": {
       "wix": {
         "language": "zh-CN"
@@ -57,8 +57,6 @@
         "template": "nsis/installer.nsi"
       }
     },
-    "resources": {
-      "resources/inference/*": "inference/"
-    }
+    "resources": {}
   }
 }

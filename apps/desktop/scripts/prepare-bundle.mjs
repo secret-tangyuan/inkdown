@@ -7,7 +7,8 @@
 //     已安装的资源是否与本次打包的源文件一致，一致就跳过解压。
 //
 // 用法：
-//   node scripts/prepare-bundle.mjs                 核对 + 生成
+//   node scripts/prepare-bundle.mjs                 核对 + 生成（小包：没有资源）
+//   node scripts/prepare-bundle.mjs --full          按完整包的配置生成（有资源）
 //   node scripts/prepare-bundle.mjs --dump-default  打印 CLI 内置的默认模板
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -136,7 +137,7 @@ async function sha256(path) {
  * 资源循环对应，万一顺序对不上，安装时核对目标路径会发现，按"没有清单"处理。
  */
 function resourceTargets() {
-  const config = JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8'));
+  const config = JSON.parse(readFileSync(configPath(), 'utf8'));
   const resources = config.bundle?.resources ?? {};
   const pairs = Array.isArray(resources) ? resources.map((src) => [src, '']) : Object.entries(resources);
   const out = [];
@@ -159,6 +160,20 @@ function resourceTargets() {
     }
   }
   return out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * 用哪份配置算资源清单。
+ *
+ * 小包与完整包的资源不一样：小包不带推理资源，完整包带。
+ * 完整包构建时带 --full，否则会按小包算出一份空清单，
+ * 安装时资源每次都重新解压。
+ */
+function configPath() {
+  if (process.argv.includes('--full')) {
+    return join(tauriDir, 'tauri.full.conf.json');
+  }
+  return join(tauriDir, 'tauri.conf.json');
 }
 
 async function writeManifest() {

@@ -343,8 +343,11 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 
 ## 本地推理服务
 
-桌面端与移动端都把 llama-server 与模型权重内置在安装包里，应用自己托管这个进程。
+桌面端与移动端都把 llama-server 与模型权重带在应用里，应用自己托管这个进程。
 浏览器里没有这个能力，多模态后端只在开发服务器上通过同源转发连本机 8099 端口。
+
+小安装包里没有权重：第一次使用时从网络取（见「发布」一节），
+完整安装包里权重与运行库都在。两种包的推理服务托管方式完全一样。
 
 | 约定 | 说明 |
 | --- | --- |
@@ -356,6 +359,8 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 
 **权重不入库**（约 670 MB）。构建前先跑 `tools/prepare-inference-resources.ps1`
 把运行库与权重摆到 `apps/desktop/src-tauri/resources/inference/`。
+那目录只进**完整包**（`tauri.full.conf.json` 里映射成安装目录下的 `inference/`）；
+小包不带它，权重与运行库靠下载。
 
 **release 版必须用 `tauri build` 构建**：`cargo build --release` 不带
 `custom-protocol` feature，会走 devUrl 去连开发服务器，产物是错的。
@@ -368,12 +373,13 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 | 环节 | 做法 |
 | --- | --- |
 | 运行库 | 摆在 `android/app/src/main/jniLibs/arm64-v8a/`，由 `tools/prepare-mobile-inference.ps1` 摆好（不入库） |
-| 权重 | 摆在 `android/app/src/main/assets/llama/`，同一脚本摆好 |
+| 权重 | 摆在 `android/app/src/main/assets/llama/`，同一脚本摆好；`-SkipWeights` 就跳过（安卓小包走下载） |
 | 首次启动 | 把 assets 里的权重拷进应用私有目录；`manifest.json` 记着每个文件的字节数，对得上就跳过，不重拷六百多兆 |
 | 跑起来 | 从 `ApplicationInfo.nativeLibraryDir` 启动 `libllama-server-bin.so`，`LD_LIBRARY_PATH` 指向同一目录，`-ngl 0 -c 4096 --no-webui`，轮询 `/health` 等它就绪 |
 | 回收 | `handleOnDestroy` 里 kill 进程 |
 | 页面到服务 | 页面本身走 https，本机服务走 http，要放开混合内容（`capacitor.config.ts` 的 `allowMixedContent`）与明文流量（清单里的 `usesCleartextTraffic`） |
 | 没打包模型 | 插件报 `modelPresent: false`，界面把小模型标成不可选，不当成故障 |
+| 下载来的权重 | 落在应用私有目录的 `resources/`，`InferencePlugin` 优先用它；两个权重都在才算数 |
 
 前端侧，桌面壳（Tauri）与移动壳（Capacitor）的调用方式不同，
 `apps/web/src/host.ts` 按宿主分发，界面只认 `inferenceStart` / `inferenceStatus`。
@@ -413,9 +419,53 @@ git tag v0.1.0-beta.1
 git push origin master --tags
 ```
 
-`.github/workflows/release.yml` 做三件事：Windows 出 NSIS 与 MSI、安卓出 APK、
-最后把产物挂到对应 tag 的 Release（打 tag 的那次就是预发布）。手动跑也行
-（Actions 页面 → Run workflow），但手动跑只出产物，不发 Release。
+`.github/workflows/release.yml` 出四个产物，最后挂到对应 tag 的 Release
+（打 tag 的那次就是预发布）。手动跑也行（Actions 页面 → Run workflow），
+但手动跑只出产物，不发 Release。
+
+| 产物 | 命令 | 体积 | 模型从哪来 |
+| --- | --- | --- | --- |
+| 桌面小包 | `npm run build:small --workspace @inkmath/desktop` | 约 12 MB | 第一次使用时下载 |
+| 桌面完整包 | `npm run build --workspace @inkmath/desktop` | 约 620 MB | 随包安装 |
+| 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleDebug` | 约 62 MB | 第一次使用时下载 |
+| 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleDebug` | 约 626 MB | 随包安装 |
+
+小包与完整包的区别只在**模型权重与运行库进不进包**：
+
+- 桌面的两份配置分开：`tauri.conf.json`（小包，不带资源）与
+  `tauri.full.conf.json`（完整包，用 `--config` 合并进去）。
+  资源哈希清单按 `--full` 算：按小包算会得到空清单，安装时资源每次都重解压。
+- 安卓靠 `tools/prepare-mobile-inference.ps1 -SkipWeights`：只摆运行库，不摆权重。
+  运行库必须内置（见「本地推理服务」里 Android 的 W^X 限制），
+  权重改成下载 —— 这就是安卓小包只有 62 MB 的原因。
+- CI 里有一道体积断言：小包超过 80 MB 就构建失败（有东西不该进包）。
+
+**小包要下的东西**发布在 `resources-v1` 这个 release 上：`resources.json`（清单）
+加上清单里列的每个文件。清单由 `tools/pack_resources.py` 生成：
+
+```bash
+python tools/pack_resources.py --out dist/resources
+python tools/pack_resources.py --out dist/resources --upload resources-v1
+```
+
+清单的形状（两端共用）：
+
+```json
+{ "version": "resources-v1",
+  "files": [
+    { "name": "llama-win-x64.zip", "size": 19590972, "sha256": "…",
+      "unzip": true, "platforms": ["desktop"], "bundled": "llama-server.exe" },
+    { "name": "vlm-v2-q4.gguf", "size": 534701792, "sha256": "…",
+      "bundled": "vlm-v2-q4.gguf" } ] }
+```
+
+- `unzip`：这是压缩包，下完就地解开（解完压缩包删掉，留标记文件）。
+- `platforms`：哪些平台要。安卓的运行库在 APK 里，用不上桌面端的运行库压缩包。
+- `bundled`：完整安装包里已经有这个文件（值是它在安装目录里的文件名）——
+  完整包的用户不用下载，界面也不该说"还没下载"。
+
+地址拼法是**基址 + 文件名**（`{base}/resources.json`、`{base}/vlm-v2-q4.gguf`），
+所以基址可以换成任何服务器，设置里能填。
 
 **构建输入不在 Git 里**：端侧符号模型与多模态权重六百多兆，从本仓库的
 `models-v1` 这个 release 取（workflow 里 `MODELS_TAG` 指的是它）。

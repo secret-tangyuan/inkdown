@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "resources/inference/*": "inference/"
+    }
+  },
+  "build": {
+    "beforeBundleCommand": "npm run bundle:prepare:full --workspace @inkmath/desktop"
+  }
+}

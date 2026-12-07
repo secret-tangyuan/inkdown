@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { fileURLToPath, URL } from 'node:url';
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
@@ -25,6 +25,11 @@ function copyAssets(): Plugin {
 
       // onnxruntime 运行时随包发布在 packages/recognizer/assets/ort，
       // 这里不再重复拷贝
+    },
+    closeBundle() {
+      // 评测集只服务于 tools/audit_*.mjs（跑的是开发服务器上的 audit.html），
+      // 不该跟着进安装包与 APK —— 白占地方。
+      rmSync(join(repoRoot, 'apps', 'web', 'dist', 'data'), { recursive: true, force: true });
     },
   };
 }

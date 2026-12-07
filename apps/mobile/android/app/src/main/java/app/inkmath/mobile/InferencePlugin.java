@@ -110,9 +110,10 @@ public class InferencePlugin extends Plugin {
                 detail = "正在准备模型文件";
                 File dir = prepare();
                 if (dir == null) {
-                    // 没打包模型：不是故障，只是这台设备上没有小模型可用
+                    // 没打包模型：不是故障，只是这台设备上还没有小模型
+                    // （小安装包里权重靠下载，完整包里随 APK 带着）
                     phase = "missing";
-                    detail = "这台设备上没有小模型";
+                    detail = "模型文件还没准备好";
                     result.put("ready", false);
                     result.put("endpoint", nullValue());
                     result.put("error", nullValue());
@@ -177,8 +178,13 @@ public class InferencePlugin extends Plugin {
         return JSONObject.NULL;
     }
 
-    /** 这台设备上有没有打包小模型。 */
+    /**
+     * 这台设备上有没有小模型。
+     *
+     * 两种来源都算：完整安装包里的（assets），或者用户下载到私有目录的。
+     */
     private boolean hasModel() {
+        if (new File(new File(getContext().getFilesDir(), "resources"), MODEL).exists()) return true;
         try {
             String[] names = getContext().getAssets().list(ASSET_DIR);
             if (names == null) return false;
@@ -189,6 +195,11 @@ public class InferencePlugin extends Plugin {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** 下载来的那两个权重是不是都在。缺一个就起不来，别到了起服务时才报。 */
+    private boolean downloadedWeightsReady(File dir) {
+        return new File(dir, MODEL).exists() && new File(dir, MMPROJ).exists();
     }
 
     // ---------- 准备文件 ----------
@@ -205,6 +216,13 @@ public class InferencePlugin extends Plugin {
      */
     private File prepare() throws IOException, JSONException {
         Context context = getContext();
+
+        // 先看下载的那份：小安装包里没有模型，权重是用户下载到私有目录的
+        File downloaded = new File(context.getFilesDir(), "resources");
+        if (downloadedWeightsReady(downloaded)) {
+            return downloaded;
+        }
+
         AssetManager assets = context.getAssets();
         String[] names = assets.list(ASSET_DIR);
         if (names == null || names.length == 0) return null;

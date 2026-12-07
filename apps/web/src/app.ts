@@ -31,12 +31,20 @@ import {
   type Usage,
 } from './settings';
 import { buildRecognizer } from './accept';
-import { canHostInference, inferenceStart, inferenceStatus } from './host';
+import {
+  canHostInference,
+  inferenceStart,
+  inferenceStatus,
+  resourcesDelete,
+  resourcesDownload,
+  resourcesManifest,
+  resourcesStatus,
+} from './host';
 import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type TokenEdits } from './edit';
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
 import { describePhase as describeInferencePhase } from './inference-state';
-import type { InferenceStatus } from './types';
+import type { InferenceStatus, ResourceStatus } from './types';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
@@ -46,6 +54,7 @@ import appsIcon from '@tabler/icons/outline/apps.svg?raw';
 import closeIcon from '@tabler/icons/outline/x.svg?raw';
 import listIcon from '@tabler/icons/outline/list-details.svg?raw';
 import cpuIcon from '@tabler/icons/outline/cpu.svg?raw';
+import cloudDownloadIcon from '@tabler/icons/outline/cloud-download.svg?raw';
 import alignIcon from '@tabler/icons/outline/align-left.svg?raw';
 import paletteIcon from '@tabler/icons/outline/palette.svg?raw';
 import pinIcon from '@tabler/icons/outline/pinned.svg?raw';
@@ -182,6 +191,8 @@ export function mount(root: HTMLElement): void {
   let vlmModelPresent = true;
   /** 本地推理服务起不来的原因，顶栏放不下，细节放设置里 */
   let inferenceError = '';
+  /** 运行时资源（模型权重、推理运行库）的状态 */
+  let resourceStatus: ResourceStatus | null = null;
   const registry = createRegistry({ vlmEndpoint: () => vlmEndpoint });
   const settings = loadSettings();
   const usage: Usage = loadUsage();
@@ -1723,6 +1734,11 @@ export function mount(root: HTMLElement): void {
     engineBlock.append(engineHead, engineBody);
     settingsBody.appendChild(engineBlock);
 
+    // 模型资源：小安装包里没有模型，这里能看、能下载、能删
+    if (canHostInference()) {
+      settingsBody.appendChild(renderResourceBlock());
+    }
+
     const layoutBlock = document.createElement('div');
     layoutBlock.className = 'block';
     const layoutHead = document.createElement('header');
@@ -2006,7 +2022,11 @@ export function mount(root: HTMLElement): void {
       if (status.phase === 'missing' || status.modelPresent === false) {
         vlmModelPresent = false;
         vlmReady = false;
-        setModelState(null);
+        // 说清楚为什么没有：模型没下载，还是这台机器根本用不了
+        setModelState(
+          resourceStatus && !resourceStatus.installed ? 'hint' : null,
+          resourceStatus && !resourceStatus.installed ? '小模型还没下载' : '',
+        );
         refreshSettings();
         return;
       }
@@ -2039,6 +2059,210 @@ export function mount(root: HTMLElement): void {
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
 
+  // ---------- 运行时资源 ----------
+
+  /**
+   * 设置面板里的"模型资源"块。
+   *
+   * 小安装包里没有模型：装完只有应用本体，权重与推理运行库在第一次使用时下载。
+   * 这一块说清楚现在是什么状态、缺哪些、要下多少、放在哪，并能一键下载与删除。
+   */
+  function renderResourceBlock(): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'block';
+    const head = document.createElement('header');
+    head.className = 'block-head';
+    const icon = document.createElement('span');
+    icon.className = 'block-icon';
+    icon.innerHTML = cloudDownloadIcon;
+    const name = document.createElement('span');
+    name.className = 'block-name';
+    name.textContent = '模型资源';
+    head.append(icon, name);
+    const body = document.createElement('div');
+    body.className = 'block-body';
+
+    const status = resourceStatus;
+    if (!status) {
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      note.textContent = '正在看本机有哪些资源…';
+      body.appendChild(note);
+    } else if (status.error) {
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      note.textContent = `取资源清单没成功：${status.error}`;
+      body.appendChild(note);
+    } else if (status.installed) {
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      // 清单还没拿到时说不出大小：完整安装包自带的那份就是这种情况，
+      // 它在安装目录里，不在下载目录里，所以也不报目录
+      if (status.files.length) {
+        const size = status.files.reduce((sum, f) => sum + f.size, 0);
+        note.textContent = `已就绪（${(size / 1048576).toFixed(0)} MB），存在 ${status.dir}`;
+      } else {
+        note.textContent = '已就绪（随安装包自带，不用下载）';
+      }
+      body.appendChild(note);
+    } else if (status.files.length === 0) {
+      // 清单还没拿到：不知道要多少，就不编一个数字出来
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      note.textContent = '还没下载模型资源。点下面的"下载"会先取清单，告诉你缺哪些、要多少。';
+      body.appendChild(note);
+    } else {
+      const total = status.files.reduce((sum, f) => sum + f.size, 0);
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      const missing = status.missing.length ? status.missing.join('、') : '（清单里的文件）';
+      note.textContent = `还没下载（要 ${(total / 1048576).toFixed(0)} MB）：${missing}`;
+      body.appendChild(note);
+    }
+
+    // 下载中：进度条 + 已经下了多少
+    if (status?.downloading) {
+      const done = status.files.reduce((sum, f) => sum + f.downloaded, 0);
+      const total = status.files.reduce((sum, f) => sum + f.size, 0);
+      const ratio = total > 0 ? Math.min(1, done / total) : 0;
+      const track = document.createElement('div');
+      track.className = 'progress';
+      const bar = document.createElement('div');
+      bar.className = 'progress-bar';
+      bar.style.width = `${Math.round(ratio * 100)}%`;
+      track.appendChild(bar);
+      body.appendChild(track);
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      note.textContent = `正在下载 ${Math.round(ratio * 100)}%（${(done / 1048576).toFixed(0)} / ${(total / 1048576).toFixed(0)} MB）`;
+      body.appendChild(note);
+    }
+
+    // 地址：换自己的服务器就改这里
+    const urlField = document.createElement('div');
+    urlField.className = 'field';
+    const urlLabel = document.createElement('div');
+    urlLabel.className = 'field-label';
+    urlLabel.textContent = '资源地址';
+    const urlInput = document.createElement('input');
+    urlInput.type = 'url';
+    urlInput.className = 'text-input';
+    urlInput.value = settings.resourceUrl;
+    urlInput.spellcheck = false;
+    urlInput.addEventListener('change', () => {
+      settings.resourceUrl = urlInput.value.trim() || settings.resourceUrl;
+      saveSettings(settings);
+      // 换地址就是换了一份清单，重新取一次
+      refreshManifest();
+    });
+    urlField.append(urlLabel, urlInput);
+    body.appendChild(urlField);
+
+    const actions = document.createElement('div');
+    actions.className = 'field-actions';
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'text-button';
+    download.textContent = status?.downloading ? '正在下载…' : '下载';
+    download.disabled = Boolean(status?.downloading);
+    download.addEventListener('click', () => {
+      void resourcesDownload(settings.resourceUrl).then((next) => {
+        resourceStatus = next;
+        updateResourceHint();
+        renderSettingsPanel();
+        pollResources();
+      });
+    });
+    actions.appendChild(download);
+
+    if (status?.installed) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'text-button';
+      remove.textContent = '删除已下载的资源';
+      remove.addEventListener('click', () => {
+        void resourcesDelete().then((next) => {
+          resourceStatus = next;
+          updateResourceHint();
+          renderSettingsPanel();
+        });
+      });
+      actions.appendChild(remove);
+    }
+    body.appendChild(actions);
+
+    const note = document.createElement('p');
+    note.className = 'field-note';
+    note.textContent = '识别与计算全在本机；模型只在下完之后才需要联网。下载完可以删掉腾地方。';
+    body.appendChild(note);
+
+    block.append(head, body);
+    return block;
+  }
+
+  /** 下载期间轮询进度，下完了再叫推理服务起来。 */
+  function pollResources(): void {
+    if (!resourceStatus?.downloading) return;
+    window.setTimeout(() => {
+      void resourcesStatus().then((next) => {
+        if (!next) return;
+        resourceStatus = next;
+        updateResourceHint();
+        if (!settingsPanel.hidden) renderSettingsPanel();
+        if (next.downloading) {
+          pollResources();
+        } else {
+          // 资源齐了，让推理服务再起一次（刚才那次是因为文件不在才没起来）
+          void startInference();
+        }
+      });
+    }, 500);
+  }
+
+  /** 看看本机有哪些资源。 */
+  function refreshResourceStatus(): void {
+    void resourcesStatus().then((next) => {
+      resourceStatus = next;
+      updateResourceHint();
+      if (!settingsPanel.hidden) renderSettingsPanel();
+      if (next?.downloading) pollResources();
+      // 本机一个都没有：先拿清单（几 KB），才知道要下多少、缺哪些
+      if (next && !next.installed && next.files.length === 0) refreshManifest();
+    });
+  }
+
+  /**
+   * 顶栏按资源现状给一句实话。
+   *
+   * 推理服务那边的提示更要紧（正在加载、加载失败），
+   * 那两种情况下不插手 —— 只在"还没下载"和"正在下载"这两个状态下说话。
+   */
+  function updateResourceHint(): void {
+    const status = resourceStatus;
+    if (!status) return;
+    if (modelState.dataset.state === 'error' || modelState.dataset.state === 'loading') return;
+    if (status.downloading) {
+      setModelState('hint', '正在下载模型资源');
+    } else if (!status.installed) {
+      setModelState('hint', '小模型还没下载');
+    }
+  }
+
+  /**
+   * 取资源清单。
+   *
+   * 清单只有几 KB，比下六百多兆轻得多：先把"要下多少、缺哪些"说清楚，
+   * 用户点了下载再真下。
+   */
+  function refreshManifest(): void {
+    void resourcesManifest(settings.resourceUrl).then((next) => {
+      if (!next) return;
+      resourceStatus = next;
+      updateResourceHint();
+      if (!settingsPanel.hidden) renderSettingsPanel();
+    });
+  }
+
   /** 设置面板开着的时候重画一遍：模型可用性可能刚变。 */
   function refreshSettings(): void {
     if (!settingsPanel.hidden) renderSettingsPanel();
@@ -2050,7 +2274,7 @@ export function mount(root: HTMLElement): void {
    * 提示不会自己消失：它反映的是真实状态，
    * 服务就绪或起不来时才换掉 —— 半路自己跑掉等于什么都没说。
    */
-  function setModelState(state: 'loading' | 'error' | null, text = ''): void {
+  function setModelState(state: 'loading' | 'error' | 'hint' | null, text = ''): void {
     if (state === null) {
       modelState.hidden = true;
       modelState.textContent = '';
@@ -2134,6 +2358,8 @@ export function mount(root: HTMLElement): void {
   renderToolbox();
 
   void startInference();
+  // 看看本机有哪些运行时资源（小安装包里没有模型，得看下载状态）
+  refreshResourceStatus();
 }
 
 /** 耗时显示：快于 10 毫秒用毫秒，更慢用秒。 */

@@ -127,6 +127,12 @@ body {
   background: rgba(192, 57, 43, 0.1);
 }
 
+/* 模型还没下载：不是故障，但得说出来 */
+.model-state[data-state="hint"] {
+  color: var(--warn);
+  background: rgba(194, 116, 10, 0.12);
+}
+
 .input-badge {
   margin-left: auto;
   font-size: 11px;
@@ -375,6 +381,63 @@ body {
   line-height: 1.55;
   color: var(--ink-2);
   opacity: 0.85;
+}
+
+/* 下载进度条 */
+.progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(23, 32, 46, 0.08);
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--print);
+  transition: width 0.2s ease-out;
+}
+
+/* 资源地址输入框 */
+.text-input {
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--tool-bg);
+  border: 1px solid var(--tool-line);
+  border-radius: 8px;
+}
+
+.text-input:focus {
+  outline: none;
+  border-color: var(--print);
+}
+
+/* 一行按钮 */
+.field-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.text-button {
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--print);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.text-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .slider {

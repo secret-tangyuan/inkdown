@@ -12,6 +12,17 @@
 # 运行库不能放在 assets 里再拷进应用私有目录：Android 10 起，
 # targetSdk 29+ 的应用不允许执行私有目录里的文件（sepolicy 的 W^X 限制）。
 # jniLibs 里的文件由系统解压到原生库目录，那里是唯一能执行的地方。
+#
+# -SkipWeights：只摆运行库，不摆权重 —— 小安装包用。
+#   权重改成第一次使用时从网络下载（见 apps/mobile/.../ResourcesPlugin.java）。
+
+param(
+    # 运行库目录：不给就在 data/raw/llama 里找
+    [string]$RuntimeDir,
+
+    # 小安装包：只摆运行库，权重靠下载
+    [switch]$SkipWeights
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -134,7 +145,7 @@ function Try-Strip {
     }
 }
 
-$runtime = Find-RuntimeDir $args[0]
+$runtime = Find-RuntimeDir $RuntimeDir
 $strip = Find-StripTool
 if ($strip) {
     Write-Host "剥壳工具：$strip"
@@ -172,6 +183,14 @@ Copy-Item $server $serverTarget -Force
 Try-Strip $strip $serverTarget
 
 # ---------- 模型权重 ----------
+
+if ($SkipWeights) {
+    # 小安装包：包里不带权重，装完由用户第一次使用时下载
+    if (Test-Path $assets) { Remove-Item $assets -Recurse -Force }
+    $runtimeSize = [math]::Round((Get-ChildItem $jni -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+    Write-Host "mobile inference resources ready: runtime $runtimeSize MB, weights skipped (downloaded on first use)"
+    return
+}
 
 $models = @{
     'models/out/vlm-v2-q4.gguf'                    = 'vlm-v2-q4.gguf'

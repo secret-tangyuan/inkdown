@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build --bundles nsis",
-    "build:all": "tauri build",
+    "build": "tauri build --bundles nsis --config src-tauri/tauri.full.conf.json",
+    "build:small": "tauri build --bundles nsis",
+    "build:all": "tauri build --config src-tauri/tauri.full.conf.json",
     "bundle:prepare": "node scripts/prepare-bundle.mjs",
+    "bundle:prepare:full": "node scripts/prepare-bundle.mjs --full",
     "icons": "tauri icon ../web/public/icons/icon-512.png"
   },
   "dependencies": {

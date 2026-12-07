@@ -8,11 +8,11 @@
 黑色的答案是算出来的。
 
 - **写完就出结果**：停笔 1 秒自动识别，不需要"识别"按钮，也不用摆弄界面。
-- **模型在你机器上**：端侧符号模型 + 本机多模态模型复核，模型权重随安装包一起装好。
+- **模型在你机器上**：端侧符号模型 + 本机多模态模型复核，权重下完就不再联网。
 - **桌面端和手机端都自带推理服务**：应用在后台拉起 llama-server，退出时确保回收。
 - **纸面是无限画布**：写满了拖走接着写，已有笔迹跟着走。
 - **认错了能改**：点一下式子里的某个符号，换成别的、加一个、或者删掉。
-- **没有账号、没有云端接口**：识别与求值都在本机算。
+- **识别与求值全在本机**：没有账号、没有云端接口；模型权重第一次使用时下载一次，取完即离线。
 
 <div align="center">
   <img src="docs/screenshot-phone.png" alt="手机上的墨落笔" width="260" />
@@ -22,14 +22,21 @@
 
 ## 下载
 
-试用版（beta）在 [Releases](https://github.com/secret-tangyuan/inkdown/releases) 上：
+试用版（beta）在 [Releases](https://github.com/secret-tangyuan/inkdown/releases) 上，
+每个平台两个包：
 
-| 平台 | 产物 | 说明 |
-| --- | --- | --- |
-| Windows x64 | `墨落笔_0.1.0-beta.1_x64-setup.exe` | NSIS 安装包，内置本地推理服务与模型权重 |
-| Android arm64 | `app-debug.apk` | 需 Android 9（API 28）及以上；8.x 只能用端侧符号模型 |
+| 平台 | 产物 | 大小 | 说明 |
+| --- | --- | --- | --- |
+| Windows x64 | `InkMath-small-setup.exe` | 约 12 MB | 只有应用本体；模型第一次使用时下载 |
+| Windows x64 | `InkMath-full-setup.exe` | 约 620 MB | 内置本地推理服务与模型权重，装完即离线 |
+| Android arm64 | `app-small.apk` | 约 62 MB | 同上，权重靠下载 |
+| Android arm64 | `app-debug.apk` | 约 626 MB | 同上，权重内置 |
 
-安装包里的模型约 670 MB。**模型没变时重装不会重复解压**，只有变了的文件才会重新落盘。
+小包装完就能用 —— 端侧符号模型（1.2 MB）随包带着，写字就能出结果。
+想要多模态复核更好认的字，第一次使用时在设置里点「下载」把权重取回来（约 670 MB），
+取完就再也不需要网络了。不想下就用完整包。
+
+完整包**模型没变时重装不会重复解压**，只有变了的文件才会重新落盘。
 
 > 预发布版本只出 NSIS 安装包：Tauri 不允许带 `beta` 的版本号打 MSI。
 > 正式版会把 MSI 一并放出。
@@ -61,8 +68,9 @@ flowchart LR
 <details>
 <summary><b>本地推理服务是怎么起来的</b></summary>
 
-桌面端与移动端都把 llama-server 与模型权重内置在安装包里，应用启动时在后台拉起它：
+桌面端与移动端都把 llama-server 与模型权重带在应用里，应用启动时在后台拉起它：
 不弹窗口、不写开机自启、端口由系统分配（占用就换一个）、退出时确保回收。
+小包的权重是从网络取的，取完落在应用私有目录里；完整包的权重随包装好。
 
 - 桌面端日志：`%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\`
 - 安卓端日志：应用私有目录的 `files/logs/inference/`
@@ -130,6 +138,13 @@ tools\prepare-inference-resources.ps1   # 桌面端：运行库与权重，约 6
 tools\prepare-mobile-inference.ps1      # 移动端：安卓运行库与权重，约 660 MB
 ```
 
+只想打小包（权重靠下载）时：
+
+```bash
+npm run build:small --workspace @inkmath/desktop   # 桌面小包，不带模型
+tools\prepare-mobile-inference.ps1 -SkipWeights    # 安卓只摆运行库
+```
+
 安卓构建需要 **JDK 21** 与 Android SDK（platform 37 / build-tools 36、37），
 路径写在 `apps\mobile\android\local.properties`。
 
@@ -156,8 +171,9 @@ git tag v0.1.0-beta.1
 git push origin master --tags
 ```
 
-`.github/workflows/release.yml` 出 Windows 安装包与安卓 APK。模型权重不在 Git 里，
-CI 从本仓库的 `models-v1` release 取（换模型后重传一次即可）。
+`.github/workflows/release.yml` 出四个产物：Windows 与安卓各有小包与完整包。
+模型权重不在 Git 里，CI 从本仓库的 `models-v1` release 取（换模型后重传一次即可）；
+小包要下的东西发布在 `resources-v1` release 上，客户端按清单取。
 
 ## 文档
 

@@ -3,7 +3,7 @@
 // 同一份前端要同时跑在浏览器、桌面壳与移动壳里，
 // 这里把"有没有桌面壳"和"怎么跟桌面壳说话"收在一处。
 
-import type { InferenceStatus } from './types';
+import type { InferenceStatus, ResourceStatus } from './types';
 
 interface TauriInternals {
   invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -54,5 +54,53 @@ export async function inferenceStop(): Promise<void> {
     await api.invoke('inference_stop');
   } catch {
     // 停不掉也不能挡住应用退出，进程退出时会兜底回收
+  }
+}
+
+/** 运行时资源（模型权重、推理运行库）的状态。 */
+export async function resourcesStatus(): Promise<ResourceStatus | null> {
+  const api = internals();
+  if (!api) return null;
+  try {
+    return await api.invoke<ResourceStatus>('resources_status');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 取一下资源清单（不下载文件）。
+ *
+ * 清单只有几 KB：界面要说出"要下多少、缺哪些"，先拿清单比先下六百多兆轻得多。
+ */
+export async function resourcesManifest(baseUrl: string): Promise<ResourceStatus | null> {
+  const api = internals();
+  if (!api) return null;
+  try {
+    return await api.invoke<ResourceStatus>('resources_manifest', { baseUrl });
+  } catch {
+    return null;
+  }
+}
+
+/** 让桌面壳下载缺的资源。 */
+export async function resourcesDownload(baseUrl: string): Promise<ResourceStatus | null> {
+  const api = internals();
+  if (!api) return null;
+  try {
+    return await api.invoke<ResourceStatus>('resources_download', { baseUrl });
+  } catch {
+    return null;
+  }
+}
+
+/** 让桌面壳删掉下载下来的资源。 */
+export async function resourcesDelete(): Promise<ResourceStatus | null> {
+  const api = internals();
+  if (!api) return null;
+  try {
+    return await api.invoke<ResourceStatus>('resources_delete');
+  } catch {
+    return null;
   }
 }

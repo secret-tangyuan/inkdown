@@ -30,6 +30,13 @@ export interface Settings {
   penColor: string;
   /** 钉在 dock 左组的块 */
   pinned: BlockId[];
+  /**
+   * 运行时资源（模型权重、推理运行库）的下载地址。
+   *
+   * 小安装包里没有模型，第一次使用时从这里取。
+   * 换自己的服务器就改这个地址：那儿要有 resources.json 和清单里的文件。
+   */
+  resourceUrl: string;
 }
 
 const KEY = 'inkmath.settings.v1';
@@ -86,6 +93,14 @@ export function clampPenRatio(value: number): number {
   return Number(clamped.toFixed(4));
 }
 
+/**
+ * 运行时资源的默认地址。
+ *
+ * 本仓库的 resources-v1 release：清单与权重都在那儿。
+ * 换自己的服务器就改设置里的地址。
+ */
+export const DEFAULT_RESOURCE_URL = 'https://github.com/secret-tangyuan/inkdown/releases/download/resources-v1';
+
 const DEFAULTS: Settings = {
   renderMode: 'replace',
   backendId: 'symbols-onnx',
@@ -93,6 +108,7 @@ const DEFAULTS: Settings = {
   penRatio: 0.05,
   penColor: PEN_COLORS[0]!.value,
   pinned: [...DEFAULT_PINNED],
+  resourceUrl: DEFAULT_RESOURCE_URL,
 };
 
 /** 旧版本的粗细档位，换算成比例 */
@@ -123,6 +139,10 @@ export function loadSettings(): Settings {
       penRatio: clampPenRatio(ratio),
       penColor: typeof parsed.penColor === 'string' ? parsed.penColor : DEFAULTS.penColor,
       pinned: [...pinned],
+      resourceUrl:
+        typeof parsed.resourceUrl === 'string' && parsed.resourceUrl.trim()
+          ? parsed.resourceUrl.trim()
+          : DEFAULTS.resourceUrl,
     };
   } catch {
     return { ...DEFAULTS };
