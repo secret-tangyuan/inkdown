@@ -216,9 +216,9 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   拼 batch 时要去掉 batch 维，否则 M-RoPE 计算会报形状不匹配。
 - **DataLoader 在 Windows 上多进程会崩**：数据集含不可 pickle 的对象时用 `num_workers=0`。
 - **代理下单连接只有 0.2 MB/s**：所有大文件下载走 `tools/fastdl.py`（并发分段，可到 2~7 MB/s）。
-- **Gradle 走 dl.google.com 会被代理的 TLS 打断**（`bad_record_mac`）：仓库源换阿里云镜像。
-  镜像脚本在本机的 `~/.gradle/init-mirror.gradle`（由 `~/.gradle/gradle.properties` 启用），
-  不进仓库 —— CI 上用 `google()` 直连。
+- **Gradle 走 dl.google.com 会被代理的 TLS 打断**（`bad_record_mac`）：
+  仓库一律用官方源（`google()` / `mavenCentral()`），真要绕就在本机
+  `~/.gradle/init.d/` 放一个换镜像的 init 脚本 —— 不进仓库。
 - **训练与推理的栅格化必须逐像素一致**：训练用 PIL 画硬边线段，
   推理改用距离场加软阈值后笔画被撑粗一圈，同一个模型的符号准确率从 97.0% 掉到 84.2%。
   现在两边都用同一套距离场画法（判定半径 0.75 像素、硬边），
@@ -421,10 +421,9 @@ CI 上的坑：
   所以 CI 里也要装 Rust 工具链。
 - **本机的代理与镜像不能进仓库**：仓库里一旦写死本机的代理地址，
   CI runner 上没有那个代理，一连就是
-  "Connect to 127.0.0.1:PROXY_PORT failed: Connection refused"，依赖一个都下不来；
-  阿里云镜像同理（CI 上 `google()` 直连更快更稳）。
-  本机专用的设置一律写在自己的 `~/.gradle/gradle.properties`（代理）与
-  `~/.gradle/init-mirror.gradle`（仓库镜像）里，仓库只留公共设置；
+  "Connect to 127.0.0.1:PROXY_PORT failed: Connection refused"，依赖一个都下不来。
+  本机专用的设置写在自己的 `~/.gradle/gradle.properties`（代理）与
+  `~/.gradle/init.d/`（镜像脚本）里，仓库只留公共设置，仓库源一律用官方源；
   workflow 里有一道检查，仓库里出现代理就直接失败。
   下载脚本（`tools/fetch*.py`、`tools/fetch-models.ps1`）从环境变量取代理：
   `INK_PROXY` 优先，其次标准的 `HTTPS_PROXY`，都没有就直连。
