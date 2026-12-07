@@ -155,22 +155,26 @@ jobs:
         shell: pwsh
         run: tools/prepare-mobile-inference.ps1
 
-      - name: 看 runner 的外网通不通
+      - name: 剥掉本机专用的代理与镜像
         run: |
-          for h in services.gradle.org downloads.gradle.org github.com huggingface.co dl.google.com; do
-            echo "== $h"
-            getent hosts "$h" | head -2
-            curl -sI --max-time 15 "https://$h/" | head -1 || echo "连不上"
-          done
+          # gradle.properties 里写死了本机的代理 127.0.0.1:PROXY_PORT，
+          # runner 上没有这个代理，一连就是 "Connect to 127.0.0.1:PROXY_PORT failed: Connection refused"，
+          # 连依赖都下不下来。init-mirror.gradle 又把所有仓库换成阿里云镜像，
+          # CI 上没必要（google() 直连更快更稳）。这些都是本机专用的设置，构建前先剥掉。
+          cd apps/mobile/android
+          sed -i '/^systemProp\..*proxy/d' gradle.properties
+          sed -i '/^org\.gradle\.init\.script=/d' gradle.properties
+          sed -i "/mirror\.invalid/d" build.gradle
+          echo "--- 剩下的 gradle.properties"
+          cat gradle.properties
 
       - name: 准备 Gradle
         run: |
-          # runner 连不上 services.gradle.org（"java.net.ConnectException: Connection refused"），
-          # 所以 Gradle 走这几个来源，按顺序试：
-          #   GitHub 上的官方发行包（runner 连 GitHub 是通的）→ 官方站点 → 国内镜像。
+          # runner 镜像里已经预装了 Gradle 9.x，直接用；万一以后镜像不带，
+          # 再按顺序试这几个来源（GitHub 上的官方发行包 → 官方站点 → 国内镜像）。
           VERSION=9.6.0
           if command -v gradle >/dev/null 2>&1 && gradle --version 2>/dev/null | grep -qE '^Gradle 9'; then
-            echo "用 runner 预装的 Gradle"
+            echo "用 runner 预装的 Gradle：$(gradle --version | grep -E '^Gradle ')"
             echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
             exit 0
           fi

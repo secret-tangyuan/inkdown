@@ -417,6 +417,12 @@ CI 上的坑：
 - **安卓运行库要剥调试信息**（见「踩过的坑」），Linux 上没有 `llvm-strip`，
   脚本会退到 Rust 工具链里的 `rust-objcopy --strip-debug`，
   所以 CI 里也要装 Rust 工具链。
+- **本机的 Gradle 设置不能带进 CI**：`apps/mobile/android/gradle.properties` 里写死了
+  本机的代理 `127.0.0.1:PROXY_PORT`，runner 上没有这个代理，一连就是
+  "Connect to 127.0.0.1:PROXY_PORT failed: Connection refused"，依赖一个都下不来。
+  `init-mirror.gradle` 又把所有仓库换成阿里云镜像。CI 构建前要先剥掉这三样
+  （workflow 里的「剥掉本机专用的代理与镜像」那一步）：代理两行、`org.gradle.init.script`、
+  `build.gradle` 里的阿里云仓库。
 
 ## 测试
 
