@@ -51,6 +51,16 @@ function Find-RuntimeDir {
         if ($dir) { return $dir.FullName }
     }
 
+    # 下载解开的也在候选里：发布包解开后是 android-arm64-dl\<包名>\llama-server，
+    # 跟手工摆的 android-arm64\<目录>\ 不是同一个地方，两个都得找
+    $dlSearch = Join-Path $root 'data/raw/llama/android-arm64-dl'
+    if (Test-Path $dlSearch) {
+        $dir = Get-ChildItem $dlSearch -Recurse -Directory |
+            Where-Object { Test-Path (Join-Path $_.FullName 'llama-server') } |
+            Select-Object -First 1
+        if ($dir) { return $dir.FullName }
+    }
+
     throw "找不到安卓版 llama-server。先下载官方发布包，或用 -RuntimeDir 指定目录。"
 }
 

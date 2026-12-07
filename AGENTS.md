@@ -178,10 +178,10 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 `models/out/` 里有 `symbols.onnx` 与 `symbols.vocab.json`（dev 启动时自动拷进 `public/models`），
 用到多模态时另有 `tools\serve-vlm-v2.cmd` 在 8099 端口提供推理服务。
 
-`audit_semantic.mjs` 与 `audit_dump.mjs` 里写死了主检出目录的绝对路径
-（`/@fs/REPO_ROOT/...`）。在 git worktree 里跑它们，
-导入的是主检出的 `packages/core`、`packages/recognizer` 与 `apps/web/src/accept.ts`，
-量出来的不是 worktree 里的代码 —— 要么改路径，要么回主检出跑。
+`audit_semantic.mjs`、`audit_dump.mjs` 与 `audit_cascade.mjs` 在 git worktree 里跑时，
+导入的是**主检出**那份 `packages/core`、`packages/recognizer` 与 `apps/web/src/accept.ts`
+（主检出的路径由 `tools/main-checkout.mjs` 从 git 问出来，不写死，改了文件夹名也不会坏），
+量出来的不是 worktree 里的代码 —— 要么回主检出跑，要么让脚本量 worktree 自己。
 
 # mmx 调用审批
 
@@ -369,6 +369,43 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 
 MSI 安装包不做这件事：Tauri 的 WiX 模板用 `MajorUpgrade Schedule="afterInstallInitialize"`，
 升级时先卸载旧版再装新版，资源每次都会重新落盘。
+
+## 发布
+
+仓库在 GitHub 上叫 **inkdown**（墨落笔的英文名），本地文件夹同名。
+
+发版流程：改版本号 → 打 tag → 推 tag，GitHub Actions 自己构建并挂到 Release。
+
+```bash
+# 版本号在两处：桌面端读 tauri.conf.json，安卓在 build.gradle
+# apps/desktop/src-tauri/tauri.conf.json  "version": "0.1.0-beta.1"
+# apps/mobile/android/app/build.gradle   versionName / versionCode（要递增）
+
+git tag v0.1.0-beta.1
+git push origin master --tags
+```
+
+`.github/workflows/release.yml` 做三件事：Windows 出 NSIS 与 MSI、安卓出 APK、
+最后把产物挂到对应 tag 的 Release（打 tag 的那次就是预发布）。手动跑也行
+（Actions 页面 → Run workflow），但手动跑只出产物，不发 Release。
+
+**构建输入不在 Git 里**：端侧符号模型与多模态权重六百多兆，从本仓库的
+`models-v1` 这个 release 取（workflow 里 `MODELS_TAG` 指的是它）。
+换模型时在有模型的机器上重传一次：
+
+```bash
+gh release upload models-v1 models/out/vlm-v2-q4.gguf models/out/symbols.onnx models/out/symbols.vocab.json --clobber
+```
+
+视觉投影器与 llama 运行库是公开权重，CI 直接从官方地址取。
+
+CI 上的坑：
+
+- **AGP 9 不接受 JDK 17**，安卓那步要用 JDK 21。
+- **`platforms;android-37` 有时在预览通道**：`sdkmanager` 装不上就加 `--channel=3`。
+- **安卓运行库要剥调试信息**（见「踩过的坑」），Linux 上没有 `llvm-strip`，
+  脚本会退到 Rust 工具链里的 `rust-objcopy --strip-debug`，
+  所以 CI 里也要装 Rust 工具链。
 
 ## 测试
 

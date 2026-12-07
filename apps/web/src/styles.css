@@ -92,6 +92,17 @@ body {
   letter-spacing: 0.04em;
 }
 
+/* 还在试用阶段，标出来免得当成稳定版 */
+.beta-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: var(--warn);
+  background: rgba(194, 116, 10, 0.12);
+}
+
 .model-state {
   margin-left: auto;
   font-size: 11px;
