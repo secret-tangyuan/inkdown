@@ -300,6 +300,11 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   用 `manifest.json` 里记的字节数判断要不要重拷。
 - **页面走 https、本机服务走 http**：不放开混合内容与明文流量，
   WebView 里的请求根本发不出去（`allowMixedContent` + `usesCleartextTraffic`）。
+- **`platforms;android-37` 装不上**：官方仓库把 API 37 的平台包改名成
+  `platforms;android-37.0` 了，旧的 `platforms;android-37` 已经下架，
+  `sdkmanager` 会报 "Failed to find package"。装完新名字再复制一份成
+  `platforms/android-37`（`package.xml` 里的 path 也要一起改）——
+  AGP 是按 hash string `android-37` 找平台的。
 - **安卓运行库要求 API 28 起**：llama.cpp 的安卓发布包是按 API 28 编译的，
   本项目 minSdk 26，Android 8.0/8.1 上跑不起来 —— 插件会直接报"系统版本太低"，
   端侧符号模型照常可用。

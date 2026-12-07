@@ -120,13 +120,20 @@ jobs:
       # 不要用 android-actions/setup-android：它会去装早已下架的 "tools" 包，直接失败。
       - name: 装安卓 SDK
         run: |
-          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          # 官方仓库里 API 37 的平台包改名叫 platforms;android-37.0 了
+          # （旧的 platforms;android-37 已经下架，sdkmanager 会说找不到那个包）。
+          # 装完复制一份成 android-37：AGP 是按 hash string 'android-37' 找平台的。
+          SDKROOT="$ANDROID_SDK_ROOT"
+          SDKMANAGER="$SDKROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(ls -d "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | tail -1)
+            SDKMANAGER=$(ls -d "$SDKROOT"/cmdline-tools/*/bin/sdkmanager | tail -1)
           fi
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0' 'build-tools;36.0.0' \
-            || "$SDKMANAGER" --channel=3 --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
+          yes | "$SDKMANAGER" --sdk_root="$SDKROOT" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDKROOT" --install 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0' 'build-tools;36.0.0'
+          if [ ! -d "$SDKROOT/platforms/android-37" ]; then
+            cp -r "$SDKROOT/platforms/android-37.0" "$SDKROOT/platforms/android-37"
+            sed -i 's|path="platforms;android-37.0"|path="platforms;android-37"|' "$SDKROOT/platforms/android-37/package.xml"
+          fi
 
       - name: 取模型
         env:
