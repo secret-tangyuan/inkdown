@@ -388,6 +388,10 @@ MSI 安装包不做这件事：Tauri 的 WiX 模板用 `MajorUpgrade Schedule="a
 
 仓库在 GitHub 上叫 **inkdown**（墨落笔的英文名），本地文件夹同名。
 
+许可证：**Apache License 2.0**（`LICENSE`）。
+模型权重是基于 Qwen3.5 微调的，基座模型的许可条款同样适用于权重。
+README 与文档里不要用 emoji。
+
 发版流程：改版本号 → 打 tag → 推 tag，GitHub Actions 自己构建并挂到 Release。
 
 ```bash
