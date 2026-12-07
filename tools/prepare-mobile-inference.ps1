@@ -74,13 +74,14 @@ function Find-StripTool {
     if ($cmd) { return $cmd.Source }
 
     # Android SDK 里的 NDK 自带 llvm-strip
-    $sdk = Join-Path $root 'data/raw/android-sdk'
-    if (Test-Path $sdk) {
-        $ndk = Get-ChildItem (Join-Path $sdk 'ndk') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-        if ($ndk) {
-            $strip = Get-ChildItem (Join-Path $ndk.FullName 'toolchains/llvm/prebuilt') -Recurse -Filter 'llvm-strip.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($strip) { return $strip.FullName }
-        }
+    foreach ($sdkRoot in @($env:ANDROID_SDK_ROOT, $env:ANDROID_HOME, (Join-Path $root 'data/raw/android-sdk'))) {
+        if (-not $sdkRoot) { continue }
+        $ndk = Join-Path $sdkRoot 'ndk'
+        if (-not (Test-Path $ndk)) { continue }
+        $strip = Get-ChildItem $ndk -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -in @('llvm-strip', 'llvm-strip.exe') } |
+            Select-Object -First 1
+        if ($strip) { return $strip.FullName }
     }
 
     # Rust 工具链里的 objcopy 也能剥 ELF，支持任意架构
@@ -96,6 +97,41 @@ function Find-StripTool {
     }
 
     return $null
+}
+
+# ---------- 剥壳 ----------
+# rust-objcopy 是动态链到工具链里的 libLLVM 的，直接跑会报
+# "error while loading shared libraries: libLLVM.so..."，
+# 得把工具链的 lib 目录挂到 LD_LIBRARY_PATH 上。
+# 剥壳只是省点包体积，失败不该拦住构建。
+
+function Invoke-Strip {
+    param([string]$Tool, [string]$Target)
+
+    $saved = $env:LD_LIBRARY_PATH
+    if ($Tool -like '*rust-objcopy*') {
+        $dir = Split-Path -Parent $Tool
+        while ($dir -and (Split-Path -Leaf $dir) -ne 'lib') { $dir = Split-Path -Parent $dir }
+        if ($dir) {
+            $env:LD_LIBRARY_PATH = if ($saved) { "$dir" + [System.IO.Path]::PathSeparator + $saved } else { $dir }
+        }
+    }
+    try {
+        & $Tool --strip-debug $Target
+        if ($LASTEXITCODE -ne 0) { throw "退出码 $LASTEXITCODE" }
+    } finally {
+        $env:LD_LIBRARY_PATH = $saved
+    }
+}
+
+function Try-Strip {
+    param([string]$Tool, [string]$Target)
+    if (-not $Tool) { return }
+    try {
+        Invoke-Strip $Tool $Target
+    } catch {
+        Write-Warning "剥壳失败（不影响构建）：$Target —— $($_.Exception.Message)"
+    }
 }
 
 $runtime = Find-RuntimeDir $args[0]
@@ -126,20 +162,14 @@ foreach ($name in $runtimeFiles) {
     if (-not (Test-Path $src)) { throw "缺少运行库文件：$src" }
     $target = Join-Path $jni $name
     Copy-Item $src $target -Force
-    if ($strip) {
-        & $strip --strip-debug $target
-        if ($LASTEXITCODE -ne 0) { throw "剥壳失败：$target" }
-    }
+    Try-Strip $strip $target
 }
 
 $server = Join-Path $runtime 'llama-server'
 if (-not (Test-Path $server)) { throw "缺少运行库文件：$server" }
 $serverTarget = Join-Path $jni 'libllama-server-bin.so'
 Copy-Item $server $serverTarget -Force
-if ($strip) {
-    & $strip --strip-debug $serverTarget
-    if ($LASTEXITCODE -ne 0) { throw "剥壳失败：$serverTarget" }
-}
+Try-Strip $strip $serverTarget
 
 # ---------- 模型权重 ----------
 
