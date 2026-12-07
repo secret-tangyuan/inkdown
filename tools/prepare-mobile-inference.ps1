@@ -33,8 +33,9 @@ function Find-RuntimeDir {
     if (Test-Path $dl) {
         # 下载下来的发布包还没解开，就地解开
         # 用系统自带的 tar，别用 Git 带的那个：它把 C:\ 开头的路径当成远程主机
-        $systemTar = Join-Path $env:SystemRoot 'System32/tar.exe'
-        $tarExe = if (Test-Path $systemTar) { $systemTar } else { 'tar' }
+        # Linux 上没有 SystemRoot，直接用系统的 tar
+        $systemTar = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32/tar.exe' } else { $null }
+        $tarExe = if ($systemTar -and (Test-Path $systemTar)) { $systemTar } else { 'tar' }
         Get-ChildItem $dl -Filter '*.tar.gz' | ForEach-Object {
             $target = Join-Path $dl ($_.Name -replace '\.tar\.gz$', '')
             if (-not (Test-Path $target)) {
