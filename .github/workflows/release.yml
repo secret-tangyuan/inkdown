@@ -111,18 +111,22 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
-
       # 剥安卓运行库的调试信息用 rust-objcopy（Linux 上没有 llvm-strip）
       - uses: dtolnay/rust-toolchain@stable
 
       - run: npm ci
 
+      # runner 镜像里已经带了 Android SDK 与 cmdline-tools。
+      # 不要用 android-actions/setup-android：它会去装早已下架的 "tools" 包，直接失败。
       - name: 装安卓 SDK
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0' 'build-tools;36.0.0' \
-            || sdkmanager --channel=3 --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(ls -d "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | tail -1)
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0' 'build-tools;36.0.0' \
+            || "$SDKMANAGER" --channel=3 --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
 
       - name: 取模型
         env:

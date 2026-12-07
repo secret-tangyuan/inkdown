@@ -83,9 +83,13 @@ function Find-StripTool {
     }
 
     # Rust 工具链里的 objcopy 也能剥 ELF，支持任意架构
-    $rustlib = Join-Path $env:USERPROFILE '.rustup/toolchains'
+    $home = if ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }
+    $rustlib = Join-Path $home '.rustup/toolchains'
     if (Test-Path $rustlib) {
-        $objcopy = Get-ChildItem $rustlib -Recurse -Filter 'rust-objcopy.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+        # Linux 上的可执行文件没有 .exe 后缀
+        $objcopy = Get-ChildItem $rustlib -Recurse -File |
+            Where-Object { $_.Name -in @('rust-objcopy', 'rust-objcopy.exe') } |
+            Select-Object -First 1
         if ($objcopy) { return $objcopy.FullName }
     }
 
