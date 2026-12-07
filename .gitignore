@@ -5,6 +5,10 @@ build/
 *.log
 .idea/
 .vscode/
+__pycache__/
+*.pyc
+# 训练用的基座权重：不入库
+*.safetensors
 models/out/
 data/raw/
 data/audit/
