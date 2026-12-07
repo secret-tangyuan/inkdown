@@ -1,5 +1,8 @@
 $ErrorActionPreference = "Continue"
-$proxy = "http://127.0.0.1:PROXY_PORT"
+# 代理从环境变量拿，不写死在仓库里：INK_PROXY 优先，其次标准的 HTTPS_PROXY。
+# 都没有就直连。
+$proxy = if ($env:INK_PROXY) { $env:INK_PROXY } else { $env:HTTPS_PROXY }
+if (-not $proxy) { $proxy = "" }
 $dl = "tools\fastdl.py"
 $dst = "data\raw\models"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null

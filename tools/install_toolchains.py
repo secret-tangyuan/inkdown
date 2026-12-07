@@ -8,11 +8,13 @@ for _s in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-PROXY = 'http://127.0.0.1:PROXY_PORT'
+# 代理从环境变量拿，不写死在仓库里：INK_PROXY 优先，其次标准的 HTTPS_PROXY。
+PROXY = os.environ.get('INK_PROXY') or os.environ.get('HTTPS_PROXY') or ''
 TOOLS = os.path.abspath('data/raw/toolchains')
 os.makedirs(TOOLS, exist_ok=True)
-os.environ['HTTP_PROXY'] = PROXY
-os.environ['HTTPS_PROXY'] = PROXY
+if PROXY:
+    os.environ['HTTP_PROXY'] = PROXY
+    os.environ['HTTPS_PROXY'] = PROXY
 
 
 def log(msg):

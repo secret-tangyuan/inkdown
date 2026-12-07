@@ -155,18 +155,15 @@ jobs:
         shell: pwsh
         run: tools/prepare-mobile-inference.ps1
 
-      - name: 剥掉本机专用的代理与镜像
+      - name: 别把本机的代理带进 CI
         run: |
-          # gradle.properties 里写死了本机的代理 127.0.0.1:PROXY_PORT，
-          # runner 上没有这个代理，一连就是 "Connect to 127.0.0.1:PROXY_PORT failed: Connection refused"，
-          # 连依赖都下不下来。init-mirror.gradle 又把所有仓库换成阿里云镜像，
-          # CI 上没必要（google() 直连更快更稳）。这些都是本机专用的设置，构建前先剥掉。
-          cd apps/mobile/android
-          sed -i '/^systemProp\..*proxy/d' gradle.properties
-          sed -i '/^org\.gradle\.init\.script=/d' gradle.properties
-          sed -i "/mirror\.invalid/d" build.gradle
-          echo "--- 剩下的 gradle.properties"
-          cat gradle.properties
+          # 仓库里一旦写了本机的代理地址，runner 上没有那个代理，
+          # 依赖一个都下不下来（"Connect to 127.0.0.1:PROXY_PORT failed: Connection refused"）。
+          # 本机要代理就写在 ~/.gradle/gradle.properties 里，不要写进仓库。
+          if grep -rn "proxyHost\|proxyPort" apps/mobile/android/gradle.properties; then
+            echo "仓库里不许出现代理设置" >&2
+            exit 1
+          fi
 
       - name: 准备 Gradle
         run: |

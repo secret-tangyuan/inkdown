@@ -13,9 +13,6 @@ buildscript {
     }
 
     repositories {
-        maven { url 'https://dl.google.com/dl/android/maven2' }
-        maven { url 'https://repo1.maven.org/maven2' }
-        maven { url 'https://plugins.gradle.org/m2' }
         google()
         mavenCentral()
     }
@@ -32,9 +29,6 @@ apply from: "variables.gradle"
 
 allprojects {
     repositories {
-        maven { url 'https://dl.google.com/dl/android/maven2' }
-        maven { url 'https://repo1.maven.org/maven2' }
-        maven { url 'https://plugins.gradle.org/m2' }
         google()
         mavenCentral()
     }

@@ -2,12 +2,14 @@
 """用并发下载器把基座模型拉到本地目录，绕开 hub 在代理下的断流。"""
 import os, json, subprocess, sys, urllib.request
 
-PROXY = 'http://127.0.0.1:PROXY_PORT'
+# 代理从环境变量拿，不写死在仓库里：INK_PROXY 优先，其次标准的 HTTPS_PROXY。
+PROXY = os.environ.get('INK_PROXY') or os.environ.get('HTTPS_PROXY') or ''
 FASTDL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fastdl.py')
 REPO = os.environ.get('BASE_REPO', 'Qwen/Qwen3.5-0.8B')
 DEST = os.path.join('models', 'base', REPO.split('/')[-1])
 
-op = urllib.request.build_opener(urllib.request.ProxyHandler({'http': PROXY, 'https': PROXY}))
+op = (urllib.request.build_opener(urllib.request.ProxyHandler({'http': PROXY, 'https': PROXY}))
+      if PROXY else urllib.request.build_opener())
 url = f'https://huggingface.co/api/models/{REPO}/tree/main?recursive=1'
 req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
 with op.open(req, timeout=60) as r:

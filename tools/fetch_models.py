@@ -8,7 +8,8 @@ for _s in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-PROXY = 'http://127.0.0.1:PROXY_PORT'
+# 代理从环境变量拿，不写死在仓库里：INK_PROXY 优先，其次标准的 HTTPS_PROXY。
+PROXY = os.environ.get('INK_PROXY') or os.environ.get('HTTPS_PROXY') or ''
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FASTDL = os.path.join(ROOT, 'tools', 'fastdl.py')
 
