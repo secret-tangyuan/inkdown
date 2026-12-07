@@ -3,6 +3,13 @@
 手写算式识别计算器。**落笔记式，下笔就行。** 
 
 
+## 下载
+
+试用版（beta）在 [Releases](https://github.com/secret-tangyuan/inkdown/releases) 上：
+Windows 安装包（NSIS 与 MSI）与安卓 APK（arm64，Android 9 及以上）。
+
+识别、复核、求值都在本机跑。
+
 ## 快速开始
 
 ```bash
