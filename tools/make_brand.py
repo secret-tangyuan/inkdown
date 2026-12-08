@@ -7,7 +7,7 @@
 import os
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = r"REPO_ROOT"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "data", "raw", "brand", "badge-src.png")
 
 THEME = (42, 78, 196)        # 靛蓝 #2A4EC4

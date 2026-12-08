@@ -2,7 +2,7 @@
 import os, io, math
 from PIL import Image, ImageDraw, ImageFont
 
-root = r"REPO_ROOT"
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out = os.path.join(root, "apps", "web", "public", "icons")
 os.makedirs(out, exist_ok=True)
 

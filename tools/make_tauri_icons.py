@@ -3,7 +3,7 @@
 import os
 from PIL import Image
 
-root = r"REPO_ROOT"
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src = os.path.join(root, "apps", "web", "public", "icons", "icon-512.png")
 dst = os.path.join(root, "apps", "desktop", "src-tauri", "icons")
 os.makedirs(dst, exist_ok=True)
