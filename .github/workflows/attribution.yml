@@ -1,0 +1,27 @@
+# 提交记录里不许有 AI 工具的署名。
+#
+# 仓库里的东西都是自己写的。提交信息里不写 "Generated with ..."，
+# 不加 Co-Authored-By 尾注，作者名与邮箱也不该是工具的。
+# 有过就在历史里留了痕，脚本查出来直接让这次推送失败。
+
+name: 提交署名检查
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 查提交信息与署名
+        run: python tools/check_attribution.py

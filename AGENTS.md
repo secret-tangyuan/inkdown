@@ -511,3 +511,18 @@ CI 上的坑：
 ## 提交
 
 一次需求一个提交，提交信息格式：`[inkmath] <行为描述>`。
+
+**提交记录里不许有 AI 工具的署名。** 提交信息不写 "Generated with ..."，
+不加 `Co-Authored-By` 尾注，作者与提交者的名字、邮箱也不该是工具的
+（Anthropic / Claude / OpenAI 那一类的名字与域名一律不行）。
+
+`tools/check_attribution.py` 会把全部历史查一遍（提交信息正文与尾注、作者、提交者）：
+
+```bash
+python tools/check_attribution.py                 # 全部历史
+python tools/check_attribution.py v0.1.0..HEAD    # 一段范围
+```
+
+CI 里的「提交署名检查」每次推送都跑它，查出来就让这次推送失败。
+没推上去的用 `git commit --amend` 改掉；已经推上去的只能重写历史
+（`git filter-repo --message-callback`），改完 force push。
