@@ -29,13 +29,14 @@
                  SummaryCodepage="!(loc.TauriCodepage)"/>
 
         <!-- https://docs.microsoft.com/en-us/windows/win32/msi/reinstallmode -->
-        <!-- m u s c：缺了就装（m），注册表重写（u），快捷方式重建（s），
-             哈希变了才换文件（c）。
-             每个文件都带 util:Hash（构建时算的 SHA-256），Windows Installer
-             拿它跟已安装的比：一模一样就不动这个文件 ——
-             六百多兆的模型权重因此不用每次升级都重写一遍。
-             Tauri 默认的 "amus" 里那个 a 是"全都重装"，会把哈希检查绕过去。 -->
-        <Property Id="REINSTALLMODE" Value="musc" />
+        <!-- m u s c v：缺了就装（m），注册表重写（u），快捷方式重建（s），
+             哈希变了才换文件（c），版本变了才换文件（v）。
+             没有版本的文件（模型权重）靠构建时算的 SHA-256 比：
+             一模一样就不动这个文件 —— 六百多兆的模型权重因此不用每次升级都重写一遍；
+             带版本的文件（exe、llama 运行库）不吃哈希，Windows Installer 改比版本，
+             所以发布时版本里的数字部分必须变（见下面 File 元素的说明）。
+             Tauri 默认的 "amus" 里那个 a 是"全都重装"，会把这些检查全绕过去。 -->
+        <Property Id="REINSTALLMODE" Value="muscv" />
 
         <!-- Auto launch app after installation, useful for passive mode which usually used in updates -->
         <Property Id="AUTOLAUNCHAPP" Secure="yes" />
@@ -163,12 +164,16 @@
                 {{/each~}}
             </Component>
             <Component Id="Path" Guid="{{path_component_guid}}" Win64="$(var.Win64)">
-                <!-- 版本要写上：WiX 会从 exe 的版本资源里读，
-                     预发布版本的 PE 版本一律是 0.0.0.0 —— 每次发布都一样，
-                     Windows Installer 就不会把这个文件换掉。 -->
-                <File Id="Path" Source="{{main_binary_path}}" KeyPath="no" Checksum="yes" Version="{{version}}" />
-                <!-- 装在用户目录下时，组件的 KeyPath 必须是 HKCU 下的注册表值（ICE38），
-                     不能是文件。 -->
+                <!-- exe 带 Checksum：打包时把哈希写进 MsiFileHash 表，
+                     升级时 Windows Installer 拿它跟磁盘上的文件比，一模一样就不动这个文件。
+                     exe 自己是有版本的（PE 版本资源里的数字部分），
+                     版本变了才换，所以发布时版本里的数字部分必须变（见上面的 REINSTALLMODE 说明）。
+                 -->
+                <File Id="Path" Source="{{main_binary_path}}" Checksum="yes" />
+                <!-- KeyPath 用 HKCU 下的注册表值：装在用户目录下的组件必须这样（ICE38）。
+                     组件的归属跟着组件 GUID 走（这里 GUID 由 Tauri 按应用标识生成，跨版本不变），
+                     所以升级时 Windows Installer 认得出"还是那个组件"，
+                     再按文件版本与哈希逐个比：没变的文件不重写。 -->
                 <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}"
                                Name="Path" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
                 {{#each file_associations as |association| ~}}

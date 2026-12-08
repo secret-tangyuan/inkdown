@@ -324,9 +324,29 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   端侧符号模型照常可用。
 - **带 beta 的版本打不了 MSI**：Tauri 说 "optional pre-release identifier in app
   version must be numeric-only" —— WiX 的版本号里放不了 `beta.1`。
-  预发布版本要出 MSI，就把预发布号写成纯数字：`0.0.0-1` 能打MSI
-  （MSI 的 ProductVersion 变成 0.0.0.1），`0.0.0-beta.1` 不行。
+  预发布版本要出 MSI，就把预发布号写成纯数字：`0.0.1-1` 能打MSI
+  （MSI 的 ProductVersion 变成 0.0.1.1），`0.0.1-beta.1` 不行。
   NSIS 与 MSI 都是正式支持的安装器，命令见「发布」一节。
+- **MSI 里版本里的数字部分每次发布都要变**：WiX v3 的 File 元素没有 Version 属性，
+  文件的版本只能从 PE 版本资源里读；带版本的文件也不吃哈希校验，
+  换不换由 REINSTALLMODE 的 `v` 决定 —— 数字部分不变（`0.0.1-1` → `0.0.1-2`），
+  升级时旧 exe 会留在那儿。预发布号只当标记用，数字部分才是发布序号。
+- **Tauri 自己打的资源组件过不了 ICE38**：Tauri 为 `bundle.resources` 里的每个文件
+  生成一个组件，KeyPath 是文件本身（`Component/@KeyPath="yes"`）——
+  装在用户目录（LocalAppData）下的组件必须拿 HKCU 下的注册表值当 KeyPath，
+  否则 ICE38 报错，light 直接失败，一个组件一条。
+  所以 MSI 不走 Tauri 的资源打包：`bundle.resources` 留空，
+  资源由 `prepare-bundle.mjs --msi` 生成的片段带（KeyPath 是注册表值，跨版本不变）。
+  顺带一提：WiX v3 没有 `SuppressIces` 元素，Tauri 也不给 light 传 `-sice` 参数，
+  这条检查关不掉，只能照它的要求写。
+- **KeyPath 是注册表值的组件，文件变了也不会重装**：Windows Installer 靠 KeyPath
+  判组件状态，KeyPath 是文件就比版本，是注册表值就只看它在不在 ——
+  内容变了、版本变了都当"装过了"。注册表值本身又没有版本可比。
+  差异化要靠组件 GUID 稳定 + `Checksum="yes"`（哈希写进 MsiFileHash 表）+ 
+  `MajorUpgrade Schedule="afterInstallExecute"`。
+- **别在安装包里写 `REINSTALL=ALL`**：升级时新产品的 ProductCode 是新的，
+  产品还没装过，Windows Installer 就把整件事当成卸载（REMOVE=ALL）——
+  安装"成功"了（返回码 0），可是一个文件也没装上，日志里每个组件都是 `Action: Null`。
 - **`WordFind` 数不准长列表**：24 条、两千多字符的清单用 `E#` 只数出 11 条，第 11 条还被截断，
   结果只跳过前 10 个资源。清单改成按序号逐条 `!define`（`INKMATH_RESOURCE_HASH_0` …），
   模板用 `{{@index}}` 对应。
@@ -397,17 +417,55 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 **升级 Tauri 之后**这个脚本会核对模板与 CLI 内置版本是否仍然对得上，对不上就中止构建；
 用 `node apps/desktop/scripts/prepare-bundle.mjs --dump-default` 导出新模板，把改动重新套上去。
 
-**MSI 用自己的模板** `src-tauri/wix/main.wxs`（从 CLI 内置模板改来），三处不同：
-`InstallScope="perUser"`（不用管理员权限）、`REINSTALLMODE="musc"`、
-`MajorUpgrade Schedule="afterInstallExecute"`（先装新的再卸旧的，没变的文件不动）。
+**MSI 用自己的模板** `src-tauri/wix/main.wxs`（从 CLI 内置模板改来），四处不同：
+`InstallScope="perUser"`（不用管理员权限）、`REINSTALLMODE="muscv"`、
+`MajorUpgrade Schedule="afterInstallExecute"`（先装新的再卸旧的，没变的文件不动）、
+exe 的 File 上加 `Checksum="yes"`。
 MSI 的资源由 `prepare-bundle.mjs --msi` 生成片段 `src-tauri/wix/resources.wxs`：
-每个文件一个组件、File 上带 `Checksum="yes"`（light 会把哈希写进 MsiFileHash 表），
+每个文件一个组件，组件 GUID 跟着目标路径走（跨版本不变），
+File 上带 `Checksum="yes"`（light 会把哈希写进 MsiFileHash 表），
 升级时按哈希比对，没变的不重写 —— 与 NSIS 的资源哈希清单是一回事。
-装在用户目录下的组件，KeyPath 必须是 HKCU 下的注册表值（ICE38），
 目录还要写进 RemoveFile 表（ICE64），卸载时才不留空壳。
+**MSI 不走 Tauri 的资源打包**（`bundle.resources` 留空）：
+Tauri 生成的资源组件 KeyPath 是文件本身，过不了 ICE38（见「踩过的坑」）。
 
-MSI 安装包不做这件事：Tauri 的 WiX 模板用 `MajorUpgrade Schedule="afterInstallInitialize"`，
-升级时先卸载旧版再装新版，资源每次都会重新落盘。
+`REINSTALLMODE` 的五个字母各管一件事：`m` 缺了就装、`u` 注册表重写、`s` 快捷方式重建、
+`c` 哈希变了才换文件（只管没有版本的文件：模型权重走这条）、
+`v` 版本变了才换文件（只管带版本的文件：exe 与 llama 运行库走这条）。
+Tauri 默认的 `amus` 里那个 `a` 是"全都重装"，会把这两条检查都绕过去。
+
+**组件的 KeyPath 用 HKCU 下的注册表值**：装在用户目录下的组件必须这样（ICE38）。
+WiX v3 没有 `SuppressIces` 元素，Tauri 也不给 light 传 `-sice` 参数，
+所以这条检查关不掉，只能照它的要求写。
+两种包（带资源的完整包与不带资源的小包）的 KeyPath 是同一个注册表值，
+组件也就还是同一个组件：完整包装着的用户换成小包时，
+组件的归属转到新安装包名下，旧安装包卸载时不会把六百多兆的模型删掉。
+
+**注册表 KeyPath 的组件不会因为文件变了就重装**：Windows Installer 靠 KeyPath 判组件的状态，
+KeyPath 是文件就比版本，是注册表值就只看它在不在 ——
+文件内容变了、版本变了，组件都当"装过了"，不重装。
+注册表值又没有版本可比，所以这条路走不通。
+真正的差异化靠三样：
+组件 GUID 跨版本不变（组件是两个版本共有的，旧的卸载时不会把文件删掉）、
+File 上带 `Checksum="yes"`（light 把哈希写进 MsiFileHash 表，
+升级时按哈希比，没变的不动，坏了的换新的）、
+`MajorUpgrade` 用 `afterInstallExecute`（装新的的时候旧文件还在，比得过）。
+
+**别在安装包里写 `REINSTALL=ALL`**：`REINSTALL` 说的是"重装这个已经装过的产品"。
+升级时新产品的 ProductCode 是新的 —— 产品还没装过，
+Windows Installer 就把整件事当成卸载（REMOVE=ALL）：
+安装"成功"了（返回码 0），可是一个文件也没装上。
+实测踩过：装完目录里空空如也，日志里每个组件都是 `Action: Null`。
+
+**MSI 升级要先装新的再卸旧的**：WiX 默认的 `MajorUpgrade Schedule="afterInstallInitialize"`
+是先卸载旧版再装新版 —— 卸完了磁盘上什么都没有，
+六百多兆的资源每次都要重新落盘。改成 `afterInstallExecute`，
+装的时候旧文件还在，才能按哈希与版本逐个比，没变的不动。
+
+实测（完整包 621 MB，0.0.3-1 升 0.0.4-1）：升级完只有 exe 与开始菜单快捷方式被动过，
+534 MB 的模型权重与 115 MB 的投影文件时间戳一动没动；
+故意改坏一个字节的 DLL 被修好了 ——
+Windows Installer 拿 MsiFileHash 里的哈希跟磁盘上的文件比，对不上就换新的。
 
 ## 发布
 
@@ -420,11 +478,14 @@ README 与文档里不要用 emoji。
 发版流程：改版本号 → 打 tag → 推 tag，GitHub Actions 自己构建并挂到 Release。
 
 ```bash
-# 版本号在两处：桌面端读 tauri.conf.json，安卓在 build.gradle
-# apps/desktop/src-tauri/tauri.conf.json  "version": "0.1.0-beta.1"
-# apps/mobile/android/app/build.gradle   versionName / versionCode（要递增）
+# 版本号在三处（桌面端两处要一致）：tauri.conf.json 与 Cargo.toml 的 version，
+# 安卓在 build.gradle 的 versionName / versionCode（versionCode 要递增）
+# apps/desktop/src-tauri/tauri.conf.json  "version": "0.0.1-1"
+# apps/desktop/src-tauri/Cargo.toml       version = "0.0.1-1"
+# apps/mobile/android/app/build.gradle   versionName / versionCode
+# 数字部分（0.0.N）每次发布都要加一，预发布号只当标记用 —— 见「踩过的坑」
 
-git tag v0.1.0-beta.1
+git tag v0.0.1-1
 git push origin master --tags
 ```
 
@@ -520,6 +581,12 @@ CI 上的坑：
 
 **升级走安装包**：应用退出，安装器就地升级（NSIS 带 `/UPDATE`，不卸载旧版本 ——
 卸载会把六百多兆的模型删掉再重装）。安装器自己按文件逐个比，没变的文件不动。
+
+MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文件（模型权重）
+按哈希比，带版本的文件（exe、llama 运行库）按版本比 ——
+所以**每次发布都要改版本号里的数字部分**，不然旧 exe 会留在那儿（见「踩过的坑」）。
+应用内装更新时给 msiexec 传的是 `/qb`（只弹进度条，没有"装完要不要打开应用"那个复选框），
+装完由脚本把应用再拉起来。
 
 清单由 `tools/write_update_manifest.py` 生成，带每个产物的 SHA-256 ——
 客户端核对不上就不装：装坏了的安装包会把应用弄成半残。

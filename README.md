@@ -31,7 +31,9 @@
 | 平台 | 产物 | 大小 | 说明 |
 | --- | --- | --- | --- |
 | Windows x64 | `InkMath-small-setup.exe` | 约 12 MB | 只有应用本体；模型第一次使用时下载 |
+| Windows x64 | `InkMath-small.msi` | 约 12 MB | 同上，MSI 版 |
 | Windows x64 | `InkMath-full-setup.exe` | 约 620 MB | 内置本地推理服务与模型权重，装完即离线 |
+| Windows x64 | `InkMath-full.msi` | 约 620 MB | 同上，MSI 版 |
 | Android arm64 | `app-small.apk` | 约 62 MB | 同上，权重靠下载 |
 | Android arm64 | `app-debug.apk` | 约 626 MB | 同上，权重内置 |
 
@@ -41,8 +43,8 @@
 
 完整包**模型没变时重装不会重复解压**，只有变了的文件才会重新落盘。
 
-> 预发布版本只出 NSIS 安装包：Tauri 不允许带 `beta` 的版本号打 MSI。
-> 正式版会把 MSI 一并放出。
+NSIS 与 MSI 都是正式支持的安装器：两者升级时都按文件逐个比，
+没变的文件不动，六百多兆的模型不会每次升级都重写一遍。
 
 ## 它是怎么算的
 
