@@ -74,8 +74,12 @@ pub struct UpdateStatus {
 /// 取一下清单（不下载任何东西）。
 ///
 /// 清单只有几百字节，比下安装包轻得多：先问"有没有新的"，用户点了再下。
-#[tauri::command]
-pub fn update_check(app: AppHandle, base_url: String) -> UpdateStatus {    let current = app
+///
+/// async 属性：这个命令要等网络，放在线程池里跑 —— 占住主线程的话，
+/// 取清单的这十几秒里界面会僵住。
+#[tauri::command(async)]
+pub fn update_check(app: AppHandle, base_url: String) -> UpdateStatus {
+    let current = app
         .package_info()
         .version
         .to_string();
@@ -194,7 +198,7 @@ fn download_installer(url: &str, target: &Path) -> Result<(), String> {
         .build()
         .map_err(|e| format!("建不了下载器：{e}"))?;
     let part = target.with_extension("part");
-    let mut done = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    let done = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     let mut request = client.get(url);
     if done > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={done}-"));
@@ -206,7 +210,6 @@ fn download_installer(url: &str, target: &Path) -> Result<(), String> {
     // 服务端不支持续传时会从头给，这时要把已有的半截丢掉
     if done > 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
         let _ = fs::remove_file(&part);
-        done = 0;
     }
     let mut out = fs::OpenOptions::new()
         .create(true)

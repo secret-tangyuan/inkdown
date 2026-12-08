@@ -251,7 +251,10 @@ pub fn resources_status(resources: tauri::State<'_, Resources>) -> ResourceStatu
 ///
 /// 界面要说出"要下多少、缺哪些"，得先知道清单里有什么。
 /// 清单只有几 KB，比下六百多兆轻得多。
-#[tauri::command]
+///
+/// async 属性：这个命令要等网络，放在线程池里跑 —— 占住主线程的话，
+/// 取清单的这几十秒里界面会僵住。
+#[tauri::command(async)]
 pub fn resources_manifest(app: AppHandle, base_url: String) -> ResourceStatus {
     let inner = app.state::<Resources>();
     let base = base_url.trim_end_matches('/');
