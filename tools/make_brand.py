@@ -1,23 +1,21 @@
 # -*- coding: utf-8 -*-
-"""由徽章底图生成各端图标与封面。
+"""由徽章底图生成各端图标。
 
 底图是黑色徽章 + 透明背景：
 识别出黑色像素，换成主题色，保留原有的抗锯齿边缘。
 """
 import os
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "data", "raw", "brand", "badge-src.png")
 
 THEME = (42, 78, 196)        # 靛蓝 #2A4EC4
 PAPER = (250, 247, 240)      # 米白 #FAF7F0
-INK = (23, 32, 46)           # 墨 #17202E
 
 web_icons = os.path.join(ROOT, "apps", "web", "public", "icons")
 tauri_icons = os.path.join(ROOT, "apps", "desktop", "src-tauri", "icons")
 android_res = os.path.join(ROOT, "apps", "mobile", "android", "app", "src", "main", "res")
-docs = os.path.join(ROOT, "docs")
 
 
 def recolored() -> Image.Image:
@@ -79,20 +77,7 @@ def main():
     with open(os.path.join(android_res, "values", "ic_launcher_background.xml"), "w", encoding="utf-8") as fh:
         fh.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FAF7F0</color>\n</resources>\n')
 
-    # 封面：徽章 + 名字
-    cover = Image.new("RGB", (1920, 1080), PAPER)
-    draw = ImageDraw.Draw(cover)
-    badge = mark.resize((620, 620), Image.LANCZOS)
-    cover.paste(badge, (200, 230), badge)
-    font_path = r"C:\Windows\Fonts\msyhbd.ttc"
-    if not os.path.exists(font_path):
-        font_path = r"C:\Windows\Fonts\msyh.ttc"
-    title_font = ImageFont.truetype(font_path, 150)
-    sub_font = ImageFont.truetype(font_path, 46)
-    draw.text((900, 380), "墨落笔", font=title_font, fill=INK)
-    draw.text((906, 566), "落笔记式，下笔就行", font=sub_font, fill=THEME)
-    cover.save(os.path.join(docs, "cover.png"))
-    print("图标与封面已生成")
+    print("图标已生成")
 
 
 if __name__ == "__main__":
