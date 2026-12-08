@@ -15,6 +15,8 @@ import {
   resourcesDownload as desktopDownload,
   resourcesManifest as desktopManifest,
   resourcesStatus as desktopResources,
+  updateCheck as desktopUpdate,
+  openUrl as desktopOpenUrl,
 } from './desktop';
 import {
   inferenceStart as mobileStart,
@@ -25,8 +27,10 @@ import {
   resourcesDownload as mobileDownload,
   resourcesManifest as mobileManifest,
   resourcesStatus as mobileResources,
+  updateCheck as mobileUpdate,
+  openUrl as mobileOpenUrl,
 } from './mobile';
-import type { InferenceStatus, ResourceStatus } from './types';
+import type { InferenceStatus, ResourceStatus, UpdateStatus } from './types';
 
 /** 当前环境能不能在应用内拉起本地推理服务。 */
 export function canHostInference(): boolean {
@@ -83,4 +87,31 @@ export async function resourcesDelete(): Promise<ResourceStatus | null> {
   if (isDesktop()) return desktopDelete();
   if (isMobile()) return mobileDelete();
   return null;
+}
+
+/**
+ * 查一下有没有新版本。
+ *
+ * 浏览器里没法直接读本机版本，也不该在页面里发跨域请求，返回 null。
+ */
+export async function updateCheck(baseUrl: string): Promise<UpdateStatus | null> {
+  if (isDesktop()) return desktopUpdate(baseUrl);
+  if (isMobile()) return mobileUpdate(baseUrl);
+  return null;
+}
+
+/**
+ * 用系统默认的浏览器打开一个链接。
+ *
+ * 浏览器里直接开新窗口；两端要问宿主 —— 应用窗口里直接跳到外网会把应用顶掉。
+ */
+export async function openUrl(url: string): Promise<boolean> {
+  if (isDesktop()) return desktopOpenUrl(url);
+  if (isMobile()) return mobileOpenUrl(url);
+  try {
+    window.open(url, '_blank', 'noopener');
+    return true;
+  } catch {
+    return false;
+  }
 }

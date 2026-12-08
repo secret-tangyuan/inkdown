@@ -10,6 +10,7 @@
 
 mod inference;
 mod resources;
+mod update;
 
 use inference::Inference;
 use tauri::Manager;
@@ -25,6 +26,8 @@ fn main() {
             resources::resources_manifest,
             resources::resources_download,
             resources::resources_delete,
+            update::update_check,
+            update::open_url,
         ])
         .build(tauri::generate_context!())
         .expect("创建 InkMath 桌面端失败");

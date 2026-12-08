@@ -3,7 +3,7 @@
 // 同一份前端要同时跑在浏览器、桌面壳与移动壳里，
 // 这里把"有没有桌面壳"和"怎么跟桌面壳说话"收在一处。
 
-import type { InferenceStatus, ResourceStatus } from './types';
+import type { InferenceStatus, ResourceStatus, UpdateStatus } from './types';
 
 interface TauriInternals {
   invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -102,5 +102,32 @@ export async function resourcesDelete(): Promise<ResourceStatus | null> {
     return await api.invoke<ResourceStatus>('resources_delete');
   } catch {
     return null;
+  }
+}
+
+/**
+ * 查一下有没有新版本。
+ *
+ * 清单在"资源地址"那个基址下（latest.json），只有几百字节。
+ */
+export async function updateCheck(baseUrl: string): Promise<UpdateStatus | null> {
+  const api = internals();
+  if (!api) return null;
+  try {
+    return await api.invoke<UpdateStatus>('update_check', { baseUrl });
+  } catch {
+    return null;
+  }
+}
+
+/** 用系统默认的浏览器打开一个链接。 */
+export async function openUrl(url: string): Promise<boolean> {
+  const api = internals();
+  if (!api) return false;
+  try {
+    await api.invoke('open_url', { url });
+    return true;
+  } catch {
+    return false;
   }
 }

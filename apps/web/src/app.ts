@@ -35,16 +35,19 @@ import {
   canHostInference,
   inferenceStart,
   inferenceStatus,
+  openUrl,
   resourcesDelete,
   resourcesDownload,
   resourcesManifest,
   resourcesStatus,
+  updateCheck,
 } from './host';
 import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type TokenEdits } from './edit';
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
 import { describePhase as describeInferencePhase } from './inference-state';
-import type { InferenceStatus, ResourceStatus } from './types';
+import { currentPlatform, formatSize, isNewer, pickDownload } from './update';
+import type { InferenceStatus, ResourceStatus, UpdateStatus } from './types';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
@@ -55,6 +58,7 @@ import closeIcon from '@tabler/icons/outline/x.svg?raw';
 import listIcon from '@tabler/icons/outline/list-details.svg?raw';
 import cpuIcon from '@tabler/icons/outline/cpu.svg?raw';
 import cloudDownloadIcon from '@tabler/icons/outline/cloud-download.svg?raw';
+import refreshIcon from '@tabler/icons/outline/refresh.svg?raw';
 import alignIcon from '@tabler/icons/outline/align-left.svg?raw';
 import paletteIcon from '@tabler/icons/outline/palette.svg?raw';
 import pinIcon from '@tabler/icons/outline/pinned.svg?raw';
@@ -154,6 +158,7 @@ export function mount(root: HTMLElement): void {
   const statusText = root.querySelector<HTMLElement>('#status-text')!;
   const badge = root.querySelector<HTMLElement>('#input-badge')!;
   const modelState = root.querySelector<HTMLElement>('#model-state')!;
+  const updateState = root.querySelector<HTMLElement>('#update-state')!;
   const splashStatus = document.querySelector<HTMLElement>('#splash-status');
   const settingsPanel = root.querySelector<HTMLElement>('#settings-panel')!;
   const settingsClose = root.querySelector<HTMLButtonElement>('#btn-settings-close')!;
@@ -193,6 +198,8 @@ export function mount(root: HTMLElement): void {
   let inferenceError = '';
   /** 运行时资源（模型权重、推理运行库）的状态 */
   let resourceStatus: ResourceStatus | null = null;
+  /** 更新检测的结果 */
+  let updateStatus: UpdateStatus | null = null;
   const registry = createRegistry({ vlmEndpoint: () => vlmEndpoint });
   const settings = loadSettings();
   const usage: Usage = loadUsage();
@@ -1737,6 +1744,7 @@ export function mount(root: HTMLElement): void {
     // 模型资源：小安装包里没有模型，这里能看、能下载、能删
     if (canHostInference()) {
       settingsBody.appendChild(renderResourceBlock());
+      settingsBody.appendChild(renderUpdateBlock());
     }
 
     const layoutBlock = document.createElement('div');
@@ -2248,6 +2256,136 @@ export function mount(root: HTMLElement): void {
     }
   }
 
+  // ---------- 更新检测 ----------
+
+  /**
+   * 查一下有没有新版本。
+   *
+   * 清单在"资源地址"那个基址下（latest.json），只有几百字节，不拖慢启动。
+   * 取不到就当没有 —— 查更新失败不该打扰用户。
+   */
+  function refreshUpdate(): void {
+    void updateCheck(settings.resourceUrl).then((next) => {
+      if (!next) return;
+      updateStatus = next;
+      updateUpdateChip();
+      if (!settingsPanel.hidden) renderSettingsPanel();
+    });
+  }
+
+  /** 顶栏那个"有新版本"的提示。没有新版就藏起来。 */
+  function updateUpdateChip(): void {
+    const latest = updateStatus?.latest;
+    const current = updateStatus?.current ?? '';
+    if (!latest || !isNewer(latest.version, current)) {
+      updateState.hidden = true;
+      updateState.textContent = '';
+      return;
+    }
+    updateState.textContent = `有新版本 ${latest.version}`;
+    updateState.hidden = false;
+  }
+
+  /**
+   * 设置面板里的"版本与更新"块。
+   *
+   * 说清本机版本、最新版本与发行说明；有新版就把各平台的下载项摆出来，
+   * 点一下用浏览器打开 —— 应用不自己下载自己，升级交给用户。
+   */
+  function renderUpdateBlock(): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'block';
+    const head = document.createElement('header');
+    head.className = 'block-head';
+    const icon = document.createElement('span');
+    icon.className = 'block-icon';
+    icon.innerHTML = refreshIcon;
+    const name = document.createElement('span');
+    name.className = 'block-name';
+    name.textContent = '版本与更新';
+    head.append(icon, name);
+    const body = document.createElement('div');
+    body.className = 'block-body';
+
+    const status = updateStatus;
+    if (!status) {
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      note.textContent = '正在看有没有新版本…';
+      body.appendChild(note);
+    } else if (status.error) {
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      note.textContent = `查更新没成功：${status.error}`;
+      body.appendChild(note);
+    } else {
+      const latest = status.latest;
+      const newer = latest ? isNewer(latest.version, status.current) : false;
+      const note = document.createElement('p');
+      note.className = 'field-note';
+      if (!latest) {
+        note.textContent = `当前版本 ${status.current}`;
+      } else if (newer) {
+        note.textContent = `当前 ${status.current}，最新 ${latest.version}`;
+      } else {
+        note.textContent = `当前 ${status.current}，已经是最新`;
+      }
+      body.appendChild(note);
+
+      if (newer && latest) {
+        if (latest.notes) {
+          const notes = document.createElement('p');
+          notes.className = 'field-note';
+          notes.textContent = latest.notes;
+          body.appendChild(notes);
+        }
+        const downloads = latest.downloads ?? [];
+        if (downloads.length) {
+          // 这台机器该用的那个排前面
+          const platform = currentPlatform();
+          const preferred = pickDownload(latest, platform);
+          const ordered = preferred
+            ? [preferred, ...downloads.filter((d) => d !== preferred)]
+            : downloads;
+          const list = document.createElement('div');
+          list.className = 'option-list';
+          for (const d of ordered) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'option-item';
+            const label = document.createElement('span');
+            label.className = 'option-name';
+            label.textContent = d.label;
+            const size = document.createElement('span');
+            size.className = 'option-note';
+            size.textContent = d.size ? formatSize(d.size) : '下载';
+            item.append(label, size);
+            item.addEventListener('click', () => {
+              void openUrl(d.url);
+            });
+            list.appendChild(item);
+          }
+          body.appendChild(list);
+        }
+      }
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'field-actions';
+    const check = document.createElement('button');
+    check.type = 'button';
+    check.className = 'text-button';
+    check.textContent = '检查更新';
+    check.addEventListener('click', () => {
+      void refreshUpdate();
+    });
+    actions.appendChild(check);
+    body.appendChild(actions);
+
+    block.append(head, body);
+    return block;
+  }
+
   /**
    * 取资源清单。
    *
@@ -2318,6 +2456,13 @@ export function mount(root: HTMLElement): void {
     if (open) renderSettingsPanel();
   });
 
+  // 顶栏那个"有新版本"点一下就去设置里看下载项
+  updateState.addEventListener('click', () => {
+    closeOverlays();
+    settingsPanel.hidden = false;
+    renderSettingsPanel();
+  });
+
   settingsClose.addEventListener('click', () => { settingsPanel.hidden = true; });
   toolboxClose.addEventListener('click', () => { toolbox.hidden = true; });
   settingsBody.addEventListener('scroll', syncPanelFade);
@@ -2360,6 +2505,8 @@ export function mount(root: HTMLElement): void {
   void startInference();
   // 看看本机有哪些运行时资源（小安装包里没有模型，得看下载状态）
   refreshResourceStatus();
+  // 查一下有没有新版本：清单只有几百字节，不拖慢启动
+  refreshUpdate();
 }
 
 /** 耗时显示：快于 10 毫秒用毫秒，更慢用秒。 */

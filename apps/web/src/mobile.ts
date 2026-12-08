@@ -5,7 +5,7 @@
 // 桌面壳与移动壳跟宿主的说话方式不同，分开收着，由 host.ts 统一分发。
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { InferenceStatus, ResourceStatus } from './types';
+import type { InferenceStatus, ResourceStatus, UpdateStatus } from './types';
 
 interface InferencePlugin {
   status(): Promise<InferenceStatus>;
@@ -21,8 +21,15 @@ interface ResourcesPlugin {
   delete(): Promise<ResourceStatus>;
 }
 
+/** 更新检测的原生插件。 */
+interface UpdatePlugin {
+  check(options: { baseUrl: string }): Promise<UpdateStatus>;
+  openUrl(options: { url: string }): Promise<void>;
+}
+
 const Inference = registerPlugin<InferencePlugin>('Inference');
 const Resources = registerPlugin<ResourcesPlugin>('Resources');
+const Update = registerPlugin<UpdatePlugin>('Update');
 
 /** 当前是否跑在原生壳里。浏览器与桌面壳里都是 false。 */
 export function isMobile(): boolean {
@@ -109,5 +116,30 @@ export async function resourcesDelete(): Promise<ResourceStatus | null> {
     return await Resources.delete();
   } catch {
     return null;
+  }
+}
+
+/**
+ * 查一下有没有新版本。
+ *
+ * 清单在"资源地址"那个基址下（latest.json），只有几百字节。
+ */
+export async function updateCheck(baseUrl: string): Promise<UpdateStatus | null> {
+  if (!isMobile()) return null;
+  try {
+    return await Update.check({ baseUrl });
+  } catch {
+    return null;
+  }
+}
+
+/** 用系统默认的浏览器打开一个链接。 */
+export async function openUrl(url: string): Promise<boolean> {
+  if (!isMobile()) return false;
+  try {
+    await Update.openUrl({ url });
+    return true;
+  } catch {
+    return false;
   }
 }

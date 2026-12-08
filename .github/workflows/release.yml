@@ -344,10 +344,35 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      # 先把 Release 建出来：更新清单里的发行说明取的是它的自动生成说明
+      - name: 建 Release 并写更新清单
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          RESOURCES_TAG: ${{ env.RESOURCES_TAG }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --prerelease --title "$TAG" --generate-notes
+          # 更新清单放在 resources-v1 上：那个地址是固定的，客户端按它查有没有新版
+          NOTES=$(gh release view "$TAG" --json body --jq .body)
+          python tools/write_update_manifest.py \
+            --version "${TAG#v}" \
+            --notes "$NOTES" \
+            --repo "https://github.com/$GH_REPO" \
+            --tag "$TAG" \
+            --dist dist \
+            --out latest.json
+          gh release view "$RESOURCES_TAG" > /dev/null 2>&1 \
+            || gh release create "$RESOURCES_TAG" --title "运行时资源与小包下载的模型" --generate-notes
+          gh release upload "$RESOURCES_TAG" --clobber latest.json
 
       - name: 上传产物
         env:
@@ -357,7 +382,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           find dist -type f -printf '%P\n'
-          gh release view "$TAG" > /dev/null 2>&1 \
-            || gh release create "$TAG" --prerelease --title "$TAG" --generate-notes
-          # 产物在子目录里（安装包在 nsis/ 下），要递归找，不然只传得上去一半
           find dist -type f -print0 | xargs -0 gh release upload "$TAG" --clobber

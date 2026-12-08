@@ -83,3 +83,35 @@ export interface ResourceStatus {
   /** 出错了，原因 */
   error: string | null;
 }
+
+/** 清单里的一个下载项。 */
+export interface UpdateDownload {
+  /** 给用户看的名字，比如"Windows 小包" */
+  label: string;
+  /** 下载地址 */
+  url: string;
+  /** 字节数，界面据此说清要下多少 */
+  size?: number;
+}
+
+/** 发布清单。 */
+export interface UpdateManifest {
+  /** 版本号，比如 0.1.0-beta.2 */
+  version: string;
+  /** 发行说明 */
+  notes?: string;
+  /** 发布日期 */
+  publishedAt?: string;
+  /** 各平台的下载项 */
+  downloads?: UpdateDownload[];
+}
+
+/** 更新检测的结果。 */
+export interface UpdateStatus {
+  /** 本机现在的版本 */
+  current: string;
+  /** 取到的清单；取不到就是 null */
+  latest: UpdateManifest | null;
+  /** 取不到的原因 */
+  error: string | null;
+}
