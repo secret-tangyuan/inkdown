@@ -3,7 +3,7 @@
 // 同一份前端要同时跑在浏览器、桌面壳与移动壳里，
 // 这里把"有没有桌面壳"和"怎么跟桌面壳说话"收在一处。
 
-import type { InferenceStatus, ResourceStatus, UpdateStatus } from './types';
+import type { InferenceStatus, InstallResult, ResourceStatus, UpdateStatus } from './types';
 
 interface TauriInternals {
   invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -136,15 +136,16 @@ export async function openUrl(url: string): Promise<boolean> {
  * 下安装包并交给安装器。
  *
  * 桌面壳下完核对 SHA-256，再拉起安装器；应用随后退出，装完由安装器拉回来。
- * 浏览器与移动壳没有这个能力，返回 false —— 那边用浏览器下载。
+ * 浏览器与移动壳没有这个能力，返回装不上的原因 —— 那边用浏览器下载。
  */
-export async function updateInstall(url: string, sha256?: string): Promise<boolean> {
+export async function updateInstall(url: string, sha256?: string): Promise<InstallResult> {
   const api = internals();
-  if (!api) return false;
+  if (!api) return { ok: false, error: '这个环境不能就地装更新' };
   try {
     await api.invoke('update_install', { url, sha256: sha256 ?? null });
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (error) {
+    // 宿主那边给的是人话（"安装包的校验对不上"之类），原样带回去
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }

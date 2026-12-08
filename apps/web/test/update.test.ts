@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatSize, isNewer, pickDownload } from '../src/update';
+import { canInstallInPlace, formatSize, isNewer, pickDownload } from '../src/update';
 
 describe('版本比较', () => {
   it('同版本不算新', () => {
@@ -62,5 +62,26 @@ describe('大小说法', () => {
     expect(formatSize(5898070)).toBe('6 MB');
     expect(formatSize(2048)).toBe('2 KB');
     expect(formatSize(500)).toBe('500 B');
+  });
+});
+
+describe('能不能就地装', () => {
+  it('Windows 上只装 exe 与 msi', () => {
+    expect(canInstallInPlace({ label: '小包', url: 'https://x/win-small.exe' }, 'windows')).toBe(true);
+    expect(canInstallInPlace({ label: '小包', url: 'https://x/win-small.msi' }, 'windows')).toBe(true);
+    expect(canInstallInPlace({ label: '安卓', url: 'https://x/app.apk' }, 'windows')).toBe(false);
+  });
+
+  it('安卓上只装 apk', () => {
+    expect(canInstallInPlace({ label: '安卓', url: 'https://x/app.apk' }, 'android')).toBe(true);
+    expect(canInstallInPlace({ label: '小包', url: 'https://x/win-small.exe' }, 'android')).toBe(false);
+  });
+
+  it('地址后面带参数也认得出', () => {
+    expect(canInstallInPlace({ label: '小包', url: 'https://x/win-small.msi?v=2' }, 'windows')).toBe(true);
+  });
+
+  it('浏览器里谁也装不了', () => {
+    expect(canInstallInPlace({ label: '小包', url: 'https://x/win-small.exe' }, 'web')).toBe(false);
   });
 });

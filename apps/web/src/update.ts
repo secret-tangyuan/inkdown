@@ -111,3 +111,16 @@ export function formatSize(bytes: number): string {
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${bytes} B`;
 }
+
+/**
+ * 这个下载项能不能就地装。
+ *
+ * 只有这台机器自己的安装包能装：Windows 上是 .exe 与 .msi，
+ * 安卓上是 .apk。别的平台的包只能下载 —— 装了也装不上。
+ */
+export function canInstallInPlace(download: UpdateDownload, platform: Platform): boolean {
+  const url = download.url.toLowerCase().split('?')[0] ?? '';
+  if (platform === 'windows') return url.endsWith('.exe') || url.endsWith('.msi');
+  if (platform === 'android') return url.endsWith('.apk');
+  return false;
+}

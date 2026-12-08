@@ -48,7 +48,7 @@ import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type Token
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
 import { describePhase as describeInferencePhase } from './inference-state';
-import { currentPlatform, formatSize, isNewer, pickDownload } from './update';
+import { canInstallInPlace, currentPlatform, formatSize, isNewer, pickDownload } from './update';
 import type { InferenceStatus, ResourceStatus, UpdateDownload, UpdateStatus } from './types';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
@@ -2289,12 +2289,6 @@ export function mount(root: HTMLElement): void {
   }
 
   /**
-   * 设置面板里的"版本与更新"块。
-   *
-   * 说清本机版本、最新版本与发行说明；有新版就把各平台的下载项摆出来，
-   * 点一下用浏览器打开 —— 应用不自己下载自己，升级交给用户。
-   */
-  /**
    * 下安装包并就地装上。
    *
    * 桌面壳下完核对 SHA-256 再拉起安装器；应用随后退出，装完由安装器拉回来。
@@ -2306,15 +2300,21 @@ export function mount(root: HTMLElement): void {
     note: HTMLElement,
   ): Promise<void> {
     button.disabled = true;
-    note.textContent = '正在下载并安装…（安装包较大，等它下完）';
-    const ok = await updateInstall(download.url, download.sha256);
-    if (!ok) {
-      note.textContent = '没能装上，改用浏览器下载：';
+    note.textContent = '正在下载并安装…（装完应用会退出，安装器接手）';
+    const result = await updateInstall(download.url, download.sha256);
+    if (!result.ok) {
+      note.textContent = `没能装上：${result.error ?? '不知道哪儿出了错'}。改用浏览器下载：`;
       button.disabled = false;
       void openUrl(download.url);
     }
   }
 
+  /**
+   * 设置面板里的"版本与更新"块。
+   *
+   * 说清本机版本、最新版本与发行说明；有新版就把各平台的下载项摆出来，
+   * 桌面上还能就地装上 —— 应用不自己下载自己，升级交给用户。
+   */
   function renderUpdateBlock(): HTMLElement {
     const block = document.createElement('div');
     block.className = 'block';
@@ -2397,8 +2397,9 @@ export function mount(root: HTMLElement): void {
             });
             actions.appendChild(download);
 
-            // 有哈希才能核对：没有就别装，下载来的东西装坏了更麻烦
-            if (canInstallUpdate() && d.sha256) {
+            // 有哈希才能核对：没有就别装，下载来的东西装坏了更麻烦。
+            // 别的平台的包也装不上（Windows 上装不了 apk）—— 只给本机的那个入口。
+            if (canInstallUpdate() && d.sha256 && canInstallInPlace(d, platform)) {
               const install = document.createElement('button');
               install.type = 'button';
               install.className = 'text-button';

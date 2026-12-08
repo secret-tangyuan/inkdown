@@ -31,7 +31,7 @@ import {
   updateCheck as mobileUpdate,
   openUrl as mobileOpenUrl,
 } from './mobile';
-import type { InferenceStatus, ResourceStatus, UpdateStatus } from './types';
+import type { InferenceStatus, InstallResult, ResourceStatus, UpdateStatus } from './types';
 
 /** 当前环境能不能在应用内拉起本地推理服务。 */
 export function canHostInference(): boolean {
@@ -121,11 +121,11 @@ export async function openUrl(url: string): Promise<boolean> {
  * 下安装包并就地装上。
  *
  * 只有桌面壳做得到：它能下文件、核对哈希、拉起安装器。
- * 别的环境返回 false —— 那边的下载还是走浏览器。
+ * 别的环境做不了 —— 那边的下载还是走浏览器。
  */
-export async function updateInstall(url: string, sha256?: string): Promise<boolean> {
+export async function updateInstall(url: string, sha256?: string): Promise<InstallResult> {
   if (isDesktop()) return desktopUpdateInstall(url, sha256);
-  return false;
+  return { ok: false, error: '这个环境不能就地装更新，用浏览器下载吧' };
 }
 
 /** 当前环境能不能在应用里就地装更新。 */

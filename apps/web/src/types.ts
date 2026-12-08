@@ -117,3 +117,11 @@ export interface UpdateStatus {
   /** 取不到的原因 */
   error: string | null;
 }
+
+/** 就地装更新的结果。 */
+export interface InstallResult {
+  /** 装上了没有 */
+  ok: boolean;
+  /** 没装上的原因，比如"安装包的校验对不上" */
+  error?: string;
+}

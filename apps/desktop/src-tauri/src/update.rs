@@ -266,6 +266,8 @@ fn verify_sha256(target: &Path, expected: &str) -> Result<(), String> {
 /// NSIS 的安装包带 /UPDATE：就地升级，不卸载旧版本 ——
 /// 卸载会把六百多兆的模型删掉再重装。
 /// MSI 交给 msiexec 装，它自己知道怎么就地升级。
+/// 组件 GUID 跨版本不变，没变的文件按哈希跳过（见安装包模板里的说明）。
+/// MSI 装完不会把应用拉回来（/qb 没有那个复选框），脚本里再起一次。
 ///
 /// 安装器要改正在运行的程序文件，所以要先等应用退出去。
 #[cfg(windows)]
@@ -277,21 +279,31 @@ fn launch_installer(target: &Path) -> Result<(), String> {
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    let (program, args) = if name.ends_with(".msi") {
-        (
-            "msiexec.exe".to_string(),
-            format!("/i \"{}\"", target.display()),
+    let pid = std::process::id();
+
+    // 用 PowerShell 等应用退出去再启动安装器：程序文件被锁着的时候装不上。
+    // MSI 用 /qb：只弹进度条，没有"装完要不要打开应用"那个复选框 ——
+    // 那个复选框勾上会把应用开一遍，脚本里再开一遍就开了两个。
+    // 装完不会自己把应用拉回来，脚本里再起一次；NSIS 的安装包自己管这件事。
+    let script = if name.ends_with(".msi") {
+        let app = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i \"{}\" /qb' -Wait; \
+             Start-Process -FilePath '{}'",
+            target.display(),
+            app
         )
     } else {
-        (target.display().to_string(), "/UPDATE".to_string())
+        format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             Start-Process -FilePath '{}' -ArgumentList '/UPDATE'",
+            target.display()
+        )
     };
 
-    let pid = std::process::id();
-    // 用 PowerShell 等应用退出去再启动安装器：程序文件被锁着的时候装不上
-    let script = format!(
-        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         Start-Process -FilePath '{program}' -ArgumentList '{args}'"
-    );
     std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
