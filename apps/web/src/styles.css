@@ -824,6 +824,15 @@ body {
 .option-name { font-size: 13px; font-weight: 600; }
 .option-note { font-size: 11px; color: var(--ink-2); }
 
+/* 更新列表：左边说是什么、多大，右边是按钮 */
+.update-item {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+}
+.update-item .option-text { display: grid; gap: 2px; }
+.update-actions { display: flex; align-items: center; gap: 4px; }
+
 /* ---------- 识别详情 ---------- */
 .detail-body { display: grid; }
 

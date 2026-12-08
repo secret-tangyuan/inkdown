@@ -33,6 +33,7 @@ import {
 import { buildRecognizer } from './accept';
 import {
   canHostInference,
+  canInstallUpdate,
   inferenceStart,
   inferenceStatus,
   openUrl,
@@ -41,13 +42,14 @@ import {
   resourcesManifest,
   resourcesStatus,
   updateCheck,
+  updateInstall,
 } from './host';
 import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type TokenEdits } from './edit';
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
 import { describePhase as describeInferencePhase } from './inference-state';
 import { currentPlatform, formatSize, isNewer, pickDownload } from './update';
-import type { InferenceStatus, ResourceStatus, UpdateStatus } from './types';
+import type { InferenceStatus, ResourceStatus, UpdateDownload, UpdateStatus } from './types';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
@@ -2292,6 +2294,27 @@ export function mount(root: HTMLElement): void {
    * 说清本机版本、最新版本与发行说明；有新版就把各平台的下载项摆出来，
    * 点一下用浏览器打开 —— 应用不自己下载自己，升级交给用户。
    */
+  /**
+   * 下安装包并就地装上。
+   *
+   * 桌面壳下完核对 SHA-256 再拉起安装器；应用随后退出，装完由安装器拉回来。
+   * 装不上就退回浏览器下载，别把人卡在这儿。
+   */
+  async function installUpdate(
+    download: UpdateDownload,
+    button: HTMLButtonElement,
+    note: HTMLElement,
+  ): Promise<void> {
+    button.disabled = true;
+    note.textContent = '正在下载并安装…（安装包较大，等它下完）';
+    const ok = await updateInstall(download.url, download.sha256);
+    if (!ok) {
+      note.textContent = '没能装上，改用浏览器下载：';
+      button.disabled = false;
+      void openUrl(download.url);
+    }
+  }
+
   function renderUpdateBlock(): HTMLElement {
     const block = document.createElement('div');
     block.className = 'block';
@@ -2350,19 +2373,42 @@ export function mount(root: HTMLElement): void {
           const list = document.createElement('div');
           list.className = 'option-list';
           for (const d of ordered) {
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'option-item';
+            const item = document.createElement('div');
+            item.className = 'option-item update-item';
+            const text = document.createElement('div');
+            text.className = 'option-text';
             const label = document.createElement('span');
             label.className = 'option-name';
             label.textContent = d.label;
             const size = document.createElement('span');
             size.className = 'option-note';
             size.textContent = d.size ? formatSize(d.size) : '下载';
-            item.append(label, size);
-            item.addEventListener('click', () => {
+            text.append(label, size);
+            item.appendChild(text);
+
+            const actions = document.createElement('div');
+            actions.className = 'update-actions';
+            const download = document.createElement('button');
+            download.type = 'button';
+            download.className = 'text-button';
+            download.textContent = '下载';
+            download.addEventListener('click', () => {
               void openUrl(d.url);
             });
+            actions.appendChild(download);
+
+            // 有哈希才能核对：没有就别装，下载来的东西装坏了更麻烦
+            if (canInstallUpdate() && d.sha256) {
+              const install = document.createElement('button');
+              install.type = 'button';
+              install.className = 'text-button';
+              install.textContent = '装上';
+              install.addEventListener('click', () => {
+                void installUpdate(d, install, note);
+              });
+              actions.appendChild(install);
+            }
+            item.appendChild(actions);
             list.appendChild(item);
           }
           body.appendChild(list);

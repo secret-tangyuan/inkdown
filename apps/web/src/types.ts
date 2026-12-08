@@ -92,6 +92,8 @@ export interface UpdateDownload {
   url: string;
   /** 字节数，界面据此说清要下多少 */
   size?: number;
+  /** 安装包的 SHA-256。给了就下完核对，对不上不装 */
+  sha256?: string;
 }
 
 /** 发布清单。 */

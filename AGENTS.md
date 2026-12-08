@@ -506,6 +506,24 @@ CI 上的坑：
   仓库只留公共设置：官方源、不带代理、不带镜像；
   workflow 里有一道检查，仓库里出现代理就直接失败。
 
+## 更新
+
+客户端从"资源地址"那个基址取一份 `latest.json`（几百字节），
+比版本、挑平台在前端做（`apps/web/src/update.ts`），
+两端的规则一样，写一处就够。
+
+| 环节 | 谁做 |
+| --- | --- |
+| 查清单 | 桌面 `update_check`，安卓 `Update.check` |
+| 下安装包并装上 | 桌面 `update_install`：下完核对 SHA-256，再拉起安装器 |
+| 别的平台 | 用浏览器下载（`open_url` / `Update.openUrl`） |
+
+**升级走安装包**：应用退出，安装器就地升级（NSIS 带 `/UPDATE`，不卸载旧版本 ——
+卸载会把六百多兆的模型删掉再重装）。安装器自己按文件逐个比，没变的文件不动。
+
+清单由 `tools/write_update_manifest.py` 生成，带每个产物的 SHA-256 ——
+客户端核对不上就不装：装坏了的安装包会把应用弄成半残。
+
 ## 测试
 
 - 单元测试：vitest，在 `packages/core`、`packages/ink`、`packages/recognizer`、`apps/web`

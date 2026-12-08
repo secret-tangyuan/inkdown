@@ -16,6 +16,7 @@ import {
   resourcesManifest as desktopManifest,
   resourcesStatus as desktopResources,
   updateCheck as desktopUpdate,
+  updateInstall as desktopUpdateInstall,
   openUrl as desktopOpenUrl,
 } from './desktop';
 import {
@@ -114,4 +115,20 @@ export async function openUrl(url: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * 下安装包并就地装上。
+ *
+ * 只有桌面壳做得到：它能下文件、核对哈希、拉起安装器。
+ * 别的环境返回 false —— 那边的下载还是走浏览器。
+ */
+export async function updateInstall(url: string, sha256?: string): Promise<boolean> {
+  if (isDesktop()) return desktopUpdateInstall(url, sha256);
+  return false;
+}
+
+/** 当前环境能不能在应用里就地装更新。 */
+export function canInstallUpdate(): boolean {
+  return isDesktop();
 }

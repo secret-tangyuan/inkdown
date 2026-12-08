@@ -9,11 +9,15 @@
       "notes": "这次改了什么",
       "publishedAt": "2026-12-08",
       "downloads": [
-        { "label": "Windows 小包", "url": "https://…/InkMath-small-setup.exe", "size": 5898070 }
+        { "label": "Windows 小包", "url": "https://…/InkMath-small-setup.exe",
+          "size": 5898070, "sha256": "…" }
       ]
     }
 
 基址可以换成任何服务器，所以"发布页在哪"不用写死在代码里。
+
+sha256 是给客户端核对用的：桌面的"装上"会先核对哈希，对不上就不装 ——
+下载坏了的安装包会把应用弄成半残。
 
 用法：
 
@@ -28,16 +32,28 @@
 
 import argparse
 import datetime
+import hashlib
 import json
 from pathlib import Path
 
-# 产物名与给人看的名字。文件在 --dist 底下。
+# 产物名与给人看的名字。文件在 --dist 底下；CI 里会把产物改成这些名字。
 ARTIFACTS = [
-    ("Windows 小包", "InkMath-small-setup.exe"),
-    ("Windows 完整包", "InkMath-full-setup.exe"),
+    ("Windows 小包（NSIS）", "InkMath-small-setup.exe"),
+    ("Windows 完整包（NSIS）", "InkMath-full-setup.exe"),
+    ("Windows 小包（MSI）", "InkMath-small.msi"),
+    ("Windows 完整包（MSI）", "InkMath-full.msi"),
     ("Android 小包", "app-small.apk"),
     ("Android 完整包", "app-debug.apk"),
 ]
+
+
+def sha256_of(path: Path) -> str:
+    """文件的 SHA-256。一块一块读，不整个装进内存。"""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main() -> None:
@@ -64,6 +80,7 @@ def main() -> None:
                 "label": label,
                 "url": f"{repo}/releases/download/{args.tag}/{name}",
                 "size": path.stat().st_size,
+                "sha256": sha256_of(path),
             }
         )
 

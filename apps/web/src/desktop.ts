@@ -131,3 +131,20 @@ export async function openUrl(url: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * 下安装包并交给安装器。
+ *
+ * 桌面壳下完核对 SHA-256，再拉起安装器；应用随后退出，装完由安装器拉回来。
+ * 浏览器与移动壳没有这个能力，返回 false —— 那边用浏览器下载。
+ */
+export async function updateInstall(url: string, sha256?: string): Promise<boolean> {
+  const api = internals();
+  if (!api) return false;
+  try {
+    await api.invoke('update_install', { url, sha256: sha256 ?? null });
+    return true;
+  } catch {
+    return false;
+  }
+}

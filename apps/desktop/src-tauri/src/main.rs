@@ -27,6 +27,7 @@ fn main() {
             resources::resources_download,
             resources::resources_delete,
             update::update_check,
+            update::update_install,
             update::open_url,
         ])
         .build(tauri::generate_context!())
