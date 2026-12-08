@@ -324,9 +324,9 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   端侧符号模型照常可用。
 - **带 beta 的版本打不了 MSI**：Tauri 说 "optional pre-release identifier in app
   version must be numeric-only" —— WiX 的版本号里放不了 `beta.1`。
-  所以预发布版本只出 NSIS 安装包（`npm run build --workspace @inkmath/desktop`
-  已经只打 NSIS）；正式版把版本号里的预发布号去掉，再用
-  `npm run build:all --workspace @inkmath/desktop` 一并出 MSI。
+  预发布版本要出 MSI，就把预发布号写成纯数字：`0.0.0-1` 能打MSI
+  （MSI 的 ProductVersion 变成 0.0.0.1），`0.0.0-beta.1` 不行。
+  NSIS 与 MSI 都是正式支持的安装器，命令见「发布」一节。
 - **`WordFind` 数不准长列表**：24 条、两千多字符的清单用 `E#` 只数出 11 条，第 11 条还被截断，
   结果只跳过前 10 个资源。清单改成按序号逐条 `!define`（`INKMATH_RESOURCE_HASH_0` …），
   模板用 `{{@index}}` 对应。
@@ -397,6 +397,15 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 **升级 Tauri 之后**这个脚本会核对模板与 CLI 内置版本是否仍然对得上，对不上就中止构建；
 用 `node apps/desktop/scripts/prepare-bundle.mjs --dump-default` 导出新模板，把改动重新套上去。
 
+**MSI 用自己的模板** `src-tauri/wix/main.wxs`（从 CLI 内置模板改来），三处不同：
+`InstallScope="perUser"`（不用管理员权限）、`REINSTALLMODE="musc"`、
+`MajorUpgrade Schedule="afterInstallExecute"`（先装新的再卸旧的，没变的文件不动）。
+MSI 的资源由 `prepare-bundle.mjs --msi` 生成片段 `src-tauri/wix/resources.wxs`：
+每个文件一个组件、File 上带 `Checksum="yes"`（light 会把哈希写进 MsiFileHash 表），
+升级时按哈希比对，没变的不重写 —— 与 NSIS 的资源哈希清单是一回事。
+装在用户目录下的组件，KeyPath 必须是 HKCU 下的注册表值（ICE38），
+目录还要写进 RemoveFile 表（ICE64），卸载时才不留空壳。
+
 MSI 安装包不做这件事：Tauri 的 WiX 模板用 `MajorUpgrade Schedule="afterInstallInitialize"`，
 升级时先卸载旧版再装新版，资源每次都会重新落盘。
 
@@ -425,10 +434,15 @@ git push origin master --tags
 
 | 产物 | 命令 | 体积 | 模型从哪来 |
 | --- | --- | --- | --- |
-| 桌面小包 | `npm run build:small --workspace @inkmath/desktop` | 约 12 MB | 第一次使用时下载 |
-| 桌面完整包 | `npm run build --workspace @inkmath/desktop` | 约 620 MB | 随包安装 |
+| 桌面小包（NSIS） | `npm run build:small --workspace @inkmath/desktop` | 约 12 MB | 第一次使用时下载 |
+| 桌面小包（MSI） | `npm run build:msi:small --workspace @inkmath/desktop` | 约 12 MB | 第一次使用时下载 |
+| 桌面完整包（NSIS） | `npm run build --workspace @inkmath/desktop` | 约 620 MB | 随包安装 |
+| 桌面完整包（MSI） | `npm run build:msi --workspace @inkmath/desktop` | 约 620 MB | 随包安装 |
 | 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleDebug` | 约 62 MB | 第一次使用时下载 |
 | 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleDebug` | 约 626 MB | 随包安装 |
+
+NSIS 与 MSI 都是正式支持的安装器。两者都按文件逐个比：没变的文件不动
+（NSIS 靠资源哈希清单，MSI 靠 MsiFileHash 表），六百多兆的模型不会每次升级都重写一遍。
 
 小包与完整包的区别只在**模型权重与运行库进不进包**：
 

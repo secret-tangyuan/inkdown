@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {},
+    "windows": {
+      "wix": {
+        "fragmentPaths": [
+          "wix/resources.wxs"
+        ],
+        "componentGroupRefs": [
+          "InkMathResources"
+        ]
+      }
+    }
+  },
+  "build": {
+    "beforeBundleCommand": "npm run bundle:prepare:msi --workspace @inkmath/desktop"
+  }
+}

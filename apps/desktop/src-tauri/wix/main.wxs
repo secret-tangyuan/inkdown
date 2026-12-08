@@ -1,3 +1,16 @@
+<?if $(sys.BUILDARCH)="x86"?>
+    <?define Win64 = "no" ?>
+    <?define PlatformProgramFilesFolder = "ProgramFilesFolder" ?>
+<?elseif $(sys.BUILDARCH)="x64"?>
+    <?define Win64 = "yes" ?>
+    <?define PlatformProgramFilesFolder = "ProgramFiles64Folder" ?>
+<?elseif $(sys.BUILDARCH)="arm64"?>
+    <?define Win64 = "yes" ?>
+    <?define PlatformProgramFilesFolder = "ProgramFiles64Folder" ?>
+<?else?>
+    <?error Unsupported value of sys.BUILDARCH=$(sys.BUILDARCH)?>
+<?endif?>
+
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
     <Product
             Id="*"
@@ -16,11 +29,13 @@
                  SummaryCodepage="!(loc.TauriCodepage)"/>
 
         <!-- https://docs.microsoft.com/en-us/windows/win32/msi/reinstallmode -->
-        <!-- o m u s：不带版本号的文件（模型权重那些）按 MsiFileHash 里的哈希比，
-             一样就不重写 —— 六百多兆的资源因此不用每次重装；
-             u 重写注册表，s 重建快捷方式。
-             Tauri 默认的 "amus" 是"全都重装"，会把哈希检查绕过去。 -->
-        <Property Id="REINSTALLMODE" Value="omus" />
+        <!-- m u s c：缺了就装（m），注册表重写（u），快捷方式重建（s），
+             哈希变了才换文件（c）。
+             每个文件都带 util:Hash（构建时算的 SHA-256），Windows Installer
+             拿它跟已安装的比：一模一样就不动这个文件 ——
+             六百多兆的模型权重因此不用每次升级都重写一遍。
+             Tauri 默认的 "amus" 里那个 a 是"全都重装"，会把哈希检查绕过去。 -->
+        <Property Id="REINSTALLMODE" Value="musc" />
 
         <!-- Auto launch app after installation, useful for passive mode which usually used in updates -->
         <Property Id="AUTOLAUNCHAPP" Secure="yes" />
@@ -148,7 +163,14 @@
                 {{/each~}}
             </Component>
             <Component Id="Path" Guid="{{path_component_guid}}" Win64="$(var.Win64)">
-                <File Id="Path" Source="{{main_binary_path}}" KeyPath="yes" Checksum="yes" Version="{{version}}" />
+                <!-- 版本要写上：WiX 会从 exe 的版本资源里读，
+                     预发布版本的 PE 版本一律是 0.0.0.0 —— 每次发布都一样，
+                     Windows Installer 就不会把这个文件换掉。 -->
+                <File Id="Path" Source="{{main_binary_path}}" KeyPath="no" Checksum="yes" Version="{{version}}" />
+                <!-- 装在用户目录下时，组件的 KeyPath 必须是 HKCU 下的注册表值（ICE38），
+                     不能是文件。 -->
+                <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}"
+                               Name="Path" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
                 {{#each file_associations as |association| ~}}
                 {{#each association.ext as |ext| ~}}
                 <ProgId Id="{{../../product_name}}.{{ext}}" Advertise="yes" Description="{{association.description}}">

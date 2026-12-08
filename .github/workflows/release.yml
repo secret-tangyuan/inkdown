@@ -10,9 +10,9 @@
 # 换模型时更新 models/out 里的文件，重新传一次 models-v1 就行。
 # 视觉投影器与 llama 运行库是公开权重，CI 直接从官方地址取。
 #
-# 出四个产物：
-#   桌面小包 —— 只带应用本体，模型第一次使用时下载
-#   桌面完整包 —— 模型与运行库都在包里，装完就能离线用
+# 出六个产物：
+#   桌面小包（NSIS 与 MSI）—— 只带应用本体，模型第一次使用时下载
+#   桌面完整包（NSIS 与 MSI）—— 模型与运行库都在包里，装完就能离线用
 #   安卓小包 —— 同桌面小包
 #   安卓完整包 —— 同桌面完整包
 #
@@ -46,7 +46,7 @@ jobs:
   desktop:
     name: 桌面安装包（Windows）
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -120,6 +120,23 @@ jobs:
           path: apps/desktop/src-tauri/target/release/bundle/nsis/InkMath-small-setup.exe
           if-no-files-found: error
 
+      # MSI 也正式支持：资源按哈希比对，没变的文件不重写
+      - name: 构建桌面小包（MSI）
+        run: npm run build:msi:small --workspace @inkmath/desktop
+
+      - name: MSI 小包换个名字
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
+          if (-not $msi) { throw '没找到小包 MSI' }
+          Rename-Item $msi.FullName 'InkMath-small.msi'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-small-msi
+          path: apps/desktop/src-tauri/target/release/bundle/msi/InkMath-small.msi
+          if-no-files-found: error
+
       - name: 构建桌面完整包
         run: npm run build --workspace @inkmath/desktop
 
@@ -135,6 +152,23 @@ jobs:
         with:
           name: desktop-full
           path: apps/desktop/src-tauri/target/release/bundle/nsis/InkMath-full-setup.exe
+          if-no-files-found: error
+
+      - name: 构建桌面完整包（MSI）
+        run: npm run build:msi --workspace @inkmath/desktop
+
+      - name: 完整包 MSI 换个名字
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/msi/*.msi |
+            Where-Object { $_.Name -ne 'InkMath-small.msi' } | Select-Object -First 1
+          if (-not $msi) { throw '没找到完整包 MSI' }
+          Rename-Item $msi.FullName 'InkMath-full.msi'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-full-msi
+          path: apps/desktop/src-tauri/target/release/bundle/msi/InkMath-full.msi
           if-no-files-found: error
 
   android:

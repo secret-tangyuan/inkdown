@@ -25,6 +25,8 @@ apps/web/public/data/
 
 # 桌面端内置的本地推理服务：运行库与模型权重，体积大不入库
 apps/desktop/src-tauri/resources/
+# 打包时生成的 WiX 资源片段（每个资源带哈希）
+apps/desktop/src-tauri/wix/resources.wxs
 # 移动端内置的本地推理服务：运行库与模型权重，同样不入库
 apps/mobile/android/app/src/main/assets/llama/
 apps/mobile/android/app/src/main/jniLibs/
