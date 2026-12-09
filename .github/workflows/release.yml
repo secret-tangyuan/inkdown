@@ -292,7 +292,7 @@ jobs:
           cd apps/mobile/android
           chmod +x gradlew
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
-          "$GRADLE_CMD" assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon
+          "$GRADLE_CMD" assembleDebug --warning-mode all --no-daemon || ./gradlew assembleDebug --warning-mode all --no-daemon
           mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/InkDown-small.apk
 
       - name: APK 小包的体积得小
@@ -322,7 +322,7 @@ jobs:
         run: |
           cd apps/mobile/android
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
-          "$GRADLE_CMD" assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon
+          "$GRADLE_CMD" assembleDebug --warning-mode all --no-daemon || ./gradlew assembleDebug --warning-mode all --no-daemon
           mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/InkDown-full.apk
 
       - uses: actions/upload-artifact@v7

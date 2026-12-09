@@ -579,6 +579,12 @@ CI 上的坑：
   现在是 checkout v7 / setup-node v7 / setup-java v6 / upload-artifact v7 /
   download-artifact v8 / setup-python v7。
   唯一消不掉的是 `ilammy/msvc-dev-cmd`（第三方 action，还停在 Node 20）。
+- **还剩一条 Gradle 的弃用警告消不掉**：Capacitor 的库模块
+  （`node_modules/@capacitor/android/capacitor/build.gradle`）里用了 `lintOptions`，
+  AGP 9 要的是 `lint {}`。它升级到 9.1.1 也一样，改不了 —— 那是第三方库。
+  `cap sync` 生成的 `capacitor-cordova-android-plugins` 里也有一份同样的写法。
+  CI 的 gradle 命令带了 `--warning-mode all`，警告明细会直接打出来，
+  等 Capacitor 自己改过来，这条就没了。
 
 ## 更新
 
