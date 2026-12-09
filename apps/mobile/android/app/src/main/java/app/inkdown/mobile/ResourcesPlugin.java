@@ -1,4 +1,4 @@
-package app.inkmath.mobile;
+package app.inkdown.mobile;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;

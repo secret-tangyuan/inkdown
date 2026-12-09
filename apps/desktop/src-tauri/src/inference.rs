@@ -232,7 +232,7 @@ fn log_dir(app: &AppHandle) -> Option<PathBuf> {
         .or_else(|| {
             std::env::var("LOCALAPPDATA")
                 .ok()
-                .map(|d| PathBuf::from(d).join("app.inkmath.desktop").join("logs").join("inference"))
+                .map(|d| PathBuf::from(d).join("app.inkdown.desktop").join("logs").join("inference"))
         })?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)

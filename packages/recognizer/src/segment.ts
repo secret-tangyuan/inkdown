@@ -1,4 +1,4 @@
-import { pointsBox, type Box, type Point, type Stroke } from '@inkmath/ink';
+import { pointsBox, type Box, type Point, type Stroke } from '@inkdown/ink';
 
 /**
  * 符号切分与分行。

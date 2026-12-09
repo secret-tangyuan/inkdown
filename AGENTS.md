@@ -41,7 +41,7 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
 
 只有读多个文件才看得出来的事实：
 
-- **包之间没有构建步骤**：`@inkmath/core|ink|recognizer` 的 `main` 直接指向 `src/index.ts`，
+- **包之间没有构建步骤**：`@inkdown/core|ink|recognizer` 的 `main` 直接指向 `src/index.ts`，
   Vite（`apps/web/vite.config.ts`）与 tsconfig 用别名指到源码。改包立即生效，不用先 build。
 - **依赖方向**：`core` 零 DOM、零依赖；`recognizer` 依赖 `ink`（类型与 `referenceHeight`）
   和 `core`（只拿 `lex` / `parse` 做语法合法性检查）；`apps/web` 依赖三者。
@@ -139,9 +139,9 @@ npm run typecheck  # 各工作区的 tsc --noEmit
 只跑一部分：
 
 ```bash
-npm test --workspace @inkmath/core                         # 一个包
-npm test --workspace @inkmath/core -- test/core.test.ts    # 一个文件
-npm test --workspace @inkmath/core -- -t "用例名"           # 一个用例
+npm test --workspace @inkdown/core                         # 一个包
+npm test --workspace @inkdown/core -- test/core.test.ts    # 一个文件
+npm test --workspace @inkdown/core -- -t "用例名"           # 一个用例
 cd apps/web && npx playwright test                         # E2E：phone 与 desktop 两个 project
 cd apps/web && npx playwright test e2e/app.spec.ts --project=phone
 PORT=5199 npx playwright test                              # 5173 已被占用（如主检出起着 dev）时换端口
@@ -155,8 +155,8 @@ E2E 的 `reuseExistingServer` 会直接复用端口上已有的服务器：在 w
 
 ```bash
 tools\prepare-inference-resources.ps1            # 摆好推理服务的运行库与权重（约 670 MB）
-npm run build --workspace @inkmath/desktop       # tauri build
-npm run sync  --workspace @inkmath/mobile        # 先构建 Web 再 cap sync
+npm run build --workspace @inkdown/desktop       # tauri build
+npm run sync  --workspace @inkdown/mobile        # 先构建 Web 再 cap sync
 tools\prepare-mobile-inference.ps1               # 摆安卓版的运行库与权重（约 660 MB）
 ```
 
@@ -348,7 +348,7 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   产品还没装过，Windows Installer 就把整件事当成卸载（REMOVE=ALL）——
   安装"成功"了（返回码 0），可是一个文件也没装上，日志里每个组件都是 `Action: Null`。
 - **`WordFind` 数不准长列表**：24 条、两千多字符的清单用 `E#` 只数出 11 条，第 11 条还被截断，
-  结果只跳过前 10 个资源。清单改成按序号逐条 `!define`（`INKMATH_RESOURCE_HASH_0` …），
+  结果只跳过前 10 个资源。清单改成按序号逐条 `!define`（`INKDOWN_RESOURCE_HASH_0` …），
   模板用 `{{@index}}` 对应。
 - **`certutil -hashfile` 的首行是本地化的**：中文系统输出"SHA256 的 … 哈希:"，
   按文字找哈希行会失效，只能按形状找——唯一长度正好 64 的那一行（行尾的 `\r` 要先去掉）。
@@ -375,7 +375,7 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 | 不开机自启 | 不写注册表、Run 键、计划任务 |
 | 端口不写死 | 向系统要空闲端口（绑 `127.0.0.1:0`），被占就换下一个重试 |
 | 退出必回收 | 正常退出时 kill 并 wait；异常退出由 Windows Job Object 兜底 |
-| 日志落盘 | `--log-file` 加上自己接管 stdout/stderr，写到 `%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\` |
+| 日志落盘 | `--log-file` 加上自己接管 stdout/stderr，写到 `%LOCALAPPDATA%\app.inkdown.desktop\logs\inference\` |
 
 **权重不入库**（约 670 MB）。构建前先跑 `tools/prepare-inference-resources.ps1`
 把运行库与权重摆到 `apps/desktop/src-tauri/resources/inference/`。
@@ -405,12 +405,12 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 `apps/web/src/host.ts` 按宿主分发，界面只认 `inferenceStart` / `inferenceStatus`。
 
 **NSIS 安装包用自定义模板** `src-tauri/nsis/installer.nsi`：从 Tauri CLI 内置的默认模板改来，
-只有 `>>> inkmath` / `<<< inkmath` 标记之间的区块与默认模板不同，模板保持纯 ASCII。
+只有 `>>> inkdown` / `<<< inkdown` 标记之间的区块与默认模板不同，模板保持纯 ASCII。
 它让安装时逐个校验已安装资源的 SHA-256，与本次打包的源文件一致就跳过解压，
 不一致或缺失才解压；校验不了（清单里没有这个文件、`certutil` 不可用或失败）一律解压，
-不会装错文件。期望哈希由 `npm run bundle:prepare --workspace @inkmath/desktop`
+不会装错文件。期望哈希由 `npm run bundle:prepare --workspace @inkdown/desktop`
 在打包前生成（`tauri build` 的 `beforeBundleCommand`），按资源序号逐条 `!define` 写到
-`src-tauri/target/inkmath-resource-hashes.nsh`，模板用 `{{@index}}` 取对应条目。
+`src-tauri/target/inkdown-resource-hashes.nsh`，模板用 `{{@index}}` 取对应条目。
 模板同时把压缩方式从固实改成逐文件，否则跳过也省不下时间（见「踩过的坑」）。
 实测 615 MB 安装包：首次安装 38 秒，模型没变时再装 5.6 秒且一个资源都不重写，
 把已安装的模型改坏一个字节后只重解压这一个文件。
@@ -495,10 +495,10 @@ git push origin master --tags
 
 | 产物 | 命令 | 体积 | 模型从哪来 |
 | --- | --- | --- | --- |
-| 桌面小包（NSIS） | `npm run build:small --workspace @inkmath/desktop` | 约 12 MB | 第一次使用时下载 |
-| 桌面小包（MSI） | `npm run build:msi:small --workspace @inkmath/desktop` | 约 12 MB | 第一次使用时下载 |
-| 桌面完整包（NSIS） | `npm run build --workspace @inkmath/desktop` | 约 620 MB | 随包安装 |
-| 桌面完整包（MSI） | `npm run build:msi --workspace @inkmath/desktop` | 约 620 MB | 随包安装 |
+| 桌面小包（NSIS） | `npm run build:small --workspace @inkdown/desktop` | 约 12 MB | 第一次使用时下载 |
+| 桌面小包（MSI） | `npm run build:msi:small --workspace @inkdown/desktop` | 约 12 MB | 第一次使用时下载 |
+| 桌面完整包（NSIS） | `npm run build --workspace @inkdown/desktop` | 约 620 MB | 随包安装 |
+| 桌面完整包（MSI） | `npm run build:msi --workspace @inkdown/desktop` | 约 620 MB | 随包安装 |
 | 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleDebug` | 约 62 MB | 第一次使用时下载 |
 | 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleDebug` | 约 626 MB | 随包安装 |
 
@@ -609,7 +609,7 @@ MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文�
 
 ## 提交
 
-一次需求一个提交，提交信息格式：`[inkmath] <行为描述>`。
+一次需求一个提交，提交信息格式：`[inkdown] <行为描述>`。
 
 **提交记录里不许有 AI 工具的署名。** 提交信息不写 "Generated with ..."，
 不加 `Co-Authored-By` 尾注，作者与提交者的名字、邮箱也不该是工具的

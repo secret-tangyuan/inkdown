@@ -1,4 +1,4 @@
-package app.inkmath.mobile;
+package app.inkdown.mobile;
 
 import android.os.Bundle;
 

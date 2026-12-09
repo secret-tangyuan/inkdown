@@ -1,4 +1,4 @@
-// InkMath 桌面壳。
+// InkDown 桌面壳。
 //
 // 前端与 Web 版共用同一份构建产物，装配逻辑全部放在 packages 里。
 // 这里只负责创建窗口、打包配置与本地推理服务的托管。
@@ -31,12 +31,12 @@ fn main() {
             update::open_url,
         ])
         .build(tauri::generate_context!())
-        .expect("创建 InkMath 桌面端失败");
+        .expect("创建 InkDown 桌面端失败");
 
     // 资源目录要 AppHandle 才算得出来（应用本地数据目录），建好之后再挂上
     let handle = app.handle().clone();
     let dir = resources::Resources::dir(&handle)
-        .unwrap_or_else(|| std::env::temp_dir().join("inkmath-resources"));
+        .unwrap_or_else(|| std::env::temp_dir().join("inkdown-resources"));
     // 完整安装包里已经带着推理资源（小包没有），记下来：
     // 那种用户不用下载，界面也不该说"还没下载"
     let packaged = handle

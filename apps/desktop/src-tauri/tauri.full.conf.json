@@ -6,6 +6,6 @@
     }
   },
   "build": {
-    "beforeBundleCommand": "npm run bundle:prepare:full --workspace @inkmath/desktop"
+    "beforeBundleCommand": "npm run bundle:prepare:full --workspace @inkdown/desktop"
   }
 }

@@ -5,7 +5,7 @@
  * 或者删掉它。修改按"这一行的笔画集合"记：同一批笔迹再识别一次，
  * 修改照样套回去；笔迹变了，修改自然作废。
  */
-import type { Box } from '@inkmath/ink';
+import type { Box } from '@inkdown/ink';
 
 /**
  * 修改后的一个符号。

@@ -2,13 +2,13 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "墨落笔",
   "version": "0.0.0-1",
-  "identifier": "app.inkmath.desktop",
+  "identifier": "app.inkdown.desktop",
   "build": {
     "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm run dev --workspace @inkmath/web",
-    "beforeBuildCommand": "npm run build --workspace @inkmath/web",
-    "beforeBundleCommand": "npm run bundle:prepare --workspace @inkmath/desktop"
+    "beforeDevCommand": "npm run dev --workspace @inkdown/web",
+    "beforeBuildCommand": "npm run build --workspace @inkdown/web",
+    "beforeBundleCommand": "npm run bundle:prepare --workspace @inkdown/desktop"
   },
   "app": {
     "windows": [

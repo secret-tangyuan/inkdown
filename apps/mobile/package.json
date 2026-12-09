@@ -1,10 +1,10 @@
 {
-  "name": "@inkmath/mobile",
+  "name": "@inkdown/mobile",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "sync": "npm run build --workspace @inkmath/web && cap sync",
+    "sync": "npm run build --workspace @inkdown/web && cap sync",
     "android": "npm run sync && cap open android",
     "ios": "npm run sync && cap open ios"
   },

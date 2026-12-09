@@ -30,10 +30,10 @@
 
 | 平台 | 产物 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| Windows x64 | `InkMath-small-setup.exe` | 约 12 MB | 只有应用本体；模型第一次使用时下载 |
-| Windows x64 | `InkMath-small.msi` | 约 12 MB | 同上，MSI 版 |
-| Windows x64 | `InkMath-full-setup.exe` | 约 620 MB | 内置本地推理服务与模型权重，装完即离线 |
-| Windows x64 | `InkMath-full.msi` | 约 620 MB | 同上，MSI 版 |
+| Windows x64 | `InkDown-small-setup.exe` | 约 12 MB | 只有应用本体；模型第一次使用时下载 |
+| Windows x64 | `InkDown-small.msi` | 约 12 MB | 同上，MSI 版 |
+| Windows x64 | `InkDown-full-setup.exe` | 约 620 MB | 内置本地推理服务与模型权重，装完即离线 |
+| Windows x64 | `InkDown-full.msi` | 约 620 MB | 同上，MSI 版 |
 | Android arm64 | `app-small.apk` | 约 62 MB | 同上，权重靠下载 |
 | Android arm64 | `app-debug.apk` | 约 626 MB | 同上，权重内置 |
 
@@ -77,7 +77,7 @@ flowchart LR
 不弹窗口、不写开机自启、端口由系统分配（占用就换一个）、退出时确保回收。
 小包的权重是从网络取的，取完落在应用私有目录里；完整包的权重随包装好。
 
-- 桌面端日志：`%LOCALAPPDATA%\app.inkmath.desktop\logs\inference\`
+- 桌面端日志：`%LOCALAPPDATA%\app.inkdown.desktop\logs\inference\`
 - 安卓端日志：应用私有目录的 `files/logs/inference/`
 - 设备上没装模型时，小模型在设置里标成不可选，端侧符号模型照常可用。
 
@@ -131,8 +131,8 @@ npm run dev            # 浏览器打开 http://localhost:5173
 npm test              # 各工作区的 vitest
 npm run typecheck     # 各工作区的 tsc --noEmit
 npm run build         # Web
-npm run build --workspace @inkmath/desktop   # 桌面（Tauri）
-npm run sync  --workspace @inkmath/mobile    # 移动（Capacitor）
+npm run build --workspace @inkdown/desktop   # 桌面（Tauri）
+npm run sync  --workspace @inkdown/mobile    # 移动（Capacitor）
 cd apps/web && npx playwright test            # E2E
 ```
 
@@ -146,7 +146,7 @@ tools\prepare-mobile-inference.ps1      # 移动端：安卓运行库与权重�
 只想打小包（权重靠下载）时：
 
 ```bash
-npm run build:small --workspace @inkmath/desktop   # 桌面小包，不带模型
+npm run build:small --workspace @inkdown/desktop   # 桌面小包，不带模型
 tools\prepare-mobile-inference.ps1 -SkipWeights    # 安卓只摆运行库
 ```
 

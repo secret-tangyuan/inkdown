@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "app.inkmath.mobile"
+    namespace "app.inkdown.mobile"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.inkmath.mobile"
+        applicationId "app.inkdown.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 2
         versionName "0.0.0-1"

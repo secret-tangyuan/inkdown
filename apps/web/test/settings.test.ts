@@ -52,25 +52,25 @@ describe('设置读写', () => {
 
   it('存档损坏时退回默认值', () => {
     reset();
-    localStorage.setItem('inkmath.settings.v1', '{ 不是 json');
+    localStorage.setItem('inkdown.settings.v1', '{ 不是 json');
     expect(loadSettings().pinned).toEqual([...DEFAULT_PINNED]);
   });
 
   it('不认识的块会被丢掉', () => {
     reset();
-    localStorage.setItem('inkmath.settings.v1', JSON.stringify({ pinned: ['pen', 'nope'] }));
+    localStorage.setItem('inkdown.settings.v1', JSON.stringify({ pinned: ['pen', 'nope'] }));
     expect(loadSettings().pinned).toEqual(['pen']);
   });
 
   it('旧版本的粗细档位换算成比例', () => {
     reset();
-    localStorage.setItem('inkmath.settings.v1', JSON.stringify({ penWeight: 'bold' }));
+    localStorage.setItem('inkdown.settings.v1', JSON.stringify({ penWeight: 'bold' }));
     expect(loadSettings().penRatio).toBeCloseTo(0.085, 4);
   });
 
   it('旧版本工具条换算成置顶块', () => {
     reset();
-    localStorage.setItem('inkmath.settings.v1', JSON.stringify({ dock: ['pen', 'eraser'] }));
+    localStorage.setItem('inkdown.settings.v1', JSON.stringify({ dock: ['pen', 'eraser'] }));
     expect(loadSettings().pinned).toEqual(['pen', 'eraser']);
   });
 });
@@ -99,7 +99,7 @@ describe('使用统计', () => {
 
   it('坏数据当没有', () => {
     reset();
-    localStorage.setItem('inkmath.usage.v1', 'x');
+    localStorage.setItem('inkdown.usage.v1', 'x');
     expect(loadUsage()).toEqual({});
   });
 });

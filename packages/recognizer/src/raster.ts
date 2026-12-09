@@ -1,4 +1,4 @@
-import type { Point } from '@inkmath/ink';
+import type { Point } from '@inkdown/ink';
 
 export interface RasterOptions {
   size?: number;

@@ -9,7 +9,7 @@
       "notes": "这次改了什么",
       "publishedAt": "2026-12-08",
       "downloads": [
-        { "label": "Windows 小包", "url": "https://…/InkMath-small-setup.exe",
+        { "label": "Windows 小包", "url": "https://…/InkDown-small-setup.exe",
           "size": 5898070, "sha256": "…" }
       ]
     }
@@ -38,10 +38,10 @@ from pathlib import Path
 
 # 产物名与给人看的名字。文件在 --dist 底下；CI 里会把产物改成这些名字。
 ARTIFACTS = [
-    ("Windows 小包（NSIS）", "InkMath-small-setup.exe"),
-    ("Windows 完整包（NSIS）", "InkMath-full-setup.exe"),
-    ("Windows 小包（MSI）", "InkMath-small.msi"),
-    ("Windows 完整包（MSI）", "InkMath-full.msi"),
+    ("Windows 小包（NSIS）", "InkDown-small-setup.exe"),
+    ("Windows 完整包（NSIS）", "InkDown-full-setup.exe"),
+    ("Windows 小包（MSI）", "InkDown-small.msi"),
+    ("Windows 完整包（MSI）", "InkDown-full.msi"),
     ("Android 小包", "app-small.apk"),
     ("Android 完整包", "app-debug.apk"),
 ]

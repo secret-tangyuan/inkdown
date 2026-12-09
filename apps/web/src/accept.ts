@@ -1,5 +1,5 @@
-import { lex, parse } from '@inkmath/core';
-import { createCascadeRecognizer, type RecognizedLine, type Recognizer } from '@inkmath/recognizer';
+import { lex, parse } from '@inkdown/core';
+import { createCascadeRecognizer, type RecognizedLine, type Recognizer } from '@inkdown/recognizer';
 
 /** 一串符号文本能不能解析成算式。 */
 export function isParsable(texts: readonly string[]): boolean {

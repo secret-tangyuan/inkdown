@@ -148,7 +148,7 @@
 ## 6. 目录结构
 
 ```
-inkmath/
+inkdown/
 ├─ packages/
 │  ├─ core/          # 解析 + 求值，纯 TS 无依赖
 │  ├─ ink/           # 指针事件采集、笔画模型、防掌托

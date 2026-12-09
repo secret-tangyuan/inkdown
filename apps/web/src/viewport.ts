@@ -4,7 +4,7 @@
  * 笔迹存的是世界坐标，画布只是世界的一扇窗：
  * 屏幕坐标 = 世界坐标 + 视口平移量。拖动工具改的就是这个平移量。
  */
-import type { Box } from '@inkmath/ink';
+import type { Box } from '@inkdown/ink';
 
 export interface Viewport {
   x: number;

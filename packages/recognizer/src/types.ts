@@ -1,5 +1,5 @@
-import type { Stroke } from '@inkmath/ink';
-import type { Box } from '@inkmath/ink';
+import type { Stroke } from '@inkdown/ink';
+import type { Box } from '@inkdown/ink';
 
 export interface RecognizedToken {
   text: string;

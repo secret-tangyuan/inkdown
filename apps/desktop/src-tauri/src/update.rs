@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn 哈希对得上才装() {
         use sha2::{Digest, Sha256};
-        let path = std::env::temp_dir().join("inkmath-update-hash-test.bin");
+        let path = std::env::temp_dir().join("inkdown-update-hash-test.bin");
         fs::write(&path, b"hello").unwrap();
         let mut hasher = Sha256::new();
         hasher.update(b"hello");

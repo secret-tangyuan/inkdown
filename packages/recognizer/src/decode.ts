@@ -1,5 +1,5 @@
-import type { Stroke } from '@inkmath/ink';
-import { pointsBox, type Box } from '@inkmath/ink';
+import type { Stroke } from '@inkdown/ink';
+import { pointsBox, type Box } from '@inkdown/ink';
 
 /**
  * 分类器辅助的切分修正。

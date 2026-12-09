@@ -9,7 +9,7 @@ const repoRoot = r('../../');
 /** 把识别模型与推理运行时拷进 public，开发与构建共用一套静态资源路径。 */
 function copyAssets(): Plugin {
   return {
-    name: 'inkmath-copy-assets',
+    name: 'inkdown-copy-assets',
     buildStart() {
       const publicDir = r('./public');
 
@@ -50,9 +50,9 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@inkmath/core': r('../../packages/core/src/index.ts'),
-      '@inkmath/ink': r('../../packages/ink/src/index.ts'),
-      '@inkmath/recognizer': r('../../packages/recognizer/src/index.ts'),
+      '@inkdown/core': r('../../packages/core/src/index.ts'),
+      '@inkdown/ink': r('../../packages/ink/src/index.ts'),
+      '@inkdown/recognizer': r('../../packages/recognizer/src/index.ts'),
     },
   },
   build: { target: 'es2022' },

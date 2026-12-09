@@ -4,7 +4,7 @@
  * 逐字符匹配不反映实际用途——用户要的是"算出来的对不对"，
  * 识别成 86 还是 8 6，只要值相同就是对的。
  */
-import { evaluate, lex, parse } from '@inkmath/core';
+import { evaluate, lex, parse } from '@inkdown/core';
 
 export interface SemanticScore {
   total: number;

@@ -146,7 +146,7 @@ impl Resources {
             .path()
             .app_local_data_dir()
             .ok()
-            .or_else(|| std::env::var("LOCALAPPDATA").ok().map(|d| PathBuf::from(d).join("app.inkmath.desktop")))?;
+            .or_else(|| std::env::var("LOCALAPPDATA").ok().map(|d| PathBuf::from(d).join("app.inkdown.desktop")))?;
         Some(base.join("resources"))
     }
 
@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn 完整包里的文件算已经在了() {
-        let dir = std::env::temp_dir().join("inkmath-resources-test-packaged");
+        let dir = std::env::temp_dir().join("inkdown-resources-test-packaged");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("llama-server.exe"), b"x").unwrap();
@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn 下好了的文件算在了_解压过压缩包也算() {
-        let dir = std::env::temp_dir().join("inkmath-resources-test-download");
+        let dir = std::env::temp_dir().join("inkdown-resources-test-download");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -647,11 +647,11 @@ mod tests {
 
     #[test]
     fn 清单与文件都下得下来_校验过sha256() {
-        let dir = std::env::temp_dir().join("inkmath-resources-test-download2");
+        let dir = std::env::temp_dir().join("inkdown-resources-test-download2");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        let payload = b"hello inkmath".to_vec();
+        let payload = b"hello inkdown".to_vec();
         let digest = {
             let mut h = Sha256::new();
             h.update(&payload);
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn 断点续传_下半截接着下() {
-        let dir = std::env::temp_dir().join("inkmath-resources-test-resume");
+        let dir = std::env::temp_dir().join("inkdown-resources-test-resume");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -717,7 +717,7 @@ mod tests {
 
     #[test]
     fn 压缩包下完就地解开_压缩包删掉留标记() {
-        let dir = std::env::temp_dir().join("inkmath-resources-test-unzip");
+        let dir = std::env::temp_dir().join("inkdown-resources-test-unzip");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn 校验不过的文件不算数() {
-        let dir = std::env::temp_dir().join("inkmath-resources-test-badhash");
+        let dir = std::env::temp_dir().join("inkdown-resources-test-badhash");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 

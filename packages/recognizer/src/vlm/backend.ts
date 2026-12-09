@@ -1,4 +1,4 @@
-import { referenceHeight, type Stroke } from '@inkmath/ink';
+import { referenceHeight, type Stroke } from '@inkdown/ink';
 import { groupStrokesByRows } from '../segment.js';
 import { LATEX_SYMBOLS } from '../symbols.js';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';

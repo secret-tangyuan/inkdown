@@ -1,8 +1,8 @@
-; >>> inkmath: custom template
+; >>> inkdown: custom template
 ; Derived from the default NSIS template that ships inside the Tauri CLI.
-; Only the blocks between ">>> inkmath" and "<<< inkmath" differ from it;
+; Only the blocks between ">>> inkdown" and "<<< inkdown" differ from it;
 ; apps/desktop/scripts/prepare-bundle.mjs checks that on every build.
-; <<< inkmath
+; <<< inkdown
 Target {{installer_target}}
 Unicode {{unicode}}
 ManifestDPIAware true
@@ -16,13 +16,13 @@ ManifestDPIAwareness PerMonitorV2
   SetCompress off
 !else
   ; Set the compression algorithm. We default to LZMA.
-  ; >>> inkmath: one stream per file instead of one solid stream
+  ; >>> inkdown: one stream per file instead of one solid stream
   ; In a solid stream the installer has to decompress everything before the
   ; uninstaller even when it skips a file (see the resource loop below), which
   ; costs more than extracting it. The model weights are incompressible anyway,
   ; so this barely changes the installer size.
   SetCompressor "{{compression}}"
-  ; <<< inkmath
+  ; <<< inkdown
 !endif
 
 ; Keep above !include to stay ahead of any plugin command
@@ -55,16 +55,16 @@ ${StrLoc}
 {{#if tauri_dir}}
 !define TAURIDIR "{{tauri_dir}}"
 {{/if}}
-; >>> inkmath: build-time manifest of resource SHA-256 hashes
+; >>> inkdown: build-time manifest of resource SHA-256 hashes
 
 {{#if tauri_dir}}
-!include /NONFATAL "${TAURIDIR}\target\inkmath-resource-hashes.nsh"
+!include /NONFATAL "${TAURIDIR}\target\inkdown-resource-hashes.nsh"
 {{/if}}
-!ifndef INKMATH_RESOURCE_HASHES
-  !warning "inkmath: resource hash manifest not found, every resource will be extracted"
+!ifndef INKDOWN_RESOURCE_HASHES
+  !warning "inkdown: resource hash manifest not found, every resource will be extracted"
 !endif
 
-; <<< inkmath
+; <<< inkdown
 
 {{#if installer_hooks}}
 !include "{{installer_hooks}}"
@@ -411,9 +411,9 @@ FunctionEnd
 ; Sections run in the order they are declared,
 ; so this has to stay above `Section Install`
 !include "webview2.nsh"
-; >>> inkmath: skip resources that are already installed with the same content
+; >>> inkdown: skip resources that are already installed with the same content
 ; ASCII only: do not put non-ASCII text in this file.
-!ifdef INKMATH_RESOURCE_HASHES
+!ifdef INKDOWN_RESOURCE_HASHES
 
 ; Computes the SHA-256 of an already installed file.
 ;   in : $R1  full path of the installed file
@@ -458,7 +458,7 @@ FunctionEnd
 ; uncertain (the manifest entry is for another file, certutil is missing or
 ; fails, the hashes differ) extracts the file, which is what the stock template
 ; always does.
-!macro INKMATH_FILE_IF_CHANGED SOURCE TARGET EXPECTED_TARGET EXPECTED_HASH
+!macro INKDOWN_FILE_IF_CHANGED SOURCE TARGET EXPECTED_TARGET EXPECTED_HASH
   Push $0
   Push $1
   Push $R0
@@ -477,7 +477,7 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
   ${If} $0 == "skip"
-    DetailPrint "inkmath: unchanged, skipping ${TARGET}"
+    DetailPrint "inkdown: unchanged, skipping ${TARGET}"
   ${Else}
     File /a "/oname=${TARGET}" "${SOURCE}"
   ${EndIf}
@@ -491,7 +491,7 @@ FunctionEnd
 
 !endif
 
-; <<< inkmath
+; <<< inkdown
 
 ; Size of the installation in KB and the amount of files and directories
 ; it contains, only the size is used but `${GetSize}` needs all three
@@ -515,15 +515,15 @@ Section Install
   {{#each resources_dirs}}
     CreateDirectory "$INSTDIR\\{{this}}"
   {{/each}}
-; >>> inkmath: extract a resource only when the installed copy differs
+; >>> inkdown: extract a resource only when the installed copy differs
   {{#each resources}}
-    !ifndef INKMATH_RESOURCE_HASH_{{@index}}
+    !ifndef INKDOWN_RESOURCE_HASH_{{@index}}
       File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
     !else
-      !insertmacro INKMATH_FILE_IF_CHANGED "{{no-escape @key}}" "{{this.[1]}}" "${INKMATH_RESOURCE_TARGET_{{@index}}}" "${INKMATH_RESOURCE_HASH_{{@index}}}"
+      !insertmacro INKDOWN_FILE_IF_CHANGED "{{no-escape @key}}" "{{this.[1]}}" "${INKDOWN_RESOURCE_TARGET_{{@index}}}" "${INKDOWN_RESOURCE_HASH_{{@index}}}"
     !endif
   {{/each}}
-  ; <<< inkmath
+  ; <<< inkdown
 
   ; Copy external binaries
   {{#each binaries}}

@@ -2,13 +2,13 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@inkmath/core": [
+      "@inkdown/core": [
         "../../packages/core/src/index.ts"
       ],
-      "@inkmath/ink": [
+      "@inkdown/ink": [
         "../../packages/ink/src/index.ts"
       ],
-      "@inkmath/recognizer": [
+      "@inkdown/recognizer": [
         "../../packages/recognizer/src/index.ts"
       ]
     },

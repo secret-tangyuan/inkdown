@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { groupStrokesByRows, groupStrokesByX } from '../src/index.js';
-import type { Stroke } from '@inkmath/ink';
+import type { Stroke } from '@inkdown/ink';
 
 const stroke = (id: string, x0: number, y0: number, x1: number, y1: number): Stroke => ({
   id,

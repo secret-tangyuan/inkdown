@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isAcceptableResult, isParsable } from '../src/accept';
-import type { RecognizedLine } from '@inkmath/recognizer';
+import type { RecognizedLine } from '@inkdown/recognizer';
 
 const line = (texts: string[]): RecognizedLine => ({
   id: 'row-0',

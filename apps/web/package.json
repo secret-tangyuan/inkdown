@@ -1,5 +1,5 @@
 {
-  "name": "@inkmath/web",
+  "name": "@inkdown/web",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -12,9 +12,9 @@
   },
   "dependencies": {
     "@capacitor/core": "^9.1.0",
-    "@inkmath/core": "*",
-    "@inkmath/ink": "*",
-    "@inkmath/recognizer": "*",
+    "@inkdown/core": "*",
+    "@inkdown/ink": "*",
+    "@inkdown/recognizer": "*",
     "@tabler/icons": "^3.55.0"
   },
   "devDependencies": {

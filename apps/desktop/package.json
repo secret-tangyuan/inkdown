@@ -1,5 +1,5 @@
 {
-  "name": "@inkmath/desktop",
+  "name": "@inkdown/desktop",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -17,7 +17,7 @@
     "icons": "tauri icon ../web/public/icons/icon-512.png"
   },
   "dependencies": {
-    "@inkmath/web": "*",
+    "@inkdown/web": "*",
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {

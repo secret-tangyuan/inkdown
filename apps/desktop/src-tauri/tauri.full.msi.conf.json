@@ -8,12 +8,12 @@
           "wix/resources.wxs"
         ],
         "componentGroupRefs": [
-          "InkMathResources"
+          "InkDownResources"
         ]
       }
     }
   },
   "build": {
-    "beforeBundleCommand": "npm run bundle:prepare:full:msi --workspace @inkmath/desktop"
+    "beforeBundleCommand": "npm run bundle:prepare:full:msi --workspace @inkdown/desktop"
   }
 }

@@ -97,7 +97,7 @@ jobs:
 
       # 小包在前面：它不打包资源，先构建省得占着磁盘
       - name: 构建桌面小包
-        run: npm run build:small --workspace @inkmath/desktop
+        run: npm run build:small --workspace @inkdown/desktop
 
       - name: 桌面小包的体积得小
         shell: pwsh
@@ -122,7 +122,7 @@ jobs:
 
       # MSI 也正式支持：资源按哈希比对，没变的文件不重写
       - name: 构建桌面小包（MSI）
-        run: npm run build:msi:small --workspace @inkmath/desktop
+        run: npm run build:msi:small --workspace @inkdown/desktop
 
       - name: MSI 小包换个名字
         shell: pwsh
@@ -138,7 +138,7 @@ jobs:
           if-no-files-found: error
 
       - name: 构建桌面完整包
-        run: npm run build --workspace @inkmath/desktop
+        run: npm run build --workspace @inkdown/desktop
 
       - name: 完整包换个名字
         shell: pwsh
@@ -155,7 +155,7 @@ jobs:
           if-no-files-found: error
 
       - name: 构建桌面完整包（MSI）
-        run: npm run build:msi --workspace @inkmath/desktop
+        run: npm run build:msi --workspace @inkdown/desktop
 
       - name: 完整包 MSI 换个名字
         shell: pwsh
@@ -272,7 +272,7 @@ jobs:
 
       - name: 构建 APK（小包）
         run: |
-          npm run sync --workspace @inkmath/mobile
+          npm run sync --workspace @inkdown/mobile
           cd apps/mobile/android
           chmod +x gradlew
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"

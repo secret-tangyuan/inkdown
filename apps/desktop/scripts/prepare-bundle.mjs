@@ -3,7 +3,7 @@
 //  1. 核对 nsis/installer.nsi 与当前 Tauri CLI 内置的默认模板是否仍然对得上。
 //     自定义模板是从默认模板改出来的，升级 Tauri 后默认模板会变，
 //     这时要把改动重新套到新模板上，否则装出来的安装包不可控。
-//  2. 生成资源哈希清单 target/inkmath-resource-hashes.nsh。安装包据此判断
+//  2. 生成资源哈希清单 target/inkdown-resource-hashes.nsh。安装包据此判断
 //     已安装的资源是否与本次打包的源文件一致，一致就跳过解压。
 //  3. 打 MSI 时（--msi）再生成 wix/resources.wxs：每个资源带 util:Hash，
 //     Windows Installer 按哈希比对，没变的不重写。
@@ -23,11 +23,11 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const tauriDir = resolve(here, '..', 'src-tauri');
 const templatePath = join(tauriDir, 'nsis', 'installer.nsi');
-const manifestPath = join(tauriDir, 'target', 'inkmath-resource-hashes.nsh');
+const manifestPath = join(tauriDir, 'target', 'inkdown-resource-hashes.nsh');
 const wixFragmentPath = join(tauriDir, 'wix', 'resources.wxs');
 
 // 清单里"有清单"的标记：资源个数。模板靠它决定用不用哈希校验
-const MANIFEST_COUNT = 'INKMATH_RESOURCE_HASHES';
+const MANIFEST_COUNT = 'INKDOWN_RESOURCE_HASHES';
 
 // 默认模板以明文嵌在 CLI 的平台包里，从这两个标记之间取出来
 const TEMPLATE_START = 'Target {{installer_target}}';
@@ -59,9 +59,9 @@ function defaultTemplate() {
   return bytes.subarray(start, end + TEMPLATE_END.length).toString('utf8');
 }
 
-const REGION_BEGIN = /^\s*;\s*>>>\s*inkmath\b/;
-const REGION_END = /^\s*;\s*<<<\s*inkmath\b/;
-// 默认模板里被 inkmath 区块替换掉的片段
+const REGION_BEGIN = /^\s*;\s*>>>\s*inkdown\b/;
+const REGION_END = /^\s*;\s*<<<\s*inkdown\b/;
+// 默认模板里被 inkdown 区块替换掉的片段
 const REPLACED_BLOCKS = [
   // 压缩方式：固实改成逐文件压缩
   ['  SetCompressor /SOLID "{{compression}}"'],
@@ -79,7 +79,7 @@ function toLines(text) {
   return lines;
 }
 
-/** 自定义模板去掉 inkmath 区块后，必须与默认模板去掉被替换的片段后逐行相同。 */
+/** 自定义模板去掉 inkdown 区块后，必须与默认模板去掉被替换的片段后逐行相同。 */
 function checkTemplate() {
   const stock = toLines(defaultTemplate());
   const customText = readFileSync(templatePath, 'utf8');
@@ -102,16 +102,16 @@ function checkTemplate() {
   let open = -1;
   custom.forEach((line, i) => {
     if (REGION_BEGIN.test(line)) {
-      if (open >= 0) throw new Error(`${templatePath} 第 ${i + 1} 行：inkmath 区块没有闭合就开始了下一个`);
+      if (open >= 0) throw new Error(`${templatePath} 第 ${i + 1} 行：inkdown 区块没有闭合就开始了下一个`);
       open = i;
     } else if (REGION_END.test(line)) {
-      if (open < 0) throw new Error(`${templatePath} 第 ${i + 1} 行：多余的 inkmath 区块结束标记`);
+      if (open < 0) throw new Error(`${templatePath} 第 ${i + 1} 行：多余的 inkdown 区块结束标记`);
       open = -1;
     } else if (open < 0) {
       actual.push(line);
     }
   });
-  if (open >= 0) throw new Error(`${templatePath} 第 ${open + 1} 行：inkmath 区块没有结束标记`);
+  if (open >= 0) throw new Error(`${templatePath} 第 ${open + 1} 行：inkdown 区块没有结束标记`);
 
   // 行数不同而公共部分逐行相同：差异就是多出来的那一行
   let diff = expected.findIndex((line, i) => line !== actual[i]);
@@ -124,7 +124,7 @@ function checkTemplate() {
         `  默认模板：${show(expected, diff)}`,
         `  自定义模板：${show(actual, diff)}`,
         '升级过 Tauri 的话，用 `node scripts/prepare-bundle.mjs --dump-default` 导出新模板，',
-        '把 inkmath 标记的区块重新套上去。',
+        '把 inkdown 标记的区块重新套上去。',
       ].join('\n'),
     );
   }
@@ -194,7 +194,7 @@ function configPath() {
  * 目标路径走，不能跟着构建次数走。
  */
 function stableGuid(target) {
-  const hash = createHash('sha1').update(`inkmath:${target}`).digest();
+  const hash = createHash('sha1').update(`inkdown:${target}`).digest();
   const bytes = Buffer.from(hash.subarray(0, 16));
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -240,8 +240,8 @@ function writeWixFragment(packaged, known) {
   const config = JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8'));
   // 发布者没写就取标识符的第二段 —— 与 Tauri 自己的算法一致（MSI 的 Manufacturer）
   const manufacturer =
-    config.bundle?.publisher ?? (config.identifier ?? 'app.inkmath.desktop').split('.')[1] ?? 'inkmath';
-  const regKey = `Software\\${manufacturer}\\${config.productName ?? 'inkmath'}\\Resources`;
+    config.bundle?.publisher ?? (config.identifier ?? 'app.inkdown.desktop').split('.')[1] ?? 'inkdown';
+  const regKey = `Software\\${manufacturer}\\${config.productName ?? 'inkdown'}\\Resources`;
   const dirName = targets.length > 0 ? [...dirs][0] : 'inference';
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -251,16 +251,16 @@ function writeWixFragment(packaged, known) {
     '    <DirectoryRef Id="INSTALLDIR">',
   ];
   if (targets.length > 0) {
-    lines.push(`      <Directory Id="InkMathResourcesDir" Name="${dirName}">`);
+    lines.push(`      <Directory Id="InkDownResourcesDir" Name="${dirName}">`);
     targets.forEach((target, index) => {
       const name = target.split('\\').pop();
       const source = packagedByTarget.get(target);
-      lines.push(`        <Component Id="${wiId('InkMathRes', name)}" Guid="${stableGuid(target)}" Win64="yes">`);
+      lines.push(`        <Component Id="${wiId('InkDownRes', name)}" Guid="${stableGuid(target)}" Win64="yes">`);
       if (source) {
         // File 上带 Checksum：light 打包时把文件的哈希写进 MsiFileHash 表，
         // 升级时 Windows Installer 拿它跟磁盘上的文件比，一模一样就不动这个文件 ——
         // 六百多兆的模型权重因此不用每次升级都重写一遍。
-        lines.push(`          <File Id="${wiId('InkMathFile', name)}" Source="${source}" Checksum="yes" />`);
+        lines.push(`          <File Id="${wiId('InkDownFile', name)}" Source="${source}" Checksum="yes" />`);
       }
       // KeyPath 用 HKCU 下的注册表值（装在用户目录下的组件必须这样，ICE38）。
       // 完整包与小包的 KeyPath 一样，组件才是同一个组件：
@@ -273,7 +273,7 @@ function writeWixFragment(packaged, known) {
       // 卸载时把目录带走，不然用户目录里会留个空壳（ICE64）。
       // RemoveFolder 只能放在组件里，不能直接放在目录下。
       if (index === 0) {
-        lines.push('          <RemoveFolder Id="InkMathResourcesDir" On="uninstall" />');
+        lines.push('          <RemoveFolder Id="InkDownResourcesDir" On="uninstall" />');
       }
       lines.push('        </Component>');
     });
@@ -281,10 +281,10 @@ function writeWixFragment(packaged, known) {
   }
   lines.push('    </DirectoryRef>');
   // ComponentGroup 不能放在 Directory 里，只能在片段层用 ComponentRef 指回去
-  lines.push('    <ComponentGroup Id="InkMathResources">');
+  lines.push('    <ComponentGroup Id="InkDownResources">');
   for (const target of targets) {
     const name = target.split('\\').pop();
-    lines.push(`      <ComponentRef Id="${wiId('InkMathRes', name)}" />`);
+    lines.push(`      <ComponentRef Id="${wiId('InkDownRes', name)}" />`);
   }
   lines.push('    </ComponentGroup>');
   lines.push('  </Fragment>');
@@ -309,8 +309,8 @@ async function writeManifest() {
       console.warn(`[desktop] 警告：目标路径 ${target} 不能安全地写进 NSIS 清单，安装时会无条件解压`);
       continue;
     }
-    lines.push(`!define INKMATH_RESOURCE_TARGET_${index} "${target}"`);
-    lines.push(`!define INKMATH_RESOURCE_HASH_${index} "${await sha256(file)}"`);
+    lines.push(`!define INKDOWN_RESOURCE_TARGET_${index} "${target}"`);
+    lines.push(`!define INKDOWN_RESOURCE_HASH_${index} "${await sha256(file)}"`);
     listed++;
   }
   mkdirSync(dirname(manifestPath), { recursive: true });

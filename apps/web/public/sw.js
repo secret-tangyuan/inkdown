@@ -2,7 +2,7 @@
  * 离线缓存：应用外壳、识别模型与推理运行时全部预缓存，
  * 之后完全在本地运行，不产生任何网络请求（模型权重在装好之前另行下载）。
  */
-const CACHE = 'inkmath-v2';
+const CACHE = 'inkdown-v2';
 const ASSETS = [
   '/',
   '/index.html',

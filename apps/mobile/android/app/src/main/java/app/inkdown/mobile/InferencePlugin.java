@@ -1,4 +1,4 @@
-package app.inkmath.mobile;
+package app.inkdown.mobile;
 
 import android.content.Context;
 import android.content.res.AssetManager;
@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit;
 @CapacitorPlugin(name = "Inference")
 public class InferencePlugin extends Plugin {
 
-    private static final String TAG = "InkMathInference";
+    private static final String TAG = "InkDownInference";
 
     /** assets 里权重所在目录 */
     private static final String ASSET_DIR = "llama";

@@ -4,8 +4,8 @@
  * 单独做一个页面是为了不在业务代码里留测试钩子，
  * 而且它只存在于开发服务器，生产构建不会包含。
  */
-import { groupStrokesByRows, groupStrokesByX, createRegistry } from '@inkmath/recognizer';
-import type { Stroke } from '@inkmath/ink';
+import { groupStrokesByRows, groupStrokesByX, createRegistry } from '@inkdown/recognizer';
+import type { Stroke } from '@inkdown/ink';
 
 interface Sample {
   split: string;

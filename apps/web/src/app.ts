@@ -8,10 +8,10 @@ import {
   typesetFont,
   type Box,
   type Stroke,
-} from '@inkmath/ink';
-import { evaluate, explainSteps, formatLexemes, formatNumber, normalizeLexeme, parse } from '@inkmath/core';
-import { clusterStrokesByRows, createRegistry } from '@inkmath/recognizer';
-import type { RecognizedLine, Recognizer } from '@inkmath/recognizer';
+} from '@inkdown/ink';
+import { evaluate, explainSteps, formatLexemes, formatNumber, normalizeLexeme, parse } from '@inkdown/core';
+import { clusterStrokesByRows, createRegistry } from '@inkdown/recognizer';
+import type { RecognizedLine, Recognizer } from '@inkdown/recognizer';
 import {
   BLOCKS,
   BLOCK_LABELS,

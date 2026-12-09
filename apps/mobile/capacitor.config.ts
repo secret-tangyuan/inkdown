@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'app.inkmath.mobile',
+  appId: 'app.inkdown.mobile',
   appName: '墨落笔',
   webDir: '../web/dist',
   android: {

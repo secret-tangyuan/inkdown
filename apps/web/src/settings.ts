@@ -39,8 +39,8 @@ export interface Settings {
   resourceUrl: string;
 }
 
-const KEY = 'inkmath.settings.v1';
-const USAGE_KEY = 'inkmath.usage.v1';
+const KEY = 'inkdown.settings.v1';
+const USAGE_KEY = 'inkdown.usage.v1';
 
 /** 粗细滑块的取值范围 */
 export const PEN_RATIO_MIN = 0.02;

@@ -1,5 +1,5 @@
-import type { Stroke } from '@inkmath/ink';
-import { lex, parse } from '@inkmath/core';
+import type { Stroke } from '@inkdown/ink';
+import { lex, parse } from '@inkdown/core';
 import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
