@@ -112,12 +112,12 @@ jobs:
             throw "小包 $mb MB，超出上限 $env:MAX_MB MB —— 有东西不该进包"
           }
           # 换个名字，免得跟完整包重名
-          Rename-Item $exe.FullName 'InkMath-small-setup.exe'
+          Rename-Item $exe.FullName 'InkDown-small-setup.exe'
 
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-small
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/InkMath-small-setup.exe
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-small-setup.exe
           if-no-files-found: error
 
       # MSI 也正式支持：资源按哈希比对，没变的文件不重写
@@ -129,12 +129,12 @@ jobs:
         run: |
           $msi = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
           if (-not $msi) { throw '没找到小包 MSI' }
-          Rename-Item $msi.FullName 'InkMath-small.msi'
+          Rename-Item $msi.FullName 'InkDown-small.msi'
 
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-small-msi
-          path: apps/desktop/src-tauri/target/release/bundle/msi/InkMath-small.msi
+          path: apps/desktop/src-tauri/target/release/bundle/msi/InkDown-small.msi
           if-no-files-found: error
 
       - name: 构建桌面完整包
@@ -144,14 +144,14 @@ jobs:
         shell: pwsh
         run: |
           $exe = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe |
-            Where-Object { $_.Name -ne 'InkMath-small-setup.exe' } | Select-Object -First 1
+            Where-Object { $_.Name -ne 'InkDown-small-setup.exe' } | Select-Object -First 1
           if (-not $exe) { throw '没找到完整包安装程序' }
-          Rename-Item $exe.FullName 'InkMath-full-setup.exe'
+          Rename-Item $exe.FullName 'InkDown-full-setup.exe'
 
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-full
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/InkMath-full-setup.exe
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-full-setup.exe
           if-no-files-found: error
 
       - name: 构建桌面完整包（MSI）
@@ -161,14 +161,14 @@ jobs:
         shell: pwsh
         run: |
           $msi = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/msi/*.msi |
-            Where-Object { $_.Name -ne 'InkMath-small.msi' } | Select-Object -First 1
+            Where-Object { $_.Name -ne 'InkDown-small.msi' } | Select-Object -First 1
           if (-not $msi) { throw '没找到完整包 MSI' }
-          Rename-Item $msi.FullName 'InkMath-full.msi'
+          Rename-Item $msi.FullName 'InkDown-full.msi'
 
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-full-msi
-          path: apps/desktop/src-tauri/target/release/bundle/msi/InkMath-full.msi
+          path: apps/desktop/src-tauri/target/release/bundle/msi/InkDown-full.msi
           if-no-files-found: error
 
   android:
@@ -277,15 +277,15 @@ jobs:
           chmod +x gradlew
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
           "$GRADLE_CMD" assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon
-          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-small.apk
+          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/InkDown-small.apk
 
       - name: APK 小包的体积得小
         env:
           MAX_MB: ${{ env.SMALL_PACKAGE_MAX_MB }}
         run: |
-          apk=apps/mobile/android/app/build/outputs/apk/debug/app-small.apk
+          apk=apps/mobile/android/app/build/outputs/apk/debug/InkDown-small.apk
           mb=$(stat -c %s "$apk" | awk '{printf "%.1f", $1/1048576}')
-          echo "小包：app-small.apk $mb MB"
+          echo "小包：InkDown-small.apk $mb MB"
           if [ "$(echo "$mb > $MAX_MB" | bc -l)" = "1" ]; then
             echo "小包 $mb MB，超出上限 $MAX_MB MB —— 有东西不该进包" >&2
             exit 1
@@ -294,7 +294,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android-small
-          path: apps/mobile/android/app/build/outputs/apk/debug/app-small.apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/InkDown-small.apk
           if-no-files-found: error
 
       # 完整包：权重也打进 APK
@@ -307,11 +307,12 @@ jobs:
           cd apps/mobile/android
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
           "$GRADLE_CMD" assembleDebug --no-daemon || ./gradlew assembleDebug --no-daemon
+          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/InkDown-full.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-full
-          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/InkDown-full.apk
           if-no-files-found: error
 
   resources:
