@@ -28,6 +28,20 @@ buildscript {
 apply from: "variables.gradle"
 
 allprojects {
+    // Capacitor 的库模块在自己的 build.gradle 里直接用 $androidxAppCompatVersion 这类
+    // 来自父项目的属性，Gradle 9 弃用这种隐式查找（会在 Gradle 10 变成错误）。
+    // 在每个项目上都备一份，查找就在本项目里结束，不再往父项目找。
+    ext {
+        androidxAppCompatVersion = '1.8.0'
+        androidxCoordinatorLayoutVersion = '1.3.0'
+        androidxCoreVersion = '1.19.1'
+        androidxFragmentVersion = '1.9.1'
+        coreSplashScreenVersion = '1.2.0'
+        junitVersion = '4.13.2'
+        androidxJunitVersion = '1.3.0'
+        androidxEspressoCoreVersion = '3.7.0'
+        cordovaAndroidVersion = '15.1.0'
+    }
     repositories {
         google()
         mavenCentral()
