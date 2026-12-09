@@ -566,6 +566,19 @@ CI 上的坑：
   "Connect to 127.0.0.1 failed: Connection refused"，依赖一个都下不来。
   仓库只留公共设置：官方源、不带代理、不带镜像；
   workflow 里有一道检查，仓库里出现代理就直接失败。
+- **Gradle 版本必须用仓库里的 wrapper**：runner 预装的是 9.9.x，仓库的 wrapper 曾经是 9.6.0，
+  版本错配会报一堆弃用警告（"incompatible with Gradle 10"），
+  而警告多半来自 Capacitor 的库模块（node_modules 里），改不动。
+  现在 wrapper 升到 9.9.3，CI 里也只用 wrapper，版本与项目一致。
+- **Rust 编译没有缓存时桌面 job 要 21 分钟**：Tauri 要把同一个 Rust 工程编四遍
+  （NSIS/MSI × 小包/完整包），第一次全量编译 6 分钟，
+  完整包那一轮还会因为资源变化再编一次。
+  现在加了 `Swatinem/rust-cache`，cargo registry 与 target 目录跨 run 缓存。
+- **actions 都要用 Node 24 的大版本**：Node 20 的 action 已被 runner 弃用，
+  每次跑都会打一条 `Node.js 20 is deprecated` 的警告。
+  现在是 checkout v7 / setup-node v7 / setup-java v6 / upload-artifact v7 /
+  download-artifact v8 / setup-python v7。
+  唯一消不掉的是 `ilammy/msvc-dev-cmd`（第三方 action，还停在 Node 20）。
 
 ## 更新
 
