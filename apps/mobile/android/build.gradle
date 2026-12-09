@@ -34,6 +34,8 @@ allprojects {
     }
 }
 
-task clean(type: Delete) {
-    delete rootProject.buildDir
+// 老写法 `task clean(type: Delete)` 与 `rootProject.buildDir` 在 Gradle 10 里已经不能用，
+// 换成注册式写法与 layout.buildDirectory
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
 }
