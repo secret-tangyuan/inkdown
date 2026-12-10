@@ -1,14 +1,16 @@
 import type { Stroke } from '@inkdown/ink';
-import { lex, parse, type LayoutNode } from '@inkdown/core';
+import { columnCompute, lex, parse, type LayoutNode } from '@inkdown/core';
 import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
+import { detectColumnLayout, type ColumnLayout } from '../column.js';
+import { detectColumn, partitionProblems } from '../region.js';
 import { refineSegments, type Segment, type SymbolClassifier } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
 import { toInternalSymbol } from '../symbols.js';
-import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
+import type { ColumnInfo, RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
 export interface OnnxBackendOptions {
   /** 模型文件地址 */
@@ -97,8 +99,19 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
           tokens: built.tokens,
           bbox: bboxOf(rowStrokes.map((s) => s.points)),
           layout: built.node,
+          ...(built.column ? { column: built.column } : {}),
         });
       }
+      // 竖式是跨行的构造：几行右对齐的数才是一道题
+      for (const problem of partitionProblems(lines)) {
+        const column = detectColumn(problem.lines);
+        if (!column) continue;
+        const last = problem.lines[problem.lines.length - 1];
+        for (const line of problem.lines) {
+          line.column = { ...column, last: line === last };
+        }
+      }
+
       return { lines };
     },
   };
@@ -115,13 +128,23 @@ async function buildLayout(
   charHeight: number,
   classify: SymbolClassifier,
   skipRefine: boolean,
-): Promise<{ node: LayoutNode; tokens: RecognizedToken[] }> {
+): Promise<{ node: LayoutNode; tokens: RecognizedToken[]; column?: ColumnInfo }> {
   const shapes = buildShapes(strokes, charHeight);
   const children: LayoutNode[] = [];
   const tokens: RecognizedToken[] = [];
+  let column0: ColumnInfo | undefined;
 
   for (const shape of shapes) {
     if (shape.kind === 'symbols') {
+      // 竖式的几行右对齐、上下叠着，x 投影切不开 —— 先认出它的骨架
+      const column = detectColumnLayout(shape.group.strokes, charHeight);
+      if (column) {
+        const built = await buildColumn(column, charHeight, classify, skipRefine);
+        children.push(built.node);
+        tokens.push(...built.tokens);
+        if (built.column) column0 = built.column;
+        continue;
+      }
       const built = await classifyGroup(shape.group, charHeight, classify, skipRefine);
       children.push(...built.nodes);
       tokens.push(...built.tokens);
@@ -160,7 +183,48 @@ async function buildLayout(
   }
 
   const box = unionBoxes(children.map((c) => c.box));
-  return { node: { kind: 'row', box, children }, tokens };
+  return { node: { kind: 'row', box, children }, tokens, column: column0 };
+}
+
+/**
+ * 竖式：几行右对齐的数。
+ *
+ * 每一行单独切分、分类，然后找出带运算符的那一行 ——
+ * 上面一行是上数，带运算符的那行是下数。
+ */
+async function buildColumn(
+  column: ColumnLayout,
+  charHeight: number,
+  classify: SymbolClassifier,
+  skipRefine: boolean,
+): Promise<{ node: LayoutNode; tokens: RecognizedToken[]; column?: ColumnInfo }> {
+  const rows: LayoutNode[] = [];
+  const tokens: RecognizedToken[] = [];
+  const texts: string[][] = [];
+
+  for (const band of column.bands) {
+    const built = await classifyGroup({ strokes: band.strokes, box: band.box }, charHeight, classify, skipRefine);
+    rows.push({ kind: 'row', box: band.box, children: built.nodes });
+    tokens.push(...built.tokens);
+    texts.push(built.tokens.map((t) => t.text));
+  }
+
+  const opIndex = texts.findIndex((row) => row[0] === '+' || row[0] === '-');
+  if (opIndex < 1) {
+    return { node: { kind: 'column', box: column.box, rows }, tokens };
+  }
+
+  const op = texts[opIndex]![0] as '+' | '-';
+  const top = texts[opIndex - 1]!.join('');
+  const bottom = texts[opIndex]!.slice(1).join('');
+  const result = columnCompute(op, top, bottom);
+  if (!result) return { node: { kind: 'column', box: column.box, rows }, tokens };
+
+  return {
+    node: { kind: 'column', box: column.box, rows },
+    tokens,
+    column: { op, top, bottom, result, last: true },
+  };
 }
 
 /** 一组笔画：切分、分类，产出叶子节点与记号。 */

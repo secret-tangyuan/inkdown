@@ -4,6 +4,8 @@ export * from './symbols.js';
 export * from './backends/index.js';
 export * from './decode.js';
 export * from './structure.js';
+export * from './region.js';
+export * from './column.js';
 export * from './cascade.js';
 export type { BackendDescriptor, BackendRegistry } from './backends/types.js';
 

@@ -232,6 +232,19 @@ function segmentsIntersect(p1: Point, p2: Point, p3: Point, p4: Point): boolean 
   return false;
 }
 
+/**
+ * 按"折线真实相交"把笔画聚成一个个符号。
+ *
+ * 与按 x 投影切分不同，这里不看位置，只看墨迹有没有连在一起：
+ * 加号的两笔、= 号的两条横线、数字的各笔，都是这样聚成一个符号。
+ */
+export function clusterStrokesByConnectivity(strokes: readonly Stroke[]): Stroke[][] {
+  if (strokes.length === 0) return [];
+  const boxes = strokes.map((s) => pointsBox(s.points));
+  const clusters = clusterByIntersection(strokes, boxes);
+  return clusters.map((c) => c.map((i) => strokes[i]!));
+}
+
 /** 与 groupStrokesByX 相同的切分，返回每段的包围盒。 */
 export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): Box[] {
   return groupStrokesByX(strokes, gapRatio).map((g) => pointsBox(g.flatMap((s) => s.points)));

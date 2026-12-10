@@ -134,6 +134,13 @@ interface LineOutcome {
   resultBelow: boolean;
   /** 保留笔迹模式下式子的字号 */
   keepSize: number;
+  /**
+   * 这一行不出答案。
+   *
+   * 竖式里只有最后一行出答案：上面的几行只是这道题的一部分，
+   * 每行各出一个数看着像几道题。
+   */
+  noAnswer?: boolean;
 }
 
 /** 规整后画在纸面上的一个符号，及其命中区（世界坐标） */
@@ -614,6 +621,8 @@ export function mount(root: HTMLElement): void {
       drawTypeset(ctx, o.error, right + 10, baseline, answer * 0.55, { color: DANGER_COLOR, weight: 500 });
       return;
     }
+    // 竖式里上面的几行不出答案：答案只出在最后一行
+    if (o.noAnswer) return;
     const resultText = `= ${o.unknown ? '?' : o.result}`;
     const at = o.resultBelow
       ? { x: row.bbox.x, y: baseline + lineHeight() }
@@ -645,6 +654,7 @@ export function mount(root: HTMLElement): void {
       drawTypeset(ctx, o.error, at, y, size * 0.85, { color: DANGER_COLOR, weight: 500, baseline: 'top' });
       return;
     }
+    if (o.noAnswer) return;
     const resultSize = size * 1.15;
     const text = `= ${o.unknown ? '?' : o.result}`;
     const pos = o.resultBelow ? { x: row.bbox.x, y: y + lineHeight() } : { x: at, y };
@@ -925,6 +935,20 @@ export function mount(root: HTMLElement): void {
     const structured = line.layout && hasStructure(line.layout);
     const expression = structured ? formatLayout(line.layout!) : formatLexemes(line.tokens);
     const base = { line, source, edited, expression, minConfidence, resultBelow: false, keepSize: 0 };
+
+    // 竖式：几行是一道题，答案只出在最后一行
+    if (line.column) {
+      if (!line.column.last) {
+        return { ...base, result: '', unknown: false, noAnswer: true };
+      }
+      const { op, top, bottom, result } = line.column;
+      return {
+        ...base,
+        expression: `${top} ${op} ${bottom}`,
+        result,
+        unknown: false,
+      };
+    }
 
     const parsed = structured ? parseLayout(line.layout!) : parse(lexemes);
     if (!parsed.ok) {

@@ -20,12 +20,32 @@ export interface RecognizedLine {
   tokens: RecognizedToken[];
   bbox: Box;
   /**
+   * 这一行是竖式的一部分。
+   *
+   * 竖式跨行：几行右对齐的数才是一道题，
+   * 单独看每一行都只是一串数字。
+   */
+  column?: ColumnInfo;
+  /**
    * 这一行的结构树：分式、根号、上下标都靠它。
    *
    * 没有结构时就是一行横排的符号 —— 那是绝大多数情况，
    * 结构树只是给"上下叠着"的那几行多一层描述。
    */
   layout?: LayoutNode;
+}
+
+/** 竖式：几行右对齐的数。 */
+export interface ColumnInfo {
+  op: '+' | '-';
+  /** 上数 */
+  top: string;
+  /** 下数 */
+  bottom: string;
+  /** 算出来的结果 */
+  result: string;
+  /** 这一行是不是竖式的最后一行（答案画在它右边） */
+  last: boolean;
 }
 
 export interface RecognitionResult {

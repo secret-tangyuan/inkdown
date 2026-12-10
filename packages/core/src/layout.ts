@@ -30,8 +30,8 @@ export type LayoutNode =
   | { kind: 'script'; box: LayoutBox; base: LayoutNode; mark: LayoutNode; position: 'sup' | 'sub' }
   /** 根号：钩子与被开方式 */
   | { kind: 'enclose'; box: LayoutBox; body: LayoutNode; mark: 'radical'; over?: LayoutBox }
-  /** 竖式：多行右对齐 */
-  | { kind: 'column'; box: LayoutBox; rows: LayoutNode[][] };
+  /** 竖式：多行右对齐，每一行是一个横排节点 */
+  | { kind: 'column'; box: LayoutBox; rows: LayoutNode[] };
 
 /** 结构树 → 算式。 */
 export function parseLayout(node: LayoutNode): Result<Expr> {
@@ -109,9 +109,7 @@ export function formatLayout(node: LayoutNode): string {
     case 'enclose':
       return `√${formatLayout(node.body)}`;
     case 'column':
-      return node.rows
-        .map((r) => formatLayout({ kind: 'row', box: { x: 0, y: 0, w: 0, h: 0 }, children: r }))
-        .join(' ; ');
+      return node.rows.map((r) => formatLayout(r)).join(' ; ');
   }
 }
 
