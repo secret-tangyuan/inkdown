@@ -1,5 +1,9 @@
 import {
   InkCapture,
+  hookPath,
+  layoutInstructions,
+  linePath,
+  type LayoutNode as InkLayoutNode,
   drawTypeset,
   referenceHeight,
   fitTypesetSize,
@@ -20,6 +24,7 @@ import {
   normalizeLexeme,
   parse,
   parseLayout,
+  type LayoutNode,
 } from '@inkdown/core';
 import { clusterStrokesByRows, createRegistry } from '@inkdown/recognizer';
 import type { RecognizedLine, Recognizer } from '@inkdown/recognizer';
@@ -611,29 +616,61 @@ export function mount(root: HTMLElement): void {
    */
   function drawTypesetInPlace(row: RowView, o: LineOutcome): void {
     const tokens = o.line.tokens;
-    const boxes = resolveBoxes(tokens, row.bbox);
     const limits = fitLimits(rowCharHeight(tokens, row.bbox.h));
 
     let right = row.bbox.x;
-    tokens.forEach((token, i) => {
-      const text = displayText(token.text);
-      const box = boxes[i]!;
-      if (!text) return;
-      const m = inkMetrics(text);
-      const { sx, sy } = fitInk(m, box, limits);
-      const { w: width, h: height } = drawnSize(text, box, limits);
-      // 画出来的墨迹框居中盖在原来的包围盒上：完全贴合时四边重合；
-      // 收放有让步时（一条竖线写成的 1），竖笔仍然落在原来那一笔上
-      const rect: Box = {
-        x: box.x + (box.w - width) / 2,
-        y: box.y + (box.h - height) / 2,
-        w: width,
-        h: height,
-      };
-      drawInk(text, m, rect, sx, sy);
-      right = Math.max(right, rect.x + rect.w);
-      placements.push({ signature: row.signature, index: i, rect, text });
-    });
+    const layout = o.line.layout;
+
+    if (layout && hasStructure(layout)) {
+      // 有上下结构的行：分数线画成横杠，根号画成钩加顶盖
+      for (const inst of layoutInstructions(toInkLayout(layout))) {
+        if (inst.kind === 'glyph') {
+          const text = displayText(inst.text);
+          if (!text) continue;
+          const m = inkMetrics(text);
+          const { sx, sy } = fitInk(m, inst.box, limits);
+          const { w: width, h: height } = drawnSize(text, inst.box, limits);
+          const rect: Box = {
+            x: inst.box.x + (inst.box.w - width) / 2,
+            y: inst.box.y + (inst.box.h - height) / 2,
+            w: width,
+            h: height,
+          };
+          drawInk(text, m, rect, sx, sy);
+          right = Math.max(right, rect.x + rect.w);
+          placements.push({ signature: row.signature, index: inst.index, rect, text });
+          continue;
+        }
+        if (inst.kind === 'line') {
+          const [a, b] = linePath(inst.box);
+          drawStroke([a!, b!], strokeWidth(limits));
+          right = Math.max(right, b![0]);
+          continue;
+        }
+        drawStroke(hookPath(inst.box), strokeWidth(limits));
+      }
+    } else {
+      const boxes = resolveBoxes(tokens, row.bbox);
+      tokens.forEach((token, i) => {
+        const text = displayText(token.text);
+        const box = boxes[i]!;
+        if (!text) return;
+        const m = inkMetrics(text);
+        const { sx, sy } = fitInk(m, box, limits);
+        const { w: width, h: height } = drawnSize(text, box, limits);
+        // 画出来的墨迹框居中盖在原来的包围盒上：完全贴合时四边重合；
+        // 收放有让步时（一条竖线写成的 1），竖笔仍然落在原来那一笔上
+        const rect: Box = {
+          x: box.x + (box.w - width) / 2,
+          y: box.y + (box.h - height) / 2,
+          w: width,
+          h: height,
+        };
+        drawInk(text, m, rect, sx, sy);
+        right = Math.max(right, rect.x + rect.w);
+        placements.push({ signature: row.signature, index: i, rect, text });
+      });
+    }
 
     const baseline = row.bbox.y + row.bbox.h;
     const answer = answerSize(row.bbox, o.line.tokens);
@@ -651,6 +688,36 @@ export function mount(root: HTMLElement): void {
     const visibleRight = paperWidth() - view.x - 14;
     const resultSize = fitTypesetSize(ctx, resultText, answer, Math.max(48, visibleRight - at.x), { weight: 700 });
     drawTypeset(ctx, resultText, at.x, at.y, resultSize, { color: INK_COLOR, weight: 700 });
+  }
+
+  /** 分数线与根号的钩：照原样画一条线，线宽跟着整行字高走。 */
+  function drawStroke(path: readonly [number, number][], width: number): void {
+    if (path.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = INK_COLOR;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(path[0]![0], path[0]![1]);
+    for (const p of path.slice(1)) ctx.lineTo(p[0], p[1]);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** 线的粗细：跟着整行字高走，别画成头发丝。 */
+  function strokeWidth(limits: FitLimits): number {
+    return Math.max(1.6, limits.rowScale * 3);
+  }
+
+  /**
+   * core 的结构树交给 ink 的渲染器。
+   *
+   * 两边各留一份类型（core 是零依赖的纯语义层，不能反过来依赖 ink），
+   * 这一行就是编译期的检查：对不上就编不过。
+   */
+  function toInkLayout(node: LayoutNode): InkLayoutNode {
+    return node;
   }
 
   /** 保留笔迹，识别结果写在下方一行。 */

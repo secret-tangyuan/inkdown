@@ -49,8 +49,10 @@ const HOOK_END_RATIO = 0.2;
 const HOOK_DEPTH_RATIO = 0.12;
 /** 根号的钩至少这么宽（相对字高）：一根竖线不是钩。 */
 const HOOK_WIDTH_RATIO = 0.05;
-/** 根号的钩最高只能这么高（相对字高）：钩是记号，不是正文。 */
-const HOOK_HEIGHT_RATIO = 0.55;
+/** 根号的钩最高只能这么高（相对字高）：钩从顶盖的高度扎到底，就是一个整字高。 */
+const HOOK_HEIGHT_RATIO = 1.3;
+/** 钩的上端不能高出顶盖太多（相对字高）：钩是挂在顶盖上的，不是从上面伸下来的。 */
+const HOOK_ABOVE_RATIO = 0.15;
 /** 上下标的角标大小区间（相对字高）。 */
 const SCRIPT_MIN_RATIO = 0.3;
 const SCRIPT_MAX_RATIO = 0.65;
@@ -181,6 +183,8 @@ function findRadical(
     if (b.w < charHeight * HOOK_WIDTH_RATIO) continue;
     // 钩是个记号，不是正文：太高太长的笔画是数字，不是勾
     if (b.h > charHeight * HOOK_HEIGHT_RATIO) continue;
+    // 钩挂在顶盖上：它的上端不会高出顶盖太多
+    if (b.y < bar.box.y - charHeight * HOOK_ABOVE_RATIO) continue;
     const distance = Math.abs(b.x + b.w - bar.box.x);
     if (distance > charHeight * HOOK_END_RATIO) continue;
     if (b.y + b.h < bar.box.y + charHeight * HOOK_DEPTH_RATIO) continue;
