@@ -12,11 +12,11 @@
  * 写单反斜杠会让这些命令永远匹配不上 —— 乘号就是这样被整条丢掉的。
  */
 export const LATEX_SYMBOLS: Record<string, string> = {
-  '\\times': 'x',
+  '\\times': '×',
   '\\div': '/',
-  '\\cdot': 'x',
-  '\\cdotp': 'x',
-  '\\ast': 'x',
+  '\\cdot': '×',
+  '\\cdotp': '×',
+  '\\ast': '×',
   '\\{': '(',
   '\\}': ')',
   '[': '(',

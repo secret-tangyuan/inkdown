@@ -46,6 +46,15 @@ export function evaluate(expr: Expr, context: EvalContext = emptyContext): Resul
       return err({ code: 'domain', message: '未知运算' });
     }
 
+    case 'frac': {
+      const num = evaluate(expr.numerator, context);
+      if (!num.ok) return num;
+      const den = evaluate(expr.denominator, context);
+      if (!den.ok) return den;
+      if (den.value === 0) return err({ code: 'domain', message: '除数不能为 0' });
+      return ok(num.value / den.value);
+    }
+
     case 'equation':
       return err({ code: 'equation', message: '这是一个等式，要解出来才有值' });
 

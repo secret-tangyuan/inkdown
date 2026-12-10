@@ -28,6 +28,14 @@ export function format(expr: Expr): string {
       return `${expr.name}(${expr.args.map(format).join(',')})`;
     case 'equation':
       return `${format(expr.left)}=${format(expr.right)}`;
+    case 'frac': {
+      const num = format(expr.numerator);
+      const den = format(expr.denominator);
+      if (expr.denominator.kind === 'number') {
+        return expr.numerator.kind === 'number' ? `${num}/${den}` : `(${num})/${den}`;
+      }
+      return `(${num})/(${den})`;
+    }
   }
 }
 
@@ -61,7 +69,7 @@ export function formatLexemes(tokens: readonly { text: string }[]): string {
     const head = text[0] ?? '';
     if (head >= '0' && head <= '9' || head === '.') { buffer += text; continue; }
     flush();
-    parts.push(text === 'x' ? '\u00d7' : text === '/' ? '\u00f7' : text === '-' ? '\u2212' : text);
+    parts.push(text === '/' ? '\u00f7' : text === '-' ? '\u2212' : text);
   }
   flush();
   return parts.join(' ');

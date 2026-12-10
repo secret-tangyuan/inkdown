@@ -9,11 +9,11 @@ const stepsOf = (text: string): string[] => {
 
 describe('求值步骤', () => {
   it('单个算式给出一步', () => {
-    expect(stepsOf('12 x 22')).toEqual(['12 × 22 = 264']);
+    expect(stepsOf('12 × 22')).toEqual(['12 × 22 = 264']);
   });
 
   it('先算优先级高的运算', () => {
-    expect(stepsOf('1 + 2 x 3')).toEqual(['2 × 3 = 6', '1 + 6 = 7']);
+    expect(stepsOf('1 + 2 × 3')).toEqual(['2 × 3 = 6', '1 + 6 = 7']);
   });
 
   it('除法按原样写出来', () => {
@@ -25,6 +25,6 @@ describe('求值步骤', () => {
   });
 
   it('括号里的先算', () => {
-    expect(stepsOf('( 1 + 2 ) x 3')).toEqual(['1 + 2 = 3', '3 × 3 = 9']);
+    expect(stepsOf('( 1 + 2 ) × 3')).toEqual(['1 + 2 = 3', '3 × 3 = 9']);
   });
 });

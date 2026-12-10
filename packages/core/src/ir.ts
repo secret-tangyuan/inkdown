@@ -9,7 +9,7 @@ export type BinaryOp = 'add' | 'sub' | 'mul' | 'div' | 'pow';
 export type UnaryOp = 'neg' | 'pos';
 
 export const BINARY_SYMBOL: Record<BinaryOp, string> = {
-  add: '+', sub: '-', mul: 'x', div: '/', pow: '^',
+  add: '+', sub: '-', mul: '×', div: '/', pow: '^',
 };
 
 export type Expr =
@@ -24,7 +24,14 @@ export type Expr =
    * 写了等号不是非法输入，它是一种算式形态：
    * 两边都是数时是恒等式，有未知变量时是方程，一边是变量名时是赋值。
    */
-  | { kind: 'equation'; left: Expr; right: Expr };
+  | { kind: 'equation'; left: Expr; right: Expr }
+  /**
+   * 分式：分子 / 分母。
+   *
+   * 分数线上的横杠不是运算符，它把上下两块绑成一个整体。
+   * 化简时它也是系数的容器：5/6 x 就是一个分式。
+   */
+  | { kind: 'frac'; numerator: Expr; denominator: Expr };
 
 export type ExprBuilder = Expr;
 

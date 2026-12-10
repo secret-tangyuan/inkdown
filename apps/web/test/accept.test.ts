@@ -11,7 +11,7 @@ const line = (texts: string[]): RecognizedLine => ({
 describe('识别结果是否可用', () => {
   it('能拼成算式就算可用', () => {
     expect(isParsable(['1', '+', '2'])).toBe(true);
-    expect(isParsable(['3', 'x', '4', '-', '1'])).toBe(true);
+    expect(isParsable(['3', '×', '4', '-', '1'])).toBe(true);
     expect(isParsable(['2', '.', '5'])).toBe(true);
   });
 
@@ -39,7 +39,7 @@ describe('识别结果是否可用', () => {
 
   it('每一行都能解析才算可用', () => {
     expect(isAcceptableResult([line(['1', '+', '2'])])).toBe(true);
-    expect(isAcceptableResult([line(['1', '+', '2']), line(['3', 'x', '4'])])).toBe(true);
+    expect(isAcceptableResult([line(['1', '+', '2']), line(['3', '×', '4'])])).toBe(true);
     expect(isAcceptableResult([line(['1', '+', '2']), line(['\\sin'])])).toBe(false);
   });
 

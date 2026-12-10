@@ -44,13 +44,21 @@ const out = await page.evaluate(async ([f, want, root]) => {
       } catch { failed = true; }
       const t = evalTokens(s.groups);
       const g = evalTokens(got.flat());
-      res.push({ correct: t !== null && g !== null && Math.abs(t - g) < 1e-9, evalFailed: t !== null && g === null, failed });
+      res.push({
+      correct: t !== null && g !== null && Math.abs(t - g) < 1e-9,
+      evalFailed: t !== null && g === null,
+      skipped: t === null,
+      failed,
+    });
     }
     return { res, ms: performance.now() - started };
   };
 
   const stat = (r, ms) => ({
     n: r.length,
+    // 真值本身算不出来（不是算式、含未知变量）的样本单独记，
+    // 不混进"识别错了"里
+    skipped: r.filter((x) => x.skipped).length,
     correct: r.filter((x) => x.correct).length,
     evalFailed: r.filter((x) => x.evalFailed).length,
     crashed: r.filter((x) => x.failed).length,

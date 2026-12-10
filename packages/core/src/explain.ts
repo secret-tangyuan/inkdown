@@ -40,6 +40,13 @@ function walk(expr: Expr, steps: string[]): number {
       steps.push(`${formatNumber(left)} ${symbolOf(expr.op)} ${formatNumber(right)} = ${formatNumber(value)}`);
       return value;
     }
+    case 'frac': {
+      const num = walk(expr.numerator, steps);
+      const den = walk(expr.denominator, steps);
+      const value = den === 0 ? Number.NaN : num / den;
+      steps.push(`${formatNumber(num)} ÷ ${formatNumber(den)} = ${formatNumber(value)}`);
+      return value;
+    }
     case 'equation': {
       const left = walk(expr.left, steps);
       const right = walk(expr.right, steps);

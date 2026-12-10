@@ -3,7 +3,7 @@ import { isDigitChar, isOperator, isParen, lex, type Lexeme, type LexemeGroup } 
 import type { BinaryOp, Expr, UnaryOp } from './ir.js';
 
 const BINARY_OPS: Record<string, BinaryOp> = {
-  '+': 'add', '-': 'sub', 'x': 'mul', '/': 'div', '^': 'pow',
+  '+': 'add', '-': 'sub', '×': 'mul', '/': 'div', '^': 'pow',
 };
 
 const FUNCTIONS = new Set(['sqrt', 'sin', 'cos', 'tan', 'log', 'ln', 'abs']);
@@ -76,11 +76,18 @@ class Parser {
       const g = this.peek();
       if (!g) break;
       const t = g.text;
-      if (t !== 'x' && t !== '/') break;
+      if (t === '×' || t === '/') {
+        this.pos++;
+        const right = this.unary();
+        if (!right.ok) return right;
+        left = { kind: 'binary', op: BINARY_OPS[t]!, left, right: right.value };
+        continue;
+      }
+      // 隐式乘法：2x、3xy 里的字母紧跟着前面的因子，它本身就是乘数
+      if (!/^[a-zA-Z]$/.test(t)) break;
       this.pos++;
-      const right = this.unary();
-      if (!right.ok) return right;
-      left = { kind: 'binary', op: BINARY_OPS[t]!, left, right: right.value };
+      const right: Expr = { kind: 'variable', name: t };
+      left = { kind: 'binary', op: 'mul', left, right };
     }
     return ok(left);
   }

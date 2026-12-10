@@ -405,7 +405,7 @@ export function mount(root: HTMLElement): void {
   /** 符号的展示写法：内部记号换成印刷体。 */
   function displayText(text: string): string {
     // 减号用真正的减号 U+2212：连字号下，短横看着像连字符而不像减号
-    return text === 'x' ? '×' : text === '/' ? '÷' : text === '-' ? '−' : text;
+    return text === '/' ? '÷' : text === '-' ? '−' : text;
   }
 
   /** 数位与小数点连着写，中间不留空。 */
@@ -1836,7 +1836,7 @@ export function mount(root: HTMLElement): void {
   // ---------- 点选修改 ----------
 
   /** 可选的符号：算术里会出现的全部。 */
-  const EDIT_SYMBOLS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', 'x', '/', '=', '(', ')'];
+  const EDIT_SYMBOLS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', '×', '/', '=', '(', ')'];
   let editAction: EditAction = 'replace';
 
   /** 点选工具的修改浮层 */

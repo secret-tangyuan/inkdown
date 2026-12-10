@@ -13,7 +13,7 @@ export interface LexemeGroup {
   confidence: number;
 }
 
-const OPERATORS = '+-xX*/^';
+const OPERATORS = '+-×*/^';
 const PARENS = '()';
 
 export const isDigitChar = (c: string) => c >= '0' && c <= '9';
@@ -22,10 +22,10 @@ export const isParen = (c: string) => PARENS.includes(c);
 
 /** 把常见的符号别名归一到内部使用的记号。 */
 export function normalizeLexeme(text: string): string {
-  if (text === '*') return 'x';
-  if (text === 'X') return 'x';
-  if (text === '÷' || text === ':') return '/';
-  if (text === '×' || text === '·') return 'x';
+  if (text === '*') return '×';
+  if (text === '×' || text === '·' || text === '⋅') return '×';
+  if (text === '\times' || text === '\cdot' || text === '\cdotp' || text === '\ast') return '×';
+  if (text === '÷' || text === ':' || text === '\div') return '/';
   if (text === '−' || text === '—') return '-';
   return text;
 }
@@ -76,6 +76,26 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
       out.push({
         lexemes: consumed,
         text: num,
+        confidence: Math.min(...consumed.map((l) => l.confidence)),
+      });
+      continue;
+    }
+
+    // 字母连成标识符：sqrt、sin 这类函数名要当成一个词，
+    // 否则 "sqrt" 会被切成四个变量
+    if (/^[a-zA-Z]$/.test(text)) {
+      const consumed: Lexeme[] = [];
+      let name = '';
+      while (i < lexemes.length) {
+        const t = normalizeLexeme(lexemes[i]!.text);
+        if (!/^[a-zA-Z]$/.test(t)) break;
+        name += t;
+        consumed.push(lexemes[i]!);
+        i++;
+      }
+      out.push({
+        lexemes: consumed,
+        text: name,
         confidence: Math.min(...consumed.map((l) => l.confidence)),
       });
       continue;

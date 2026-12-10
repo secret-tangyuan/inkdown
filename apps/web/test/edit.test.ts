@@ -22,13 +22,13 @@ describe('符号序列的增删改', () => {
   });
 
   it('改一个符号，来源不变', () => {
-    expect(replaceAt(slots, 1, 'x')).toEqual([
-      { text: '1', from: 0 }, { text: 'x', from: 1 }, { text: '2', from: 2 },
+    expect(replaceAt(slots, 1, '×')).toEqual([
+      { text: '1', from: 0 }, { text: '×', from: 1 }, { text: '2', from: 2 },
     ]);
   });
 
   it('越界的下标不改动', () => {
-    expect(replaceAt(slots, 5, 'x')).toEqual(slots);
+    expect(replaceAt(slots, 5, '×')).toEqual(slots);
     expect(removeAt(slots, -1)).toEqual(slots);
   });
 
@@ -84,10 +84,10 @@ describe('把修改套回识别结果', () => {
   });
 
   it('识别结果变了就不套用', () => {
-    const changed = [token('1', 0), token('x', 20), token('2', 40)];
+    const changed = [token('1', 0), token('×', 20), token('2', 40)];
     const { tokens: out, edited } = applyEdits(changed, { base, slots: replaceAt(slotsOf(tokens), 1, '-') });
     expect(edited).toBe(false);
-    expect(textsOf(out)).toEqual(['1', 'x', '2']);
+    expect(textsOf(out)).toEqual(['1', '×', '2']);
   });
 
   it('符号个数变了也不套用', () => {

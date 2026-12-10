@@ -50,9 +50,9 @@ function norm(text: string): string {
     .replace(/```[a-z]*/g, '')
     .replace(/```/g, '')
     .replace(/\left|\right|\!|\,|\;/g, '')
-    .replace(/\\times/g, 'x')
+    .replace(/\\times/g, '×')
     .replace(/\\div/g, '/')
-    .replace(/\\cdot/g, 'x')
+    .replace(/\\cdot/g, '×')
     .replace(/\$/g, '')
     .replace(/ /g, '');
 }

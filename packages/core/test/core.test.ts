@@ -19,24 +19,24 @@ function fail(text: string): string {
 
 describe('四则运算求值', () => {
   it('遵守乘法优先', () => {
-    expect(calc('12 + 3 x 4')).toBe(24);
-    expect(calc('2 + 3 x 4 + 1')).toBe(15);
+    expect(calc('12 + 3 × 4')).toBe(24);
+    expect(calc('2 + 3 × 4 + 1')).toBe(15);
   });
 
   it('括号改变优先级', () => {
-    expect(calc('( 12 + 3 ) x 4')).toBe(60);
-    expect(calc('( ( 2 + 3 ) x 4 )')).toBe(20);
+    expect(calc('( 12 + 3 ) × 4')).toBe(60);
+    expect(calc('( ( 2 + 3 ) × 4 )')).toBe(20);
   });
 
   it('支持小数与除法', () => {
-    expect(calc('3 . 5 x 2')).toBe(7);
+    expect(calc('3 . 5 × 2')).toBe(7);
     expect(calc('10 / 4')).toBe(2.5);
     expect(calc('7 / 2')).toBe(3.5);
   });
 
   it('支持一元负号', () => {
     expect(calc('- 3 + 5')).toBe(2);
-    expect(calc('- 3 x - 4')).toBe(12);
+    expect(calc('- 3 × - 4')).toBe(12);
     expect(calc('5 - - 3')).toBe(8);
   });
 
@@ -89,7 +89,7 @@ describe('展示形式', () => {
   });
 
   it('表达式回显使用可读符号', () => {
-    const parsed = parse(lex('12 + 3 x 4'));
+    const parsed = parse(lex('12 + 3 × 4'));
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(format(parsed.value)).toBe('12+3×4');

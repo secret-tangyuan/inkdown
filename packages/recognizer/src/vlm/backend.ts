@@ -227,7 +227,7 @@ function toSymbol(part: string): string {
   if (SYMBOL_MAP[part] !== undefined) return SYMBOL_MAP[part];
   if (/^[0-9]+$/.test(part)) return part;
   if (/^[0-9]*\.[0-9]+$/.test(part)) return part;
-  if ('+-x/=()'.includes(part) && part.length === 1) return part;
+  if ('+-×/=()'.includes(part) && part.length === 1) return part;
   if (/^[a-zA-Z]$/.test(part)) return part;
   return '';
 }

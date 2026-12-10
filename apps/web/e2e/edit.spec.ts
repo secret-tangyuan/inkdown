@@ -78,7 +78,7 @@ test('点一下规整后的符号，把它改成别的符号', async ({ page }) 
   await tapWithSelect(page, 121, 210);
   await expect(page.locator('#edit-pop .edit-key')).toHaveCount(18);
 
-  await page.click('#edit-pop .edit-key[data-symbol="x"]');
+  await page.click('#edit-pop .edit-key[data-symbol="×"]');
   await expect(page.locator('#edit-pop')).toBeHidden();
 
   await details(page);
@@ -234,7 +234,7 @@ test('手动修改在重新识别之后仍然保留', async ({ page }) => {
 
   await page.click('.tool[data-block="select"]');
   await tapWithSelect(page, 121, 210);
-  await page.click('#edit-pop .edit-key[data-symbol="x"]');
+  await page.click('#edit-pop .edit-key[data-symbol="×"]');
 
   // 在下面另起一行写一笔：整页重新识别，第一行的修改要还在
   await page.click('.tool[data-block="pen"]');
