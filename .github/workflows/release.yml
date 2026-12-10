@@ -258,7 +258,7 @@ jobs:
             exit 0
           fi
           # wrapper 用不了（发行包下不下来）→ 按顺序试这几个来源
-          # （GitHub 上的官方发行包 → 官方站点 → 国内镜像）。
+          # （GitHub 上的官方发行包 → 官方站点）。只用官方源。
           VERSION=9.9.3
           if command -v gradle >/dev/null 2>&1 && gradle --version 2>/dev/null | grep -q '^Gradle 9\.9'; then
             echo "用 runner 预装的 Gradle：$(gradle --version | grep -E '^Gradle ')"

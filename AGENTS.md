@@ -118,7 +118,7 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
 
 | 工具 | 版本 | 用途 |
 | --- | --- | --- |
-| Rust | 1.100.1（stable msvc） | Tauri 编译；经 rsproxy 镜像安装 |
+| Rust | 1.100.1（stable msvc） | Tauri 编译；官方 rustup 安装 |
 | Visual Studio Build Tools | 2022 | MSVC 链接器，Tauri 必需 |
 | JDK | 21 | Android 构建（AGP 9 拒绝 JDK 17） |
 | Android SDK | platform 37 / build-tools 36、37 | Capacitor Android（`apps/mobile/android/variables.gradle`） |
