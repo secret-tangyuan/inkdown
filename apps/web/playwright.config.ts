@@ -11,7 +11,8 @@ const baseURL = `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 60_000,
+  // 端侧模型几十兆，用例并发跑时加载与识别要等更久
+  timeout: 120_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   reporter: [['list']],
