@@ -18,7 +18,7 @@ export async function waitRecognizing(page: Page): Promise<void> {
   await page.waitForFunction(
     () => document.querySelector<HTMLElement>('#status')?.dataset.state === 'busy',
     undefined,
-    { timeout: 30_000 },
+    { timeout: 90_000 },
   );
 }
 
@@ -35,6 +35,7 @@ export async function waitRecognized(page: Page): Promise<void> {
       return !!state && state !== 'busy';
     },
     undefined,
-    { timeout: 30_000 },
+    // 端侧模型几十兆，用例并发跑时加载要等更久
+    { timeout: 90_000 },
   );
 }

@@ -43,6 +43,12 @@ import {
 } from './settings';
 import { buildRecognizer } from './accept';
 import {
+  computeProblems as computeProblemsIn,
+  contextVars as contextVarsOf,
+  IN_REGION_THRESHOLD,
+  type ProblemView,
+} from './problems';
+import {
   canHostInference,
   canInstallUpdate,
   inferenceStart,
@@ -80,6 +86,7 @@ import trashIcon from '@tabler/icons/outline/trash.svg?raw';
 // 点选用箭头、拖动用手：两个都是手形时，二十一像素下几乎分不出来
 import pointerIcon from '@tabler/icons/outline/pointer.svg?raw';
 import handMoveIcon from '@tabler/icons/outline/hand-move.svg?raw';
+import borderStyleIcon from '@tabler/icons/outline/border-style.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
@@ -94,7 +101,7 @@ const INFERENCE_WAIT_MS = 600_000;
  *
  * 工具一共五个：放 4 个才能保证每个工具都够得着，不会因为取消置顶就消失。
  */
-const FREQUENT_MAX = 4;
+const FREQUENT_MAX = 5;
 /** 字形比原来写的宽时最多探出多少（一条竖线写成的 1） */
 const GLYPH_OVERHANG = 16;
 /** 点选工具下，按下到抬起移动不超过这么多像素才算"点一下" */
@@ -114,7 +121,7 @@ const PRINT_COLOR = '#2A4EC4';
 const DANGER_COLOR = '#c0392b';
 
 /** 纸面上的四种模式，互斥 */
-type Mode = 'pen' | 'eraser' | 'select' | 'pan';
+type Mode = 'pen' | 'eraser' | 'select' | 'pan' | 'region';
 type EditAction = 'replace' | 'before' | 'after';
 
 interface LineOutcome {
@@ -230,11 +237,23 @@ export function mount(root: HTMLElement): void {
   const view: Viewport = { x: 0, y: 0 };
   /** 当前模式：笔、橡皮、点选、拖动四者互斥 */
   let mode: Mode = 'pen';
+  /**
+   * 用户框出来的题区（世界坐标）。
+   *
+   * 框里的行是一道题，框外同一竖带里的行是上下文 ——
+   * 上下文里的等式（比如 x = 3）给题里的式子提供变量的值。
+   * 框选不进撤销栈：采集层的撤销栈只管笔画。
+   */
+  const regions: Box[] = [];
+  /** 正在拖的框 */
+  let regionDrag: { id: number; x0: number; y0: number; x1: number; y1: number } | null = null;
   let strokes: Stroke[] = [];
   let active: Stroke | null = null;
   let frame = 0;
   let timer = 0;
   let recognizer: Recognizer | null = null;
+  /** 最近一次识别结果：题区变了要按新的划分重算，识别本身不用重跑 */
+  let lastResult: { lines: RecognizedLine[] } | null = null;
   let recognizing = false;
   /**
    * 还有一次识别没做。
@@ -414,6 +433,7 @@ export function mount(root: HTMLElement): void {
         }
       }
 
+      drawRegions();
       if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor });
       if (mode === 'eraser') drawEraserCursor();
       drawSelection();
@@ -724,6 +744,13 @@ export function mount(root: HTMLElement): void {
   }
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (mode === 'region') {
+      const point = canvasPoint(e);
+      regionDrag = { id: e.pointerId, x0: point.x, y0: point.y, x1: point.x, y1: point.y };
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      e.preventDefault();
+      return;
+    }
     if (mode === 'pan') {
       panDrag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, viewX: view.x, viewY: view.y };
       try { canvas.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
@@ -743,6 +770,13 @@ export function mount(root: HTMLElement): void {
       draw();
       return;
     }
+    if (regionDrag && e.pointerId === regionDrag.id) {
+      const point = canvasPoint(e);
+      regionDrag.x1 = point.x;
+      regionDrag.y1 = point.y;
+      draw();
+      return;
+    }
     if (panDrag && e.pointerId === panDrag.id) {
       view.x = panDrag.viewX + (e.clientX - panDrag.startX);
       view.y = panDrag.viewY + (e.clientY - panDrag.startY);
@@ -752,6 +786,13 @@ export function mount(root: HTMLElement): void {
   });
 
   const endCanvasPointer = (e: PointerEvent): void => {
+    if (regionDrag && e.pointerId === regionDrag.id) {
+      const drag = regionDrag;
+      regionDrag = null;
+      try { canvas.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      commitRegion(drag);
+      return;
+    }
     if (panDrag && e.pointerId === panDrag.id) {
       panDrag = null;
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
@@ -773,6 +814,49 @@ export function mount(root: HTMLElement): void {
     draw();
   });
 
+  /**
+   * 落下一个题区。
+   *
+   * 框里的行是一道题，框外同一竖带里的行是上下文。
+   * 框是世界坐标的，笔迹变了不消失 —— 重新与当前的行求交就行。
+   */
+  function commitRegion(drag: { x0: number; y0: number; x1: number; y1: number }): void {
+    const box: Box = {
+      x: Math.min(drag.x0, drag.x1),
+      y: Math.min(drag.y0, drag.y1),
+      w: Math.abs(drag.x1 - drag.x0),
+      h: Math.abs(drag.y1 - drag.y0),
+    };
+    // 误触：太小不算框
+    if (box.w < 10 || box.h < 10) {
+      draw();
+      return;
+    }
+    regions.push(box);
+    rebuildOutcomes();
+    draw();
+    renderDetails(computeRows());
+    setStatus('框里的式子是要算的题，框外的等式给它提供变量的值', 'done');
+  }
+
+  /** 画框：只有框选模式才画，平时纸面干干净净。 */
+  function drawRegions(): void {
+    if (mode !== 'region' && !regionDrag) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(47, 99, 216, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    for (const box of regions) {
+      ctx.strokeRect(box.x, box.y, box.w, box.h);
+    }
+    if (regionDrag) {
+      const x = Math.min(regionDrag.x0, regionDrag.x1);
+      const y = Math.min(regionDrag.y0, regionDrag.y1);
+      ctx.strokeRect(x, y, Math.abs(regionDrag.x1 - regionDrag.x0), Math.abs(regionDrag.y1 - regionDrag.y0));
+    }
+    ctx.restore();
+  }
+
   function drawEraserCursor(): void {
     if (!eraserPoint) return;
     ctx.save();
@@ -784,6 +868,76 @@ export function mount(root: HTMLElement): void {
     ctx.fillStyle = 'rgba(47, 99, 216, 0.1)';
     ctx.fill();
     ctx.restore();
+  }
+
+  // ---------- 题区 ----------
+
+  /** 每行的上下文变量与是否出答案，由 rebuildOutcomes 填好 */
+  const rowVars = new Map<string, Record<string, number>>();
+  const rowShows = new Map<string, boolean>();
+
+  /**
+   * 按题区把行分组。
+   *
+   * 用户框过的行是一道题（最后一行是要算的式子，其余是上下文）；
+   * 没框的行各自成题，同一带里的其余行是它的上下文。
+   */
+  function computeProblems(rows: readonly RowView[]): ProblemView<RowView>[] {
+    return computeProblemsIn(
+      rows,
+      regions,
+      (row, region) => overlap(row.bbox, region) > IN_REGION_THRESHOLD,
+    );
+  }
+
+  /** 找一行对应的识别结果。 */
+  function findLine(row: RowView): RecognizedLine | undefined {
+    return lastResult?.lines.find((l) => overlap(l.bbox, row.bbox) > 0.25);
+  }
+
+  /** 上下文里的等式给题提供变量的值。 */
+  function contextVars(rows: readonly RowView[]): Record<string, number> {
+    const lines = rows.map((row) => findLine(row)).filter((l): l is RecognizedLine => !!l);
+    return contextVarsOf(lines);
+  }
+
+  /** 重新按题算出每一行的结果。题区变了不用重跑识别，只要重算结果。 */
+  function rebuildOutcomes(): void {
+    if (!lastResult) return;
+    const rows = computeRows();
+    const problems = computeProblems(rows);
+    rowVars.clear();
+    rowShows.clear();
+
+    const build = (row: RowView, vars: Record<string, number>, showAnswer: boolean): void => {
+      const line = findLine(row);
+      if (!line) return;
+      // 手动改过的行以用户的修改为准：笔迹没变，就不让识别结果再覆盖它
+      if (tokenEdits.has(row.signature) && outcomeCache.has(row.signature)) return;
+      outcomeCache.set(row.signature, buildOutcome(line, row.signature, row.bbox, vars, showAnswer));
+    };
+
+    for (const problem of problems) {
+      const vars = contextVars(problem.context);
+      build(problem.expression, vars, true);
+      rowVars.set(problem.expression.signature, vars);
+      rowShows.set(problem.expression.signature, true);
+      // 题里的其他行（框里但不是最后一行）：不单独出答案
+      for (const row of problem.rows) {
+        if (row === problem.expression) continue;
+        build(row, vars, false);
+        rowVars.set(row.signature, vars);
+        rowShows.set(row.signature, false);
+      }
+    }
+
+    const live = new Set(rows.map((r) => r.signature));
+    for (const key of [...outcomeCache.keys()]) {
+      if (!live.has(key)) outcomeCache.delete(key);
+    }
+    for (const key of [...tokenEdits.keys()]) {
+      if (!live.has(key)) tokenEdits.delete(key);
+    }
   }
 
   // ---------- 识别 ----------
@@ -814,21 +968,8 @@ export function mount(root: HTMLElement): void {
       if (!recognizer) recognizer = await createRecognizer();
       const result = await recognizer.recognize(strokes);
 
-      const rows = computeRows();
-      for (const row of rows) {
-        const line = result.lines.find((l) => overlap(l.bbox, row.bbox) > 0.25);
-        if (!line) continue;
-        // 手动改过的行以用户的修改为准：笔迹没变，就不让识别结果再覆盖它
-        if (tokenEdits.has(row.signature) && outcomeCache.has(row.signature)) continue;
-        outcomeCache.set(row.signature, buildOutcome(line, row.signature, row.bbox));
-      }
-      const live = new Set(rows.map((r) => r.signature));
-      for (const key of [...outcomeCache.keys()]) {
-        if (!live.has(key)) outcomeCache.delete(key);
-      }
-      for (const key of [...tokenEdits.keys()]) {
-        if (!live.has(key)) tokenEdits.delete(key);
-      }
+      lastResult = result;
+      rebuildOutcomes();
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
       reviewNote = result.note ?? null;
@@ -916,16 +1057,28 @@ export function mount(root: HTMLElement): void {
    * 结果接在哪、式子多大也在此刻按当前可见范围定下来，
    * 这样之后拖动画布不会让已经写好的结果跳来跳去。
    */
-  function buildOutcome(source: RecognizedLine, signature: string, row: Box): LineOutcome {
+  function buildOutcome(
+    source: RecognizedLine,
+    signature: string,
+    row: Box,
+    vars: Record<string, number>,
+    showAnswer: boolean,
+  ): LineOutcome {
     const edits = tokenEdits.get(signature);
     const applied = applyEdits(source.tokens, edits);
     if (edits && !applied.edited) tokenEdits.delete(signature);
-    const outcome = evaluateLine({ ...source, tokens: applied.tokens }, source, applied.edited);
+    const outcome = evaluateLine({ ...source, tokens: applied.tokens }, source, applied.edited, vars, showAnswer);
     measureOutcome(outcome, row);
     return outcome;
   }
 
-  function evaluateLine(line: RecognizedLine, source: RecognizedLine, edited: boolean): LineOutcome {
+  function evaluateLine(
+    line: RecognizedLine,
+    source: RecognizedLine,
+    edited: boolean,
+    vars: Record<string, number>,
+    showAnswer: boolean,
+  ): LineOutcome {
     // 置信度拿不到时是空的，此时不能因为"没有把握"就把结果判成未知
     const known = line.tokens.map((t) => t.confidence).filter((c): c is number => c !== undefined);
     const minConfidence = known.length ? Math.min(...known) : undefined;
@@ -954,9 +1107,11 @@ export function mount(root: HTMLElement): void {
     if (!parsed.ok) {
       return { ...base, result: '', unknown: false, error: parsed.error.message };
     }
+    // 上下文里的变量：同一竖带里的等式（比如 x = 3）给这一行提供变量的值
+    const context = { vars, fns: {} };
     // 等式没有唯一的值：两边都是数时比相等，不相等就说明写错了
     if (parsed.value.kind === 'equation') {
-      const checked = checkEquation(parsed.value);
+      const checked = checkEquation(parsed.value, context);
       if (checked.ok) {
         return {
           ...base,
@@ -967,7 +1122,7 @@ export function mount(root: HTMLElement): void {
       }
       return { ...base, result: '', unknown: false, error: '这是一个方程' };
     }
-    const evaluated = evaluate(parsed.value);
+    const evaluated = evaluate(parsed.value, context);
     if (!evaluated.ok) {
       return { ...base, result: '', unknown: false, error: evaluated.error.message };
     }
@@ -975,6 +1130,8 @@ export function mount(root: HTMLElement): void {
       ...base,
       result: formatNumber(evaluated.value),
       unknown: minConfidence !== undefined && minConfidence < UNKNOWN_CONFIDENCE,
+      // 这一行是题的一部分（框里但不是最后一行），不单独出答案
+      ...(showAnswer ? {} : { noAnswer: true }),
     };
   }
 
@@ -1037,7 +1194,12 @@ export function mount(root: HTMLElement): void {
 
       const title = document.createElement('div');
       title.className = 'detail-title';
-      title.textContent = o.error ? `无法求值：${o.error}` : `${o.expression} = ${o.unknown ? '?' : o.result}`;
+      // 题里的其他行不出答案：只写式子，不写 "= "
+      title.textContent = o.error
+        ? `无法求值：${o.error}`
+        : o.noAnswer
+          ? o.expression
+          : `${o.expression} = ${o.unknown ? '?' : o.result}`;
       item.appendChild(title);
 
       if (o.edited) {
@@ -1156,6 +1318,22 @@ export function mount(root: HTMLElement): void {
         const note = document.createElement('p');
         note.className = 'field-note';
         note.textContent = '点一下规整后的符号：可以改成别的符号，也可以在它前面或后面加一个，或者删掉它';
+        host.appendChild(note);
+      },
+    },
+    {
+      id: 'region',
+      title: BLOCK_LABELS.region,
+      icon: borderStyleIcon,
+      hasSettings: true,
+      compact: (host) => {
+        host.appendChild(clearRegionsButton());
+      },
+      full: (host) => {
+        host.appendChild(clearRegionsButton());
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.textContent = '拖一个框：框里的式子是要算的题，框外的等式给它提供变量的值';
         host.appendChild(note);
       },
     },
@@ -1298,12 +1476,31 @@ export function mount(root: HTMLElement): void {
     panDrag = null;
     tapStart = null;
     canvas.style.cursor = next === 'eraser' ? 'none' : next === 'pan' ? 'grab' : next === 'select' ? 'pointer' : 'crosshair';
+    regionDrag = null;
     draw();
     syncDockState();
     refreshBlockBodies('eraser');
     refreshBlockBodies('pan');
+    refreshBlockBodies('region');
     if (next === 'select') setStatus('点一下规整后的符号就能改', 'done');
     if (next === 'pan') setStatus('拖动纸面可以移到任意位置', 'done');
+    if (next === 'region') setStatus('拖一个框：框里的式子是要算的题，框外的等式给它提供变量的值', 'done');
+  }
+
+  /** 清空题区：框选不进撤销栈，要撤销就再框一次或者清空。 */
+  function clearRegionsButton(): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mode-btn';
+    btn.textContent = '清空题区';
+    btn.addEventListener('click', () => {
+      regions.length = 0;
+      rebuildOutcomes();
+      draw();
+      renderDetails(computeRows());
+      setStatus('题区已清空', 'done');
+    });
+    return btn;
   }
 
   function eraserToggle(): HTMLElement {
@@ -2014,7 +2211,16 @@ export function mount(root: HTMLElement): void {
       : action === 'replace' ? replaceAt(current, sel.index, symbol!)
       : insertAt(current, action === 'before' ? sel.index : sel.index + 1, symbol!);
     tokenEdits.set(sel.signature, { base: textsOf(outcome.source.tokens), slots });
-    outcomeCache.set(sel.signature, buildOutcome(outcome.source, sel.signature, outcome.source.bbox));
+    outcomeCache.set(
+      sel.signature,
+      buildOutcome(
+        outcome.source,
+        sel.signature,
+        outcome.source.bbox,
+        rowVars.get(sel.signature) ?? {},
+        rowShows.get(sel.signature) ?? true,
+      ),
+    );
 
     closeEditor();
     draw();
