@@ -324,12 +324,12 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
   端侧符号模型照常可用。
 - **带 beta 的版本打不了 MSI**：Tauri 说 "optional pre-release identifier in app
   version must be numeric-only" —— WiX 的版本号里放不了 `beta.1`。
-  预发布版本要出 MSI，就把预发布号写成纯数字：`0.0.1-1` 能打MSI
-  （MSI 的 ProductVersion 变成 0.0.1.1），`0.0.1-beta.1` 不行。
+  预发布版本要出 MSI，就把预发布号写成纯数字：`0.1.0-1` 能打MSI
+  （MSI 的 ProductVersion 变成 0.1.0.1），`0.1.0-beta.1` 不行。
   NSIS 与 MSI 都是正式支持的安装器，命令见「发布」一节。
 - **MSI 里版本里的数字部分每次发布都要变**：WiX v3 的 File 元素没有 Version 属性，
   文件的版本只能从 PE 版本资源里读；带版本的文件也不吃哈希校验，
-  换不换由 REINSTALLMODE 的 `v` 决定 —— 数字部分不变（`0.0.1-1` → `0.0.1-2`），
+  换不换由 REINSTALLMODE 的 `v` 决定 —— 数字部分不变（`0.1.0-1` → `0.1.0-2`），
   升级时旧 exe 会留在那儿。预发布号只当标记用，数字部分才是发布序号。
 - **Tauri 自己打的资源组件过不了 ICE38**：Tauri 为 `bundle.resources` 里的每个文件
   生成一个组件，KeyPath 是文件本身（`Component/@KeyPath="yes"`）——
@@ -480,12 +480,12 @@ README 与文档里不要用 emoji。
 ```bash
 # 版本号在三处（桌面端两处要一致）：tauri.conf.json 与 Cargo.toml 的 version，
 # 安卓在 build.gradle 的 versionName / versionCode（versionCode 要递增）
-# apps/desktop/src-tauri/tauri.conf.json  "version": "0.0.1-1"
-# apps/desktop/src-tauri/Cargo.toml       version = "0.0.1-1"
+# apps/desktop/src-tauri/tauri.conf.json  "version": "0.1.0-1"
+# apps/desktop/src-tauri/Cargo.toml       version = "0.1.0-1"
 # apps/mobile/android/app/build.gradle   versionName / versionCode
 # 数字部分（0.0.N）每次发布都要加一，预发布号只当标记用 —— 见「踩过的坑」
 
-git tag v0.0.1-1
+git tag v0.1.0-1
 git push origin master --tags
 ```
 
