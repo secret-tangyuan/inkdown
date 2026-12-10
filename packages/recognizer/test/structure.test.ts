@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildShapes } from '../src/index.js';
+import { buildShapes, detectScripts } from '../src/index.js';
 import type { Stroke } from '@inkdown/ink';
 
 const stroke = (id: string, x0: number, y0: number, x1: number, y1: number): Stroke => ({
@@ -18,6 +18,46 @@ const digit = (id: string, x: number, y: number): Stroke[] => [
   stroke(`${id}-r`, x + 20, y, x + 20, y + 40),
   stroke(`${id}-b`, x, y + 40, x + 20, y + 40),
 ];
+
+describe('上下标的判据', () => {
+  const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+
+  it('小一号又偏上的块是上标', () => {
+    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 0, 10, 20)], ['x', '2'], 40);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.position).toBe('sup');
+    expect(pairs[0]!.base).toEqual([0]);
+    expect(pairs[0]!.mark).toEqual([1]);
+  });
+
+  it('小一号又偏下的块是下标', () => {
+    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 25, 10, 20)], ['a', '1'], 40);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.position).toBe('sub');
+  });
+
+  it('大小一样只是挨得近，不是上下标', () => {
+    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 0, 20, 40)], ['x', 'y'], 40);
+    expect(pairs).toHaveLength(0);
+  });
+
+  it('小数点太小，不是角标', () => {
+    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 34, 4, 4)], ['1', '.'], 40);
+    expect(pairs).toHaveLength(0);
+  });
+
+  it('基座往前吞掉紧挨着的数位', () => {
+    // "12³"：基座是 1 与 2 两个数位，不是只有一个 2
+    const pairs = detectScripts(
+      [box(0, 0, 10, 40), box(12, 0, 10, 40), box(28, 0, 10, 20)],
+      ['1', '2', '3'],
+      40,
+    );
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.base).toEqual([0, 1]);
+    expect(pairs[0]!.mark).toEqual([2]);
+  });
+});
 
 describe('分式的几何判据', () => {
   it('上下叠着加一条横杠是分式', () => {
@@ -62,6 +102,59 @@ describe('分式的几何判据', () => {
     expect(shapes).toHaveLength(2);
     expect(shapes[0]!.kind).toBe('fraction');
     expect(shapes[1]!.kind).toBe('symbols');
+  });
+
+  it('顶盖左端挂着钩、下面有内容，是根号', () => {
+    // 钩：一笔下去再上来，右端落在顶盖的左端
+    const hook: Stroke = {
+      id: 'hook',
+      source: 'pen',
+      points: [
+        { x: 0, y: 0, p: 0.5, t: 0 },
+        { x: 10, y: 20, p: 0.5, t: 10 },
+        { x: 20, y: 0, p: 0.5, t: 20 },
+      ],
+    };
+    const strokes = [
+      hook,
+      stroke('top', 20, 0, 60, 0),
+      stroke('body-l', 30, 10, 30, 50),
+      stroke('body-t', 30, 10, 50, 10),
+    ];
+    const shapes = buildShapes(strokes, 40);
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]!.kind).toBe('root');
+    const r = shapes[0] as Extract<(typeof shapes)[number], { kind: 'root' }>;
+    expect(r.sign.strokes.map((s) => s.id)).toEqual(['hook', 'top']);
+    expect(r.body.strokes.map((s) => s.id)).toEqual(['body-l', 'body-t']);
+  });
+
+  it('只有一根横线、下面没内容，不是根号', () => {
+    const strokes = [stroke('top', 20, 0, 60, 0), stroke('body-l', 30, 10, 30, 50)];
+    const shapes = buildShapes(strokes, 40);
+    expect(shapes.every((s) => s.kind === 'symbols')).toBe(true);
+  });
+
+  it('高个子数字旁边的加号不是根号', () => {
+    // 一笔写成的 1 又高又长，加号在它右边：
+    // 顶盖左端没有挂着钩，被开方式也没有 —— 只是普通的加号
+    const strokes = [
+      stroke('one', 0, 0, 20, 260),
+      stroke('plus-h', 40, 120, 90, 120),
+      stroke('plus-v', 65, 95, 65, 145),
+    ];
+    const shapes = buildShapes(strokes, 260);
+    expect(shapes.every((s) => s.kind === 'symbols')).toBe(true);
+  });
+
+  it('穿过顶盖的那一笔不是被开方式', () => {
+    // 加号的竖笔穿过横杠：它是被开方式的话，加号就整个被吃掉了
+    const strokes = [
+      stroke('plus-h', 40, 120, 90, 120),
+      stroke('plus-v', 65, 95, 65, 145),
+    ];
+    const shapes = buildShapes(strokes, 260);
+    expect(shapes.every((s) => s.kind === 'symbols')).toBe(true);
   });
 
   it('空笔画列表没有构造', () => {

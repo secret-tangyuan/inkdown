@@ -4,7 +4,7 @@ import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
-import { buildShapes, type Group } from '../structure.js';
+import { buildShapes, detectScripts, type Group } from '../structure.js';
 import { refineSegments, type Segment, type SymbolClassifier } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
 import { toInternalSymbol } from '../symbols.js';
@@ -128,21 +128,35 @@ async function buildLayout(
       continue;
     }
 
-    const top = await buildLayout(shape.numerator.strokes, charHeight, classify, skipRefine);
-    const bottom = await buildLayout(shape.denominator.strokes, charHeight, classify, skipRefine);
-    const bar = await classifyGroup(shape.bar, charHeight, classify, skipRefine);
-    // 分数线自己也是一个叶子：渲染时要在那个位置画一条横杠
-    const barNode: LayoutNode = bar.nodes[0] ?? {
-      kind: 'leaf',
-      text: '-',
-      box: { x: shape.bar.box.x, y: shape.bar.box.y, w: shape.bar.box.w, h: shape.bar.box.h },
-    };
+    if (shape.kind === 'fraction') {
+      const top = await buildLayout(shape.numerator.strokes, charHeight, classify, skipRefine);
+      const bottom = await buildLayout(shape.denominator.strokes, charHeight, classify, skipRefine);
+      const bar = await classifyGroup(shape.bar, charHeight, classify, skipRefine);
+      // 分数线自己也是一个叶子：渲染时要在那个位置画一条横杠
+      const barNode: LayoutNode = bar.nodes[0] ?? {
+        kind: 'leaf',
+        text: '-',
+        box: { x: shape.bar.box.x, y: shape.bar.box.y, w: shape.bar.box.w, h: shape.bar.box.h },
+      };
+      children.push({
+        kind: 'stack',
+        box: unionBoxes([top.node.box, barNode.box, bottom.node.box]),
+        children: [top.node, barNode, bottom.node],
+      });
+      tokens.push(...top.tokens, ...bar.tokens, ...bottom.tokens);
+      continue;
+    }
+
+    // 根号：钩与顶盖是根号的一部分，被开方式才是内容
+    const body = await buildLayout(shape.body.strokes, charHeight, classify, skipRefine);
     children.push({
-      kind: 'stack',
-      box: unionBoxes([top.node.box, barNode.box, bottom.node.box]),
-      children: [top.node, barNode, bottom.node],
+      kind: 'enclose',
+      box: unionBoxes([shape.sign.box, body.node.box]),
+      body: body.node,
+      mark: 'radical',
+      over: { x: shape.sign.box.x, y: shape.sign.box.y, w: shape.sign.box.w, h: shape.sign.box.h },
     });
-    tokens.push(...top.tokens, ...bar.tokens, ...bottom.tokens);
+    tokens.push(...body.tokens);
   }
 
   const box = unionBoxes(children.map((c) => c.box));
@@ -163,16 +177,60 @@ async function classifyGroup(
     ? await Promise.all(base.map(async (segment) => ({ segment, guess: await classify(segment.strokes) })))
     : await refineSegments(base, classify, isValidExpression, charHeight);
 
-  const nodes: LayoutNode[] = [];
-  const tokens: RecognizedToken[] = [];
-  for (const { segment, guess } of results) {
-    nodes.push({
+  const leafOf = (i: number): LayoutNode => {
+    const { segment, guess } = results[i]!;
+    return {
       kind: 'leaf',
       text: guess.label,
       confidence: guess.confidence,
       box: { x: segment.box.x, y: segment.box.y, w: segment.box.w, h: segment.box.h },
+    };
+  };
+
+  // 上下标：角标比正文小一截，又偏上或偏下
+  const scripts = detectScripts(
+    results.map((r) => r.segment.box),
+    results.map((r) => r.guess.label),
+    charHeight,
+  );
+
+  const nodes: LayoutNode[] = [];
+  const tokens: RecognizedToken[] = [];
+  let i = 0;
+  while (i < results.length) {
+    const pair = scripts.find((p) => p.base[0] === i);
+    if (!pair) {
+      const { segment, guess } = results[i]!;
+      nodes.push(leafOf(i));
+      tokens.push({ text: guess.label, confidence: guess.confidence, bbox: segment.box });
+      i++;
+      continue;
+    }
+
+    const baseLeaves = pair.base.map(leafOf);
+    const markLeaves = pair.mark.map(leafOf);
+    const baseNode: LayoutNode = {
+      kind: 'row',
+      box: unionBoxes(baseLeaves.map((n) => n.box)),
+      children: baseLeaves,
+    };
+    const markNode: LayoutNode = {
+      kind: 'row',
+      box: unionBoxes(markLeaves.map((n) => n.box)),
+      children: markLeaves,
+    };
+    nodes.push({
+      kind: 'script',
+      box: unionBoxes([baseNode.box, markNode.box]),
+      base: baseNode,
+      mark: markNode,
+      position: pair.position,
     });
-    tokens.push({ text: guess.label, confidence: guess.confidence, bbox: segment.box });
+    for (const k of [...pair.base, ...pair.mark]) {
+      const { segment, guess } = results[k]!;
+      tokens.push({ text: guess.label, confidence: guess.confidence, bbox: segment.box });
+    }
+    i = pair.mark[pair.mark.length - 1]! + 1;
   }
   return { nodes, tokens };
 }

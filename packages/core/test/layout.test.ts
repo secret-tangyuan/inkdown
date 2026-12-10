@@ -72,6 +72,59 @@ describe('结构树求值', () => {
     expect(formatLayout(row([leaf('1'), leaf('2'), leaf('+'), leaf('3')]))).toBe('12 + 3');
   });
 
+  it('根号算成平方根', () => {
+    const node: LayoutNode = {
+      kind: 'enclose',
+      box: box(0, 0, 40, 40),
+      body: row([leaf('1'), leaf('6')]),
+      mark: 'radical',
+    };
+    expect(valueOf(node)).toBe(4);
+  });
+
+  it('上标当幂', () => {
+    const node: LayoutNode = {
+      kind: 'script',
+      box: box(0, 0, 40, 40),
+      base: row([leaf('2')]),
+      mark: row([leaf('3')]),
+      position: 'sup',
+    };
+    expect(valueOf(node)).toBe(8);
+  });
+
+  it('下标只是标记，不改数值', () => {
+    const node: LayoutNode = {
+      kind: 'script',
+      box: box(0, 0, 40, 40),
+      base: row([leaf('7')]),
+      mark: row([leaf('1')]),
+      position: 'sub',
+    };
+    expect(valueOf(node)).toBe(7);
+  });
+
+  it('根号写出来是根号，不是字母', () => {
+    const node: LayoutNode = {
+      kind: 'enclose',
+      box: box(0, 0, 40, 40),
+      body: row([leaf('1'), leaf('6')]),
+      mark: 'radical',
+    };
+    expect(formatLayout(node)).toBe('√16');
+  });
+
+  it('上标写出来是幂', () => {
+    const node: LayoutNode = {
+      kind: 'script',
+      box: box(0, 0, 40, 40),
+      base: row([leaf('2')]),
+      mark: row([leaf('3')]),
+      position: 'sup',
+    };
+    expect(formatLayout(node)).toBe('2^3');
+  });
+
   it('只有一个符号算不出式子', () => {
     const parsed = parseLayout(leaf('3'));
     expect(parsed.ok).toBe(false);
