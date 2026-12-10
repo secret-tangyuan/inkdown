@@ -71,6 +71,34 @@ describe('按 x 投影切符号', () => {
     expect(groups[0]![0]!.id).toBe('left');
     expect(groups[1]![0]!.id).toBe('right');
   });
+
+  it('分数线不吞掉上下两边的内容', () => {
+    // 分数线上下都有内容，它横跨整列，不能参与 x 投影，
+    // 否则分子分母被并进横线那一段
+    const groups = groupStrokesByX([
+      stroke('num', 30, 0, 40, 20),
+      stroke('bar', 25, 30, 45, 30),
+      stroke('den', 30, 40, 40, 60),
+    ]);
+    const ids = groups.map((g) => g.map((s) => s.id));
+    expect(ids).toContainEqual(['bar']);
+    expect(ids.some((g) => g.includes('bar') && g.length > 1)).toBe(false);
+  });
+
+  it('等号的两条横线仍然合为一段', () => {
+    // 两条横线都比字高的一半长，但上下对齐成对，是等号不是两根横笔
+    const groups = groupStrokesByX([
+      stroke('one', 0, 0, 10, 60),
+      stroke('eqTop', 30, 20, 80, 20),
+      stroke('eqBottom', 30, 36, 80, 36),
+      stroke('two', 90, 0, 100, 60),
+    ]);
+    expect(groups.map((g) => g.map((s) => s.id))).toEqual([
+      ['one'],
+      ['eqTop', 'eqBottom'],
+      ['two'],
+    ]);
+  });
 });
 
 describe('按纵向位置分行', () => {
@@ -122,5 +150,16 @@ describe('按纵向位置分行', () => {
   it('单条笔画返回一行', () => {
     const rows = groupStrokesByRows([stroke('a', 0, 0, 20, 40)]);
     expect(rows).toHaveLength(1);
+  });
+
+  it('一根高个子笔画不会把整页的行合并放宽', () => {
+    // 根号钩子这类笔画高是字高的两倍，拿它当基准会把行合并的门槛抬高一倍，
+    // 上下两行数字之间的正常间隙也会被当成同一行
+    const rows = groupStrokesByRows([
+      stroke('a', 0, 0, 20, 60),
+      stroke('b', 0, 85, 20, 145),
+      stroke('tall', 500, 200, 520, 320),
+    ]);
+    expect(rows).toHaveLength(3);
   });
 });

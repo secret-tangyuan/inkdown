@@ -14,9 +14,26 @@ import { pointsBox, type Box, type Point, type Stroke } from '@inkdown/ink';
  * 切符号分三步：
  *   1. 按"折线真实相交"聚成连通块；
  *   2. 块内按宽高比分出主体与附属（加号的横笔是附属）；
- *   3. 又宽又扁的横笔（减号、分数线）单独成符号——
- *      它两端的墨迹会盖住左右邻居，不能参与投影切分。
+ *   3. 上下都有内容的长横线（分数线、竖式减法线）单独成符号——
+ *      它横跨整列，两端的墨迹会盖住左右邻居，不能参与投影切分。
  */
+
+/** 分隔线的最小长度（相对字高）。 */
+const SEPARATOR_MIN_RATIO = 0.4;
+/** 分隔线的厚度上限（相对字高）。 */
+const SEPARATOR_THIN_RATIO = 0.15;
+/** 分隔线与上下内容的最小重叠（相对分隔线长度）。 */
+const SEPARATOR_OVERLAP_RATIO = 0.3;
+
+/** 一个连通块切出来的组：主体笔画、附属笔画与它的几何信息。 */
+interface ClusterGroup {
+  main: Stroke[];
+  extra: Stroke[];
+  box: Box;
+  left: number;
+  right: number;
+  centre: number;
+}
 
 /** 把笔画按 x 投影切成符号。 */
 export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): Stroke[][] {
@@ -30,9 +47,7 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
   const clusters = clusterByIntersection(strokes, boxes);
 
   // 每个连通块里，窄笔画是主体，宽笔画是附属（例如加号的横）
-  const groups: {
-    main: Stroke[]; extra: Stroke[]; left: number; right: number; centre: number; isBar: boolean;
-  }[] = [];
+  const groups: ClusterGroup[] = [];
   for (const cluster of clusters) {
     const cboxes = cluster.map((i) => boxes[i]!);
     const groupWidth = Math.max(...cboxes.map((b) => b.w));
@@ -41,20 +56,23 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
     const wide = narrow.length ? cluster.filter((i) => !narrow.includes(i)) : [];
     const main = narrow.length ? narrow : cluster;
     const mainBoxes = main.map((i) => boxes[i]!);
-    const block = unionBox(main.map((i) => strokes[i]!));
     groups.push({
       main: main.map((i) => strokes[i]!),
       extra: wide.map((i) => strokes[i]!),
+      box: unionBox(cluster.map((i) => strokes[i]!)),
       left: Math.min(...mainBoxes.map((b) => b.x)),
       right: Math.max(...mainBoxes.map((b) => b.x + b.w)),
       centre: mainBoxes.reduce((sum, b) => sum + b.x + b.w / 2, 0) / mainBoxes.length,
-      // 又宽又扁：减号、分数线这类横笔，单独成符号
-      isBar: narrow.length === 0 && block.w > block.h * 2 && block.w > medianHeight * 0.6,
     });
   }
 
+  // 分隔线：上下都有内容的长横线，单独成符号
   const bars: typeof groups = [];
-  const others = groups;
+  const others: typeof groups = [];
+  for (const g of groups) {
+    if (isSeparator(g, groups, medianHeight)) bars.push(g);
+    else others.push(g);
+  }
 
   const result: { strokes: Stroke[]; x: number }[] = [];
 
@@ -103,6 +121,34 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
 
   result.sort((a, b) => a.x - b.x);
   return result.map((r) => r.strokes);
+}
+
+/**
+ * 这一组是不是分隔线。
+ *
+ * 分数线与竖式的减法线都长这样：一条长横线，上下都有内容。
+ * 它横跨整列，两端的墨迹会盖住左右的邻居，
+ * 所以不能参与 x 投影，得单独成一个符号。
+ *
+ * 减号与等号不长这样：它们与左右的符号在同一基线上，上下没有内容，
+ * 留在投影里才对。把它们误当成分隔线，整行就散了。
+ */
+function isSeparator(group: ClusterGroup, groups: readonly ClusterGroup[], charHeight: number): boolean {
+  if (charHeight <= 0) return false;
+  const { box } = group;
+  if (box.h > charHeight * SEPARATOR_THIN_RATIO) return false;
+  if (box.w < charHeight * SEPARATOR_MIN_RATIO) return false;
+
+  let above = false;
+  let below = false;
+  for (const other of groups) {
+    if (other === group) continue;
+    const overlap = Math.min(box.x + box.w, other.box.x + other.box.w) - Math.max(box.x, other.box.x);
+    if (overlap < box.w * SEPARATOR_OVERLAP_RATIO) continue;
+    if (other.box.y + other.box.h <= box.y + charHeight * SEPARATOR_THIN_RATIO) above = true;
+    else if (other.box.y >= box.y + box.h - charHeight * SEPARATOR_THIN_RATIO) below = true;
+  }
+  return above && below;
 }
 
 function unionBox(strokes: readonly Stroke[]): Box {
@@ -221,8 +267,8 @@ export function clusterStrokesByRows(strokes: readonly Stroke[], toleranceRatio 
  * 否则算出来的字高是零，任何间隙都会把行拆开。
  */
 function charHeightOf(boxes: readonly Box[]): number {
-  const heights = boxes.map((b) => b.h).filter((h) => h > 0);
-  return heights.length ? Math.max(...heights) : 0;
+  const heights = boxes.map((b) => b.h).filter((h) => h > 0).sort((a, b) => a - b);
+  return heights.length ? heights[heights.length >> 1]! : 0;
 }
 
 /** 把垂直方向相接的笔画并成一条带。 */
