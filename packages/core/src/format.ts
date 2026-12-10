@@ -26,6 +26,8 @@ export function format(expr: Expr): string {
     }
     case 'call':
       return `${expr.name}(${expr.args.map(format).join(',')})`;
+    case 'equation':
+      return `${format(expr.left)}=${format(expr.right)}`;
   }
 }
 

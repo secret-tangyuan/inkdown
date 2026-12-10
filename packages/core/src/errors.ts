@@ -1,4 +1,4 @@
-export type ErrorCode = 'syntax' | 'domain' | 'unknown-symbol' | 'empty';
+export type ErrorCode = 'syntax' | 'domain' | 'unknown-symbol' | 'empty' | 'equation';
 
 export interface CoreError {
   code: ErrorCode;

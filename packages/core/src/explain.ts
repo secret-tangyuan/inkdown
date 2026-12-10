@@ -40,6 +40,13 @@ function walk(expr: Expr, steps: string[]): number {
       steps.push(`${formatNumber(left)} ${symbolOf(expr.op)} ${formatNumber(right)} = ${formatNumber(value)}`);
       return value;
     }
+    case 'equation': {
+      const left = walk(expr.left, steps);
+      const right = walk(expr.right, steps);
+      const same = Math.abs(left - right) < 1e-9;
+      steps.push(`${formatNumber(left)} ${same ? '=' : '≠'} ${formatNumber(right)}`);
+      return Number.NaN;
+    }
     case 'call': {
       const values = expr.args.map((a) => walk(a, steps));
       const result = evaluate(expr);

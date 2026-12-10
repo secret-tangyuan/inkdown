@@ -8,3 +8,4 @@ export * from './explain.js';
 export * from './geometry.js';
 export * from './functions.js';
 export * from './semantic.js';
+export * from './equation.js';

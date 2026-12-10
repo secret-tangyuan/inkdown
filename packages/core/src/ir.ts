@@ -17,7 +17,14 @@ export type Expr =
   | { kind: 'binary'; op: BinaryOp; left: Expr; right: Expr }
   | { kind: 'unary'; op: UnaryOp; operand: Expr }
   | { kind: 'variable'; name: string }
-  | { kind: 'call'; name: string; args: Expr[] };
+  | { kind: 'call'; name: string; args: Expr[] }
+  /**
+   * 等式：左边 = 右边。
+   *
+   * 写了等号不是非法输入，它是一种算式形态：
+   * 两边都是数时是恒等式，有未知变量时是方程，一边是变量名时是赋值。
+   */
+  | { kind: 'equation'; left: Expr; right: Expr };
 
 export type ExprBuilder = Expr;
 

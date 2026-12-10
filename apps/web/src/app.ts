@@ -9,7 +9,7 @@ import {
   type Box,
   type Stroke,
 } from '@inkdown/ink';
-import { evaluate, explainSteps, formatLexemes, formatNumber, normalizeLexeme, parse } from '@inkdown/core';
+import { checkEquation, evaluate, explainSteps, formatLexemes, formatNumber, normalizeLexeme, parse } from '@inkdown/core';
 import { clusterStrokesByRows, createRegistry } from '@inkdown/recognizer';
 import type { RecognizedLine, Recognizer } from '@inkdown/recognizer';
 import {
@@ -915,6 +915,19 @@ export function mount(root: HTMLElement): void {
     const parsed = parse(lexemes);
     if (!parsed.ok) {
       return { ...base, result: '', unknown: false, error: parsed.error.message };
+    }
+    // 等式没有唯一的值：两边都是数时比相等，不相等就说明写错了
+    if (parsed.value.kind === 'equation') {
+      const checked = checkEquation(parsed.value);
+      if (checked.ok) {
+        return {
+          ...base,
+          result: checked.value ? '两边相等' : '',
+          unknown: false,
+          ...(checked.value ? {} : { error: '两边不相等' }),
+        };
+      }
+      return { ...base, result: '', unknown: false, error: '这是一个方程' };
     }
     const evaluated = evaluate(parsed.value);
     if (!evaluated.ok) {

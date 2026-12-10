@@ -19,12 +19,32 @@ class Parser {
   constructor(private readonly groups: LexemeGroup[]) {}
 
   parse(): Result<Expr> {
-    const expr = this.expression();
+    const expr = this.equation();
     if (!expr.ok) return expr;
     if (this.pos < this.groups.length) {
       return err({ code: 'syntax', message: '多余的符号', span: [this.pos, this.pos + 1] });
     }
     return expr;
+  }
+
+  /**
+   * 等式：expression (= expression)?
+   *
+   * 等号的优先级最低，一行里只能有一个。
+   */
+  private equation(): Result<Expr> {
+    const left = this.expression();
+    if (!left.ok) return left;
+    const g = this.peek();
+    if (!g || g.text !== '=') return left;
+    this.pos++;
+    const right = this.expression();
+    if (!right.ok) return right;
+    const after = this.peek();
+    if (after && after.text === '=') {
+      return err({ code: 'syntax', message: '一行里只能有一个等号', span: [this.pos, this.pos + 1] });
+    }
+    return ok({ kind: 'equation', left: left.value, right: right.value });
   }
 
   private peek(): LexemeGroup | undefined {
