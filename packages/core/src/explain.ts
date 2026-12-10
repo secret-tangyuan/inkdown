@@ -47,6 +47,17 @@ function walk(expr: Expr, steps: string[]): number {
       steps.push(`${formatNumber(num)} ÷ ${formatNumber(den)} = ${formatNumber(value)}`);
       return value;
     }
+    case 'root': {
+      const body = walk(expr.radicand, steps);
+      const value = body < 0 ? Number.NaN : Math.sqrt(body);
+      steps.push(`√${formatNumber(body)} = ${formatNumber(value)}`);
+      return value;
+    }
+    case 'script': {
+      const base = walk(expr.base, steps);
+      walk(expr.mark, steps);
+      return base;
+    }
     case 'equation': {
       const left = walk(expr.left, steps);
       const right = walk(expr.right, steps);

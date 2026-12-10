@@ -28,6 +28,16 @@ export function format(expr: Expr): string {
       return `${expr.name}(${expr.args.map(format).join(',')})`;
     case 'equation':
       return `${format(expr.left)}=${format(expr.right)}`;
+    case 'root': {
+      const body = format(expr.radicand);
+      const inner = expr.radicand.kind === 'binary' || expr.radicand.kind === 'unary' ? `(${body})` : body;
+      return `√${inner}`;
+    }
+    case 'script': {
+      const base = format(expr.base);
+      const mark = format(expr.mark);
+      return expr.position === 'sup' ? `${base}^${mark}` : `${base}_${mark}`;
+    }
     case 'frac': {
       const num = format(expr.numerator);
       const den = format(expr.denominator);

@@ -55,6 +55,28 @@ export function evaluate(expr: Expr, context: EvalContext = emptyContext): Resul
       return ok(num.value / den.value);
     }
 
+    case 'root': {
+      const radicand = evaluate(expr.radicand, context);
+      if (!radicand.ok) return radicand;
+      if (radicand.value < 0) {
+        return err({ code: 'domain', message: '根号里不能是负数' });
+      }
+      if (expr.degree) {
+        const degree = evaluate(expr.degree, context);
+        if (!degree.ok) return degree;
+        if (!Number.isInteger(degree.value) || degree.value < 2) {
+          return err({ code: 'domain', message: '根指数只能是大于一的整数' });
+        }
+        return ok(Math.pow(radicand.value, 1 / degree.value));
+      }
+      return ok(Math.sqrt(radicand.value));
+    }
+
+    case 'script': {
+      // 下标只是标记，不改变数值
+      return evaluate(expr.base, context);
+    }
+
     case 'equation':
       return err({ code: 'equation', message: '这是一个等式，要解出来才有值' });
 

@@ -9,4 +9,5 @@ export * from './geometry.js';
 export * from './functions.js';
 export * from './semantic.js';
 export * from './equation.js';
+export * from './layout.js';
 export * from './algebra/index.js';

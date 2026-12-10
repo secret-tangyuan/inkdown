@@ -9,6 +9,17 @@ const BINARY_OPS: Record<string, BinaryOp> = {
 const FUNCTIONS = new Set(['sqrt', 'sin', 'cos', 'tan', 'log', 'ln', 'abs']);
 
 /**
+ * 解析器吃的东西。
+ *
+ * 要么是一个记号（数字、运算符、括号、变量），
+ * 要么是已经算好的子式 —— 结构树里的分式、根式、上下标就是这么进来的：
+ * 几何已经认出了它们的形状，语法层不必再猜。
+ */
+export type ParseItem =
+  | { kind: 'token'; text: string; confidence: number }
+  | { kind: 'expr'; expr: Expr };
+
+/**
  * 递归下降解析：
  * expression -> term -> unary -> power -> primary
  * 词素组携带原始下标，错误 span 因此可以指回具体字符。
@@ -16,12 +27,12 @@ const FUNCTIONS = new Set(['sqrt', 'sin', 'cos', 'tan', 'log', 'ln', 'abs']);
 class Parser {
   private pos = 0;
 
-  constructor(private readonly groups: LexemeGroup[]) {}
+  constructor(private readonly items: readonly ParseItem[]) {}
 
   parse(): Result<Expr> {
     const expr = this.equation();
     if (!expr.ok) return expr;
-    if (this.pos < this.groups.length) {
+    if (this.pos < this.items.length) {
       return err({ code: 'syntax', message: '多余的符号', span: [this.pos, this.pos + 1] });
     }
     return expr;
@@ -36,19 +47,19 @@ class Parser {
     const left = this.expression();
     if (!left.ok) return left;
     const g = this.peek();
-    if (!g || g.text !== '=') return left;
+    if (textOf(g) !== '=') return left;
     this.pos++;
     const right = this.expression();
     if (!right.ok) return right;
     const after = this.peek();
-    if (after && after.text === '=') {
+    if (textOf(after) === '=') {
       return err({ code: 'syntax', message: '一行里只能有一个等号', span: [this.pos, this.pos + 1] });
     }
     return ok({ kind: 'equation', left: left.value, right: right.value });
   }
 
-  private peek(): LexemeGroup | undefined {
-    return this.groups[this.pos];
+  private peek(): ParseItem | undefined {
+    return this.items[this.pos];
   }
 
   private expression(): Result<Expr> {
@@ -58,7 +69,7 @@ class Parser {
     for (;;) {
       const g = this.peek();
       if (!g) break;
-      const t = g.text;
+      const t = textOf(g);
       if (t !== '+' && t !== '-') break;
       this.pos++;
       const right = this.term();
@@ -75,7 +86,7 @@ class Parser {
     for (;;) {
       const g = this.peek();
       if (!g) break;
-      const t = g.text;
+      const t = textOf(g);
       if (t === '×' || t === '/') {
         this.pos++;
         const right = this.unary();
@@ -95,7 +106,7 @@ class Parser {
   private unary(): Result<Expr> {
     const g = this.peek();
     if (!g) return err({ code: 'empty', message: '算式不完整' });
-    const t = g.text;
+    const t = textOf(g);
     if (t === '-' || t === '+') {
       this.pos++;
       const operand = this.unary();
@@ -110,7 +121,7 @@ class Parser {
     const base = this.primary();
     if (!base.ok) return base;
     const g = this.peek();
-    if (!g || g.text !== '^') return base;
+    if (textOf(g) !== '^') return base;
     this.pos++;
     const exponent = this.unary();
     if (!exponent.ok) return exponent;
@@ -120,6 +131,13 @@ class Parser {
   private primary(): Result<Expr> {
     const g = this.peek();
     if (!g) return err({ code: 'empty', message: '算式不完整' });
+
+    // 结构树里的嵌套构造：形状已经认出来了，直接收下
+    if (g.kind === 'expr') {
+      this.pos++;
+      return ok(g.expr);
+    }
+
     const t = g.text;
 
     if (isDigitChar(t[0] ?? '')) {
@@ -133,7 +151,7 @@ class Parser {
       const inner = this.expression();
       if (!inner.ok) return inner;
       const close = this.peek();
-      if (!close || close.text !== ')') {
+      if (textOf(close) !== ')') {
         return err({ code: 'syntax', message: '缺少右括号', span: [this.pos, this.pos + 1] });
       }
       this.pos++;
@@ -143,26 +161,27 @@ class Parser {
     if (FUNCTIONS.has(t)) {
       this.pos++;
       const close = this.peek();
-      if (!close || close.text !== '(') {
+      if (textOf(close) !== '(') {
         return err({ code: 'syntax', message: `${t} 后面需要括号`, span: [this.pos, this.pos + 1] });
       }
       this.pos++;
       const args: Expr[] = [];
       const afterOpen = this.peek();
-      if (afterOpen && afterOpen.text !== ')') {
+      if (textOf(afterOpen) !== '' && textOf(afterOpen) !== ')') {
         for (;;) {
           const arg = this.expression();
           if (!arg.ok) return arg;
           args.push(arg.value);
           const sep = this.peek();
           if (!sep) return err({ code: 'syntax', message: '括号没有闭合', span: [this.pos, this.pos + 1] });
-          if (sep.text === ',') { this.pos++; continue; }
-          if (sep.text === ')') break;
+          const sepText = textOf(sep);
+          if (sepText === ',') { this.pos++; continue; }
+          if (sepText === ')') break;
           return err({ code: 'syntax', message: '参数分隔符不正确', span: [this.pos, this.pos + 1] });
         }
       }
       const close2 = this.peek();
-      if (!close2 || close2.text !== ')') {
+      if (textOf(close2) !== ')') {
         return err({ code: 'syntax', message: '括号没有闭合', span: [this.pos, this.pos + 1] });
       }
       this.pos++;
@@ -182,9 +201,37 @@ class Parser {
   }
 }
 
+/** 记号的文本；已经是算好的子式没有文本。 */
+function textOf(item: ParseItem | undefined): string {
+  if (!item || item.kind === 'expr') return '';
+  return item.text;
+}
+
+/** 解析一串词素（扁平路径）。 */
 export function parse(lexemes: Lexeme[]): Result<Expr> {
   const lexed = lex(lexemes);
   if (!lexed.ok) return lexed;
   if (lexed.value.length === 0) return err({ code: 'empty', message: '还没有写下内容' });
-  return new Parser(lexed.value).parse();
+  return parseGroups(lexed.value);
+}
+
+/** 解析已经归一化好的词素组。 */
+export function parseGroups(groups: readonly LexemeGroup[]): Result<Expr> {
+  const items: ParseItem[] = groups.map((g) => ({
+    kind: 'token',
+    text: g.text,
+    confidence: g.confidence,
+  }));
+  return new Parser(items).parse();
+}
+
+/**
+ * 解析一串"记号或子式"。
+ *
+ * 结构树（分式、根式、上下标）走这条路：
+ * 嵌套的构造已经算成子式，语法层只管把它们和旁边的记号拼起来。
+ */
+export function parseItems(items: readonly ParseItem[]): Result<Expr> {
+  if (items.length === 0) return err({ code: 'empty', message: '还没有写下内容' });
+  return new Parser(items).parse();
 }

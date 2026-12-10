@@ -31,7 +31,17 @@ export type Expr =
    * 分数线上的横杠不是运算符，它把上下两块绑成一个整体。
    * 化简时它也是系数的容器：5/6 x 就是一个分式。
    */
-  | { kind: 'frac'; numerator: Expr; denominator: Expr };
+  | { kind: 'frac'; numerator: Expr; denominator: Expr }
+  /**
+   * 根式：被开方式，次数省略时是平方根。
+   */
+  | { kind: 'root'; radicand: Expr; degree?: Expr }
+  /**
+   * 上下标：基座与角标。
+   *
+   * 上标当幂（x²），下标只当标记（a₁），不进数值计算。
+   */
+  | { kind: 'script'; base: Expr; mark: Expr; position: 'sup' | 'sub' };
 
 export type ExprBuilder = Expr;
 

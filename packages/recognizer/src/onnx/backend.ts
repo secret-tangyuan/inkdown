@@ -1,9 +1,10 @@
 import type { Stroke } from '@inkdown/ink';
-import { lex, parse } from '@inkdown/core';
+import { lex, parse, type LayoutNode } from '@inkdown/core';
 import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
+import { buildShapes, type Group } from '../structure.js';
 import { refineSegments, type Segment, type SymbolClassifier } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
 import { toInternalSymbol } from '../symbols.js';
@@ -83,22 +84,111 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
 
       for (const rowStrokes of rows) {
         if (rowStrokes.length === 0) continue;
-        const base = geometricSegments(rowStrokes);
-        const results = options.refineSegmentation === false
-          ? await Promise.all(base.map(async (segment) => ({ segment, guess: await classify(segment.strokes) })))
-          : await refineSegments(base, classify, isValidExpression, charHeightOf(rowStrokes));
-        const tokens: RecognizedToken[] = results.map(({ segment, guess }) => ({
-          text: guess.label,
-          confidence: guess.confidence,
-          bbox: segment.box,
-        }));
+        const charHeight = charHeightOf(rowStrokes);
 
-        if (tokens.length === 0) continue;
-        lines.push({ id: `row-${lines.length}`, tokens, bbox: bboxOf(rowStrokes.map((s) => s.points)) });
+        // 先认形状，再认符号：
+        // 分式的分子分母上下叠着，x 投影切不开，
+        // 等切完再认形状就晚了 —— 它们已经被并成一块墨迹。
+        const built = await buildLayout(rowStrokes, charHeight, classify, options.refineSegmentation === false);
+
+        if (built.tokens.length === 0) continue;
+        lines.push({
+          id: `row-${lines.length}`,
+          tokens: built.tokens,
+          bbox: bboxOf(rowStrokes.map((s) => s.points)),
+          layout: built.node,
+        });
       }
       return { lines };
     },
   };
+}
+
+/**
+ * 一行笔画 → 结构树与扁平记号。
+ *
+ * 结构树是"这是什么形状"，扁平记号是"这串符号是什么"，
+ * 两者一起给：结构树供求值，扁平记号供界面显示与回溯。
+ */
+async function buildLayout(
+  strokes: readonly Stroke[],
+  charHeight: number,
+  classify: SymbolClassifier,
+  skipRefine: boolean,
+): Promise<{ node: LayoutNode; tokens: RecognizedToken[] }> {
+  const shapes = buildShapes(strokes, charHeight);
+  const children: LayoutNode[] = [];
+  const tokens: RecognizedToken[] = [];
+
+  for (const shape of shapes) {
+    if (shape.kind === 'symbols') {
+      const built = await classifyGroup(shape.group, charHeight, classify, skipRefine);
+      children.push(...built.nodes);
+      tokens.push(...built.tokens);
+      continue;
+    }
+
+    const top = await buildLayout(shape.numerator.strokes, charHeight, classify, skipRefine);
+    const bottom = await buildLayout(shape.denominator.strokes, charHeight, classify, skipRefine);
+    const bar = await classifyGroup(shape.bar, charHeight, classify, skipRefine);
+    // 分数线自己也是一个叶子：渲染时要在那个位置画一条横杠
+    const barNode: LayoutNode = bar.nodes[0] ?? {
+      kind: 'leaf',
+      text: '-',
+      box: { x: shape.bar.box.x, y: shape.bar.box.y, w: shape.bar.box.w, h: shape.bar.box.h },
+    };
+    children.push({
+      kind: 'stack',
+      box: unionBoxes([top.node.box, barNode.box, bottom.node.box]),
+      children: [top.node, barNode, bottom.node],
+    });
+    tokens.push(...top.tokens, ...bar.tokens, ...bottom.tokens);
+  }
+
+  const box = unionBoxes(children.map((c) => c.box));
+  return { node: { kind: 'row', box, children }, tokens };
+}
+
+/** 一组笔画：切分、分类，产出叶子节点与记号。 */
+async function classifyGroup(
+  group: Group,
+  charHeight: number,
+  classify: SymbolClassifier,
+  skipRefine: boolean,
+): Promise<{ nodes: LayoutNode[]; tokens: RecognizedToken[] }> {
+  const base = geometricSegments(group.strokes);
+  if (base.length === 0) return { nodes: [], tokens: [] };
+
+  const results = skipRefine
+    ? await Promise.all(base.map(async (segment) => ({ segment, guess: await classify(segment.strokes) })))
+    : await refineSegments(base, classify, isValidExpression, charHeight);
+
+  const nodes: LayoutNode[] = [];
+  const tokens: RecognizedToken[] = [];
+  for (const { segment, guess } of results) {
+    nodes.push({
+      kind: 'leaf',
+      text: guess.label,
+      confidence: guess.confidence,
+      box: { x: segment.box.x, y: segment.box.y, w: segment.box.w, h: segment.box.h },
+    });
+    tokens.push({ text: guess.label, confidence: guess.confidence, bbox: segment.box });
+  }
+  return { nodes, tokens };
+}
+
+function unionBoxes(boxes: readonly { x: number; y: number; w: number; h: number }[]): {
+  x: number; y: number; w: number; h: number;
+} {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const b of boxes) {
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.w > maxX) maxX = b.x + b.w;
+    if (b.y + b.h > maxY) maxY = b.y + b.h;
+  }
+  if (!boxes.length) return { x: 0, y: 0, w: 0, h: 0 };
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
 /**

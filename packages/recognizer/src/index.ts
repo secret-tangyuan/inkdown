@@ -3,6 +3,7 @@ export * from './segment.js';
 export * from './symbols.js';
 export * from './backends/index.js';
 export * from './decode.js';
+export * from './structure.js';
 export * from './cascade.js';
 export type { BackendDescriptor, BackendRegistry } from './backends/types.js';
 

@@ -9,7 +9,18 @@ import {
   type Box,
   type Stroke,
 } from '@inkdown/ink';
-import { checkEquation, evaluate, explainSteps, formatLexemes, formatNumber, normalizeLexeme, parse } from '@inkdown/core';
+import {
+  checkEquation,
+  evaluate,
+  explainSteps,
+  formatLayout,
+  formatLexemes,
+  formatNumber,
+  hasStructure,
+  normalizeLexeme,
+  parse,
+  parseLayout,
+} from '@inkdown/core';
 import { clusterStrokesByRows, createRegistry } from '@inkdown/recognizer';
 import type { RecognizedLine, Recognizer } from '@inkdown/recognizer';
 import {
@@ -909,10 +920,13 @@ export function mount(root: HTMLElement): void {
     const known = line.tokens.map((t) => t.confidence).filter((c): c is number => c !== undefined);
     const minConfidence = known.length ? Math.min(...known) : undefined;
     const lexemes = line.tokens.map((t) => ({ text: t.text, confidence: t.confidence ?? 1 }));
-    const expression = formatLexemes(line.tokens);
+    // 有上下结构（分式、根号、上下标）时走结构树：
+    // 分子分母上下叠着，扁平的那串记号拼不出原意
+    const structured = line.layout && hasStructure(line.layout);
+    const expression = structured ? formatLayout(line.layout!) : formatLexemes(line.tokens);
     const base = { line, source, edited, expression, minConfidence, resultBelow: false, keepSize: 0 };
 
-    const parsed = parse(lexemes);
+    const parsed = structured ? parseLayout(line.layout!) : parse(lexemes);
     if (!parsed.ok) {
       return { ...base, result: '', unknown: false, error: parsed.error.message };
     }
