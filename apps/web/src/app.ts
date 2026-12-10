@@ -95,6 +95,38 @@ import borderStyleIcon from '@tabler/icons/outline/border-style.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
+/**
+ * 词表里的 LaTeX 标签在详情里怎么显示。
+ *
+ * 端侧模型的词表是 LaTeX 标签（\sqrt、\times……），
+ * 直接摆出来是一串反斜杠，用户看不懂。
+ * 这里只映射认得出来的、显示得明白的；其余照原样，
+ * 免得把"不知道这是什么"藏起来。
+ */
+const DISPLAY_SYMBOLS: Record<string, string> = {
+  '\\sqrt': '√',
+  '\\radicalhook': '√',
+  '\\pm': '±',
+  '\\leq': '≤',
+  '\\geq': '≥',
+  '\\neq': '≠',
+  '\\lt': '<',
+  '\\gt': '>',
+  '\\infty': '∞',
+  '\\pi': 'π',
+  '\\alpha': 'α',
+  '\\beta': 'β',
+  '\\gamma': 'γ',
+  '\\delta': 'δ',
+  '\\theta': 'θ',
+  '\\lambda': 'λ',
+  '\\mu': 'μ',
+  '\\sigma': 'σ',
+  '\\phi': 'φ',
+  '\\Delta': 'Δ',
+  '\\prime': '′',
+  '\\ldots': '…',
+};
 /** 停笔多久后开始识别并规整 */
 const IDLE_DELAY_MS = 1000;
 /** 多久问一次推理服务现在到哪一步了 */
@@ -448,7 +480,10 @@ export function mount(root: HTMLElement): void {
   /** 符号的展示写法：内部记号换成印刷体。 */
   function displayText(text: string): string {
     // 减号用真正的减号 U+2212：连字号下，短横看着像连字符而不像减号
-    return text === '/' ? '÷' : text === '-' ? '−' : text;
+    if (text === '/') return '÷';
+    if (text === '-') return '−';
+    // 词表是 LaTeX 标签，认出来的符号得让人看得懂
+    return DISPLAY_SYMBOLS[text] ?? text;
   }
 
   /** 数位与小数点连着写，中间不留空。 */
