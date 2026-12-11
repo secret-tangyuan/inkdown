@@ -10,6 +10,8 @@ __pycache__/
 # 训练用的基座权重：不入库
 *.safetensors
 models/out/
+# 训练实验的输出目录（models/out-exp/e1 等）
+models/out-*/
 # 基座模型本身是下载来的（tools/fetch_base_model.py），不入库
 models/base/
 data/raw/

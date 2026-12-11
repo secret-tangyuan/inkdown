@@ -95,6 +95,41 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
 **禁止在业务代码、界面代码里出现具体模型路径、文件名或推理框架。**
 换模型 = 换注册表条目 + 换权重文件，业务代码不动。
 
+## 端侧符号模型
+
+`models/train_symbols.py` 训出 `models/out/symbols.onnx` 与词表，
+端侧在 `packages/recognizer/src/onnx/backend.ts` 里加载。
+
+模型只认**孤立的符号**：每个符号按自己的包围盒裁剪归一化后送进 48×48 的图。
+所以它给不出"这是上标""这是分数线"这类位置信息 ——
+分式、根号、上下标、竖式全靠 `packages/recognizer/src/structure.ts`
+与 `column.ts` 的几何判定，分类器只负责说"这一块是什么符号"。
+
+这个归一化也带来一条硬限制：**孤立地看，分数线与减号长得一模一样**
+（都被拉成整幅宽的一条细线），根号的顶盖与分数线也一样。
+所以词表里没有"分数线"这一类，硬要加也学不出来。
+靠大小才能分开的符号（点号、逗号）靠几何先验兜底
+（`decode.ts` 的 `overrideByShape`）；
+乘号与字母 x 连大小都一样（宽高比、笔画数全都对不上），谁也分不开。
+
+训练配方（`python models/train_symbols.py` 的开关）：
+
+| 开关 | 作用 |
+| --- | --- |
+| `--merge-case` | 大小写同形的类合成一个（大写 X 与小写 x 画得一模一样） |
+| `--radical-hook` | 根号的钩单列一类（`models/radical_split.py` 把钩从整组里拆出来） |
+| `--balanced --balance-alpha` | 平衡 softmax：把类别先验从 logits 里减掉，力度由 alpha 定 |
+| `--width` / `--epochs` | 网络宽度与轮数 |
+
+**先验必须压掉，但不能压太狠**：InkML 里字母 x 有五千多样本、乘号只有五百多，
+不平先验的话模型学到的其实是"哪个类常见"，乘号几乎全被认成 x。
+全平衡（alpha=1）又走过头，数字 0 被认成字母 o，整行作废；
+试过的几个值里 alpha=0.25 最好（alpha=0 时 audit-arith 36 条、0.25 时 38 条、
+1 时 24 条）。
+
+量模型的准确率用 `python models/eval_symbols.py`（按类列出准确率与混淆），
+量端到端用 `bash tools/audit_model.sh 模型目录`。
+
 ## 推理运行时
 
 基座：**Qwen3.5**（原生多模态）。
@@ -172,7 +207,18 @@ tools\prepare-mobile-inference.ps1               # 摆安卓版的运行库与�
 node tools/audit_browser.mjs     # 环境变量 BACKENDS（默认 symbols-onnx）、SPLITS（train,test,arith）
 node tools/audit_semantic.mjs    # 参数是数据文件（默认 /data/horiz_train.json），BACKENDS=onnx,vlm,cascade
 node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认 shots/audit_dump.json）
+node tools/trace_sample.mjs      # 参数：数据文件、样本序号 —— 看一条样本的分行、切分与分类
+bash tools/audit_model.sh 模型目录  # 换一个模型（models/out-exp/xxx）跑一遍端到端审计
 ```
+
+符号模型自己的准确率与混淆单独量（不经过浏览器，直接跑模型）：
+
+```bash
+python models/eval_symbols.py --model models/out/symbols.pt --split test
+```
+
+它按类列出准确率与最容易混的几对 —— 端到端掉了要看这里，
+才知道是分类不行还是切分不行。
 
 评测的前提：`apps/web/public/data/` 里有 `models/export_eval_data.py` 导出的数据，
 `models/out/` 里有 `symbols.onnx` 与 `symbols.vocab.json`（dev 启动时自动拷进 `public/models`），
@@ -360,6 +406,20 @@ node tools/audit_dump.mjs        # 参数：数据文件、输出文件（默认
 - **NSIS 脚本不带 BOM 时必须是纯 ASCII**：模板里写中文注释会报"Bad text encoding"。
 - **NSIS 静默模式下不调用自定义页的回调**：重装页（`Page custom`）在 `/S` 下不会执行，
   静默安装会直接覆盖安装目录并改写卸载项，不会先卸载旧版。
+- **符号模型的先验压过头，整行就作废**：平衡 softmax 把先验从 logits 里减掉是对的
+  （不压的话乘号几乎全被认成字母 x），但 alpha=1 压得太狠，数字 0 被认成字母 o、
+  数字 1 被认成撇号，整行解析不成算式。实测 audit-arith 从 37 条掉到 24 条。
+  alpha=0.25 才是对的：先验还在，但模型开始看形状。
+- **大小写同形的类分不开，别让模型硬分**：InkML 里大写 X 与小写 x 画得一模一样，
+  分不开的类各占一份容量，全花在不可能的任务上。合成一个类，
+  腾出的容量用在能分开的符号上，隔离准确率从 86.6% 涨到 90.3%，
+  变量名也统一了（代数式里 "x" 与 "X" 不再是两个东西）。
+- **分数线与减号在孤立渲染下是同一个东西**：每个符号按自己的包围盒裁剪归一化，
+  分数线与减号都被拉成整幅宽的一条细线，一个像素都不差。
+  想靠加一类"分数线"来区分是学不出来的 —— 除非改成按整行字高缩放，
+  那会让整条流水线的归一化口径全变。
+- **InkML 的乘号与字母 x 是同一个写法**：宽高比、笔画数、相对字高全都对不上，
+  标注说它是乘号，形状就是字母 x。端侧模型分不出来，别指望调模型能解决。
 
 ## 本地推理服务
 
@@ -620,6 +680,9 @@ MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文�
   - `tools/audit_browser.mjs` —— 浏览器内跑真实识别链路，按引擎与数据集出报告
   - `tools/audit_semantic.mjs` —— 语义级对比：端侧 / 多模态 / 级联
   - `tools/audit_dump.mjs` —— 导出逐条识别结果，离线分析切分与分类问题
+  - `tools/trace_sample.mjs` —— 追一条样本的分行、切分与分类
+  - `tools/audit_model.sh` —— 换一个符号模型跑端到端审计
+  - `models/eval_symbols.py` —— 符号模型逐类准确率与混淆
   - `models/export_eval_data.py` —— 从 InkML 导出评测集
 
 评测集口径写在 `PLAN.md` 的「实测数据」一节，**改口径前先读那一节**：
