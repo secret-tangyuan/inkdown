@@ -577,9 +577,15 @@ git tag v0.1.0-1
 git push origin master --tags
 ```
 
-`.github/workflows/release.yml` 出四个产物，最后挂到对应 tag 的 Release
+`.github/workflows/release.yml` 出六个产物，最后挂到对应 tag 的 Release
 （打 tag 的那次就是预发布）。手动跑也行（Actions 页面 → Run workflow），
-但手动跑只出产物，不发 Release。
+但手动跑只构建，不发 Release（建 Release 与上传产物的步骤只在 tag 上跑）。
+
+**产物不走 Actions 的产物存储**：两个构建 job 直接把安装包挂到 Release 上，
+哈希另算一份小 JSON 传下去，发布完再删掉。
+一次发布六个包合计 2.4 GB，Actions 的存储配额扛不住 ——
+上传阶段会报 "Artifact storage quota has been hit"，
+连五兆的小包都传不上去，构建看着是好的，日志里却像失败。
 
 | 产物 | 命令 | 体积 | 模型从哪来 |
 | --- | --- | --- | --- |
@@ -642,13 +648,16 @@ gh release upload models-v1 models/out/vlm-v2-q4.gguf models/out/symbols.onnx mo
 
 CI 上的坑：
 
-- **Actions 的产物存储配额会被自己撑满**：发布一次要传六个包（合计 2.4 GB），
-  而这些包只是"挂到 Release"那一步的中转，用完就没用了。
-  旧的产物不删，配额就一份一份吃光，下次发布在**上传阶段**就报
-  "Artifact storage quota has been hit" —— 构建本身是好的，日志里看着像构建失败。
-  上传步骤都加了 `retention-days: 1`；配额还是满的话，
+- **Actions 的产物存储配额扛不住这次发布**：发布一次要传六个包（合计 2.4 GB），
+  走 Actions 的产物存储到上传阶段就报 "Artifact storage quota has been hit" ——
+  连五兆的小包都传不上去（配额是账号级的，删掉仓库里的旧产物也救不了）。
+  构建本身是好的，日志里却像失败。
+  **产物改成直接挂到 Release**：两个构建 job 各自 `gh release upload`，
+  哈希另算一份小 JSON 挂在 Release 上传给收尾那一步，发布完删掉。
+  别再改回 `actions/upload-artifact` —— 配额的账在那儿。
+  万一还有旧产物要清：
   `gh api repos/<owner>/<repo>/actions/artifacts --jq '.artifacts[].id'` 拿 id，
-  再 `gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>` 删掉旧的。
+  再 `gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>` 删掉。
   Release 上挂着的正式产物不受影响（那是 Release 的资产，不是 Actions 的产物）。
 - **AGP 9 不接受 JDK 17**，安卓那步要用 JDK 21。
 - **`platforms;android-37` 有时在预览通道**：`sdkmanager` 装不上就加 `--channel=3`。

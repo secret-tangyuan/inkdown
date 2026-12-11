@@ -123,16 +123,6 @@ jobs:
           # 换个名字，免得跟完整包重名
           Rename-Item $exe.FullName 'InkDown-small-setup.exe'
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-small
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-small-setup.exe
-          if-no-files-found: error
-          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
-          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
-          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
-          retention-days: 1
-
       # MSI 也正式支持：资源按哈希比对，没变的文件不重写
       - name: 构建桌面小包（MSI）
         run: npm run build:msi:small --workspace @inkdown/desktop
@@ -143,16 +133,6 @@ jobs:
           $msi = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
           if (-not $msi) { throw '没找到小包 MSI' }
           Rename-Item $msi.FullName 'InkDown-small.msi'
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-small-msi
-          path: apps/desktop/src-tauri/target/release/bundle/msi/InkDown-small.msi
-          if-no-files-found: error
-          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
-          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
-          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
-          retention-days: 1
 
       - name: 构建桌面完整包
         run: npm run build --workspace @inkdown/desktop
@@ -165,16 +145,6 @@ jobs:
           if (-not $exe) { throw '没找到完整包安装程序' }
           Rename-Item $exe.FullName 'InkDown-full-setup.exe'
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-full
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-full-setup.exe
-          if-no-files-found: error
-          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
-          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
-          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
-          retention-days: 1
-
       - name: 构建桌面完整包（MSI）
         run: npm run build:msi --workspace @inkdown/desktop
 
@@ -186,15 +156,35 @@ jobs:
           if (-not $msi) { throw '没找到完整包 MSI' }
           Rename-Item $msi.FullName 'InkDown-full.msi'
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-full-msi
-          path: apps/desktop/src-tauri/target/release/bundle/msi/InkDown-full.msi
-          if-no-files-found: error
-          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
-          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
-          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
-          retention-days: 1
+      # 产物直接挂到 Release，不走 Actions 的产物存储。
+      # 一次发布六个包合计 2.4 GB，Actions 的存储配额扛不住，
+      # 上传阶段会报 "Artifact storage quota has been hit" ——
+      # 连五兆的小包都传不上去，构建看着是好的，日志里却像失败。
+      # 哈希另外算一份小 JSON 挂在 Release 上，传给"挂到 Release"那一步；
+      # 收尾时会把这两份 JSON 删掉。
+      - name: 桌面产物挂到 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$env:TAG" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            # 另一个 job 可能正好也在建，失败就算了，它建出来也一样
+            gh release create "$env:TAG" --prerelease --title "$env:TAG" --generate-notes 2>&1 | Out-Null
+          }
+          $files = @(
+            'apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-small-setup.exe',
+            'apps/desktop/src-tauri/target/release/bundle/msi/InkDown-small.msi',
+            'apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-full-setup.exe',
+            'apps/desktop/src-tauri/target/release/bundle/msi/InkDown-full.msi'
+          )
+          gh release upload "$env:TAG" @files --clobber
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          python tools/hash_artifacts.py --out dist/hashes-desktop.json @files
+          gh release upload "$env:TAG" dist/hashes-desktop.json --clobber
 
   android:
     name: 安卓 APK
@@ -323,16 +313,6 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: android-small
-          path: apps/mobile/android/app/build/outputs/apk/debug/InkDown-small.apk
-          if-no-files-found: error
-          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
-          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
-          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
-          retention-days: 1
-
       # 完整包：权重也打进 APK
       - name: 摆推理资源（含权重）
         shell: pwsh
@@ -345,15 +325,22 @@ jobs:
           "$GRADLE_CMD" assembleDebug --warning-mode all --no-daemon || ./gradlew assembleDebug --warning-mode all --no-daemon
           mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/InkDown-full.apk
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: android-full
-          path: apps/mobile/android/app/build/outputs/apk/debug/InkDown-full.apk
-          if-no-files-found: error
-          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
-          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
-          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
-          retention-days: 1
+      # 产物直接挂到 Release，不走 Actions 的产物存储（配额扛不住 2.4 GB）
+      - name: 安卓产物挂到 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --prerelease --title "$TAG" --generate-notes \
+            || true
+          files="apps/mobile/android/app/build/outputs/apk/debug/InkDown-small.apk apps/mobile/android/app/build/outputs/apk/debug/InkDown-full.apk"
+          gh release upload "$TAG" $files --clobber
+          mkdir -p dist
+          python tools/hash_artifacts.py --out dist/hashes-android.json $files
+          gh release upload "$TAG" dist/hashes-android.json --clobber
 
   resources:
     name: 运行时资源（小包要下的东西）
@@ -421,10 +408,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
+      # 产物已经被两个构建 job 直接挂到 Release 上了，哈希是它们算好的小 JSON。
+      # 不走 Actions 的产物存储：一次发布 2.4 GB，那个配额扛不住。
+      - name: 取产物的哈希
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p hashes
+          gh release download "$TAG" --pattern 'hashes-*.json' --dir hashes
 
       # 先把 Release 建出来：更新清单里的发行说明取的是它的自动生成说明
       - name: 建 Release 并写更新清单
@@ -443,18 +436,18 @@ jobs:
             --notes "$NOTES" \
             --repo "https://github.com/$GH_REPO" \
             --tag "$TAG" \
-            --dist dist \
+            --hashes hashes \
             --out latest.json
           gh release view "$RESOURCES_TAG" > /dev/null 2>&1 \
             || gh release create "$RESOURCES_TAG" --title "运行时资源与小包下载的模型" --generate-notes
           gh release upload "$RESOURCES_TAG" --clobber latest.json
 
-      - name: 上传产物
+      # 收尾：哈希 JSON 只是中转用的，别留在发布页上
+      - name: 删掉中转用的哈希文件
         env:
           GH_TOKEN: ${{ github.token }}
-          # 这个 job 没有 checkout，gh 不知道是哪个仓库，得显式说
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          find dist -type f -printf '%P\n'
-          find dist -type f -print0 | xargs -0 gh release upload "$TAG" --clobber
+          gh release delete-asset "$TAG" hashes-desktop.json --yes || true
+          gh release delete-asset "$TAG" hashes-android.json --yes || true

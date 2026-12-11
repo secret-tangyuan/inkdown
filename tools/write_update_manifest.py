@@ -28,6 +28,9 @@ sha256 是给客户端核对用的：桌面的"装上"会先核对哈希，对�
         --tag v0.1.0-beta.2 \
         --dist dist \
         --out latest.json
+
+CI 里产物直接挂在 Release 上（不走 Actions 的产物存储，那个有配额），
+哈希由 tools/hash_artifacts.py 算好，这时用 --hashes 指向那些 JSON。
 """
 
 import argparse
@@ -42,8 +45,8 @@ ARTIFACTS = [
     ("Windows 完整包（NSIS）", "InkDown-full-setup.exe"),
     ("Windows 小包（MSI）", "InkDown-small.msi"),
     ("Windows 完整包（MSI）", "InkDown-full.msi"),
-    ("Android 小包", "app-small.apk"),
-    ("Android 完整包", "app-debug.apk"),
+    ("Android 小包", "InkDown-small.apk"),
+    ("Android 完整包", "InkDown-full.apk"),
 ]
 
 
@@ -63,24 +66,53 @@ def main() -> None:
     parser.add_argument("--repo", required=True, help="仓库地址，用来拼下载地址")
     parser.add_argument("--tag", required=True, help="这次发布的 tag")
     parser.add_argument("--dist", default="dist", help="产物目录")
+    parser.add_argument(
+        "--hashes",
+        default="",
+        help="哈希 JSON 的目录或文件（CI 里用；不给就从 --dist 里现算）",
+    )
     parser.add_argument("--out", default="latest.json", help="清单写到哪")
     args = parser.parse_args()
 
-    dist = Path(args.dist)
     repo = args.repo.rstrip("/")
+    entries: dict[str, dict] = {}
+
+    if args.hashes:
+        # CI 里产物太大，走 Actions 的产物存储会撞配额：
+        # 产物直接挂到 Release，哈希由 tools/hash_artifacts.py 算好传下来。
+        source = Path(args.hashes)
+        files = sorted(source.glob("hashes-*.json")) if source.is_dir() else [source]
+        for path in files:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, list):
+                print(f"[update] {path.name} 不是哈希清单，跳过")
+                continue
+            for item in loaded:
+                entries[item["name"]] = item
+    else:
+        dist = Path(args.dist)
+        for _, name in ARTIFACTS:
+            path = dist / name
+            if not path.is_file():
+                continue
+            entries[name] = {
+                "name": name,
+                "size": path.stat().st_size,
+                "sha256": sha256_of(path),
+            }
 
     downloads = []
     for label, name in ARTIFACTS:
-        path = dist / name
-        if not path.is_file():
+        entry = entries.get(name)
+        if entry is None:
             print(f"[update] 没有 {name}，这一项不写进清单")
             continue
         downloads.append(
             {
                 "label": label,
                 "url": f"{repo}/releases/download/{args.tag}/{name}",
-                "size": path.stat().st_size,
-                "sha256": sha256_of(path),
+                "size": entry["size"],
+                "sha256": entry["sha256"],
             }
         )
 
