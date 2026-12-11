@@ -128,6 +128,10 @@ jobs:
           name: desktop-small
           path: apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-small-setup.exe
           if-no-files-found: error
+          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
+          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
+          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
+          retention-days: 1
 
       # MSI 也正式支持：资源按哈希比对，没变的文件不重写
       - name: 构建桌面小包（MSI）
@@ -145,6 +149,10 @@ jobs:
           name: desktop-small-msi
           path: apps/desktop/src-tauri/target/release/bundle/msi/InkDown-small.msi
           if-no-files-found: error
+          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
+          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
+          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
+          retention-days: 1
 
       - name: 构建桌面完整包
         run: npm run build --workspace @inkdown/desktop
@@ -162,6 +170,10 @@ jobs:
           name: desktop-full
           path: apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-full-setup.exe
           if-no-files-found: error
+          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
+          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
+          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
+          retention-days: 1
 
       - name: 构建桌面完整包（MSI）
         run: npm run build:msi --workspace @inkdown/desktop
@@ -179,6 +191,10 @@ jobs:
           name: desktop-full-msi
           path: apps/desktop/src-tauri/target/release/bundle/msi/InkDown-full.msi
           if-no-files-found: error
+          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
+          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
+          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
+          retention-days: 1
 
   android:
     name: 安卓 APK
@@ -312,6 +328,10 @@ jobs:
           name: android-small
           path: apps/mobile/android/app/build/outputs/apk/debug/InkDown-small.apk
           if-no-files-found: error
+          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
+          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
+          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
+          retention-days: 1
 
       # 完整包：权重也打进 APK
       - name: 摆推理资源（含权重）
@@ -330,6 +350,10 @@ jobs:
           name: android-full
           path: apps/mobile/android/app/build/outputs/apk/debug/InkDown-full.apk
           if-no-files-found: error
+          # 产物只是传给"挂到 Release"那一步的中转，当天就会被消费掉。
+          # 留着会占满仓库的 Actions 存储配额（一次发布六个包就 2.4 GB），
+          # 下次发布上传阶段就会报 "Artifact storage quota has been hit"。
+          retention-days: 1
 
   resources:
     name: 运行时资源（小包要下的东西）

@@ -641,6 +641,14 @@ gh release upload models-v1 models/out/vlm-v2-q4.gguf models/out/symbols.onnx mo
 
 CI 上的坑：
 
+- **Actions 的产物存储配额会被自己撑满**：发布一次要传六个包（合计 2.4 GB），
+  而这些包只是"挂到 Release"那一步的中转，用完就没用了。
+  旧的产物不删，配额就一份一份吃光，下次发布在**上传阶段**就报
+  "Artifact storage quota has been hit" —— 构建本身是好的，日志里看着像构建失败。
+  上传步骤都加了 `retention-days: 1`；配额还是满的话，
+  `gh api repos/<owner>/<repo>/actions/artifacts --jq '.artifacts[].id'` 拿 id，
+  再 `gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>` 删掉旧的。
+  Release 上挂着的正式产物不受影响（那是 Release 的资产，不是 Actions 的产物）。
 - **AGP 9 不接受 JDK 17**，安卓那步要用 JDK 21。
 - **`platforms;android-37` 有时在预览通道**：`sdkmanager` 装不上就加 `--channel=3`。
   实际上 API 37 的平台包改名叫 `platforms;android-37.0` 了，CI 里装新名字再复制一份
