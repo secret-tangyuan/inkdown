@@ -365,6 +365,11 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
 - **窄屏上宁可统一缩小，不要压扁**：七个 44px 的按钮在 390px 宽的屏上刚好放下；
   320px 上放不下就让它们统一退到 38px，别让 flex 把其中一个压成 33px ——
   一大一小参差不齐，比统一的小更难看。
+- **Gradle 会把输出目录里的陈旧产物清掉**：一个 job 里先编小包、再编完整包，
+  第二次 `assembleDebug` 会把上一次留下的 `InkDown-small.apk` 当成陈旧文件删掉 ——
+  上传那一步就报 "no matches found for InkDown-small.apk"，看着像路径写错了。
+  编完立刻把产物拷到构建目录外面（CI 里是 `dist/`），后面都用那份副本。
+  桌面的 Tauri bundle 目录同理。
 - **安卓运行库要剥调试信息**：llama.cpp 官方发布包里的 `.so` 带调试信息，
   七个库加起来二百八十兆，剥完只剩四十兆 —— 打进 APK 时差别很大。
   `strip`（GNU）不认 aarch64，用 `llvm-strip` 或 Rust 工具链里的
