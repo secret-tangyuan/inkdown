@@ -122,6 +122,9 @@ jobs:
           }
           # 换个名字，免得跟完整包重名
           Rename-Item $exe.FullName 'InkDown-small-setup.exe'
+          # 拷到构建目录外面去：后面再构建别的包时，这个目录可能被清
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $exe.FullName dist/InkDown-small-setup.exe
 
       # MSI 也正式支持：资源按哈希比对，没变的文件不重写
       - name: 构建桌面小包（MSI）
@@ -133,6 +136,7 @@ jobs:
           $msi = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
           if (-not $msi) { throw '没找到小包 MSI' }
           Rename-Item $msi.FullName 'InkDown-small.msi'
+          Copy-Item $msi.FullName dist/InkDown-small.msi
 
       - name: 构建桌面完整包
         run: npm run build --workspace @inkdown/desktop
@@ -144,6 +148,7 @@ jobs:
             Where-Object { $_.Name -ne 'InkDown-small-setup.exe' } | Select-Object -First 1
           if (-not $exe) { throw '没找到完整包安装程序' }
           Rename-Item $exe.FullName 'InkDown-full-setup.exe'
+          Copy-Item $exe.FullName dist/InkDown-full-setup.exe
 
       - name: 构建桌面完整包（MSI）
         run: npm run build:msi --workspace @inkdown/desktop
@@ -155,6 +160,7 @@ jobs:
             Where-Object { $_.Name -ne 'InkDown-small.msi' } | Select-Object -First 1
           if (-not $msi) { throw '没找到完整包 MSI' }
           Rename-Item $msi.FullName 'InkDown-full.msi'
+          Copy-Item $msi.FullName dist/InkDown-full.msi
 
       # 产物直接挂到 Release，不走 Actions 的产物存储。
       # 一次发布六个包合计 2.4 GB，Actions 的存储配额扛不住，
@@ -176,13 +182,12 @@ jobs:
             gh release create "$env:TAG" --prerelease --title "$env:TAG" --generate-notes 2>&1 | Out-Null
           }
           $files = @(
-            'apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-small-setup.exe',
-            'apps/desktop/src-tauri/target/release/bundle/msi/InkDown-small.msi',
-            'apps/desktop/src-tauri/target/release/bundle/nsis/InkDown-full-setup.exe',
-            'apps/desktop/src-tauri/target/release/bundle/msi/InkDown-full.msi'
+            'dist/InkDown-small-setup.exe',
+            'dist/InkDown-small.msi',
+            'dist/InkDown-full-setup.exe',
+            'dist/InkDown-full.msi'
           )
           gh release upload "$env:TAG" @files --clobber
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
           python tools/hash_artifacts.py --out dist/hashes-desktop.json @files
           gh release upload "$env:TAG" dist/hashes-desktop.json --clobber
 
@@ -299,13 +304,17 @@ jobs:
           chmod +x gradlew
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
           "$GRADLE_CMD" assembleDebug --warning-mode all --no-daemon || ./gradlew assembleDebug --warning-mode all --no-daemon
-          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/InkDown-small.apk
+          # 拷到构建目录外面去：Gradle 会把上一次留下的陈旧产物清掉，
+          # 下一次 assembleDebug 会把小包删掉。
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/InkDown-small.apk"
 
       - name: APK 小包的体积得小
         env:
           MAX_MB: ${{ env.SMALL_PACKAGE_MAX_MB }}
         run: |
-          apk=apps/mobile/android/app/build/outputs/apk/debug/InkDown-small.apk
+          apk=dist/InkDown-small.apk
+          test -f "$apk" || { echo "没找到小包 APK" >&2; exit 1; }
           mb=$(stat -c %s "$apk" | awk '{printf "%.1f", $1/1048576}')
           echo "小包：InkDown-small.apk $mb MB"
           if [ "$(echo "$mb > $MAX_MB" | bc -l)" = "1" ]; then
@@ -323,7 +332,7 @@ jobs:
           cd apps/mobile/android
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
           "$GRADLE_CMD" assembleDebug --warning-mode all --no-daemon || ./gradlew assembleDebug --warning-mode all --no-daemon
-          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/InkDown-full.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/InkDown-full.apk"
 
       # 产物直接挂到 Release，不走 Actions 的产物存储（配额扛不住 2.4 GB）
       - name: 安卓产物挂到 Release
@@ -336,9 +345,8 @@ jobs:
           gh release view "$TAG" > /dev/null 2>&1 \
             || gh release create "$TAG" --prerelease --title "$TAG" --generate-notes \
             || true
-          files="apps/mobile/android/app/build/outputs/apk/debug/InkDown-small.apk apps/mobile/android/app/build/outputs/apk/debug/InkDown-full.apk"
+          files="dist/InkDown-small.apk dist/InkDown-full.apk"
           gh release upload "$TAG" $files --clobber
-          mkdir -p dist
           python tools/hash_artifacts.py --out dist/hashes-android.json $files
           gh release upload "$TAG" dist/hashes-android.json --clobber
 
