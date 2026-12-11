@@ -543,7 +543,8 @@ README 与文档里不要用 emoji。
 # apps/desktop/src-tauri/tauri.conf.json  "version": "0.1.0-1"
 # apps/desktop/src-tauri/Cargo.toml       version = "0.1.0-1"
 # apps/mobile/android/app/build.gradle   versionName / versionCode
-# 数字部分（0.0.N）每次发布都要加一，预发布号只当标记用 —— 见「踩过的坑」
+# 数字部分（0.1.0 后的那个数）每次发布都要加一：0.1.0-1 → 0.1.0-2，
+# 破折号前的 0.1.0 没许可不能改 —— 见「踩过的坑」
 
 git tag v0.1.0-1
 git push origin master --tags
