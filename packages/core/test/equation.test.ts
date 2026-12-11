@@ -41,6 +41,16 @@ describe('等式不是非法输入', () => {
     if (!out.ok) expect(out.error.code).toBe('unknown-symbol');
   });
 
+  // 变量名是大小写敏感的：X 与 x 是两个变量。
+  // 识别层的端侧模型把大小写同形的类合成了一类，手写的大写 X 会落成 x ——
+  // 那是识别层的事，求值层这里保持区分。
+  it('变量名大小写敏感', () => {
+    const ctx = { vars: { x: 1, X: 2 }, fns: {} };
+    expect(checkEquation(parsed('x + 1 = 2'), ctx)).toEqual({ ok: true, value: true });
+    expect(checkEquation(parsed('X + 1 = 3'), ctx)).toEqual({ ok: true, value: true });
+    expect(checkEquation(parsed('x + 1 = 3'), ctx)).toEqual({ ok: true, value: false });
+  });
+
   it('等式求不出数，但给出的是等式而不是语法错', () => {
     const out = evaluate(parsed('1 + 2 = 3'));
     expect(out.ok).toBe(false);
