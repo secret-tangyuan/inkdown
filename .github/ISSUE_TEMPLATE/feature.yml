@@ -1,0 +1,26 @@
+name: 功能建议
+description: 想让它多认点、多算点、更好用 —— 在这里提
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想做什么
+      description: 想要什么能力，怎么用
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: 为什么想要
+      description: 什么场景下会用到，现在是怎么绕过去的
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现在的做法
+      description: 有没有试过别的办法，效果如何
+      value: |

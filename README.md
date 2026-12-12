@@ -57,11 +57,19 @@
 | Windows x64 | `InkDown-small.msi` | 约 6 MB | 同上，MSI 版 |
 | Windows x64 | `InkDown-full-setup.exe` | 约 620 MB | 内置推理服务与权重，装完即离线 |
 | Windows x64 | `InkDown-full.msi` | 约 620 MB | 同上，MSI 版 |
-| Android arm64 | `InkDown-small.apk` | 约 11 MB | 同上，权重靠下载 |
+| Android arm64 | `InkDown-small.apk` | 约 26 MB | 同上，权重靠下载 |
 | Android arm64 | `InkDown-full.apk` | 约 626 MB | 同上，权重内置 |
 
 小包装完就能用（端侧符号模型随包），想要多模态复核再去设置里取权重。
 NSIS 与 MSI 升级时都按文件逐个比，没变的文件不动 —— 六百多兆的模型不会每次升级重写一遍。
+
+**Windows 安装包没有代码签名。** 没有代码签名证书，Windows 会提示"未知发布者"，
+SmartScreen 还会多拦一道。点「更多信息」→「仍要运行」即可。
+安卓的 APK 用固定的 release 密钥签名，已经装过的人升级时不用重装。
+
+**安卓包名是 `com.secret_tangyuan.inkdown`。** 换过一次包名，
+旧包名下装的应用要手动卸载才能装新的 —— 两者的应用数据各存各的，
+六百多兆的权重不会自己跟过来。
 
 ## 它是怎么算的
 
@@ -130,6 +138,7 @@ npm run sync  --workspace @inkdown/mobile    # 移动（Capacitor）
 - [AGENTS.md](AGENTS.md) —— 项目级规范与真源位置
 - [docs/design.md](docs/design.md) —— 设计规范
 - [docs/ui-spec.md](docs/ui-spec.md) —— 界面与交互需求
+- [docs/structure-model.md](docs/structure-model.md) —— 纸面构造的分类与题区
 
 ## 许可证
 

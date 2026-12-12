@@ -1,0 +1,58 @@
+name: Bug 反馈
+description: 认错了、算错了、装不上 —— 这类问题请在这里提
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢反馈。**笔迹截图**最有帮助 —— 直接把写坏的那张图贴上来。
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 出了什么
+      description: 预期是什么、实际是什么
+      placeholder: |
+        写了 3+5=8，识别出来是 3+5=3，答案是 3 而不是 8
+    validations:
+      required: true
+
+  - type: textarea
+    id: ink
+    attributes:
+      label: 笔迹截图
+      description: 写坏的那张图，或复现用的手写内容
+      value: |
+
+  - type: input
+    id: platform
+    attributes:
+      label: 平台
+      placeholder: Windows x64 / Android arm64 / 浏览器
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 设置页底部或关于页里写的版本号
+      placeholder: 0.1.0-1
+    validations:
+      required: true
+
+  - type: textarea
+    id: backend
+    attributes:
+      label: 用的哪个识别后端
+      description: 设置里选的后端；默认是「端侧符号模型」，开了多模态复核就选「级联」
+      placeholder: 级联
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: |
+        桌面端的推理服务日志在
+        `%LOCALAPPDATA%\com.secret-tangyuan.inkdown.desktop\logs\inference\`
+      value: |
