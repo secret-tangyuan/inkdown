@@ -153,6 +153,16 @@ audit-arith 上 0 比 1 条、horiz_train 上 8 比 13 条，McNemar 精确 p = 
 训练语料由使用者自己准备，不入库。各类语料在本地是什么形状、怎么准备，
 见 `tools/symbol_corpus.py` 里各语料类的文档字符串与 `tools/prepare_corpus.py`。
 
+**符号级准确率换语料后并没有变好**（2026-12 实测）：
+在只含单个符号的语料上测，符号级准确率从 88.4% 涨到 91.9%（配对检验 p < 0.0001），
+但那是因为测试集也跟着换成了新语料为主的分布；
+在原来的 InkML 测试集上反而略降（90.2% → 89.7%），
+端到端的语义正确条数也没动（audit-arith 38 → 37，horiz_train 267 → 263）。
+原因是新语料把 `×` 与 `x` 的先验从 8.5:1 拉到了 2.5:1，
+而这两个形状根本分不开 —— 边界挪了，错误没少。
+**所以发布的权重仍是 `models/out/` 那份**，新语料的管线留着（要用的时候
+`--dataset all` 就能训），别因为符号级数字好看就换掉线上那一份。
+
 `tools/symbol_corpus.py` 是统一的入口：各类语料与通用 jsonl，
 都收成同一种东西（一个标签 + 一组笔画），
 训练与评测都不再关心语料是哪来的。
@@ -495,6 +505,30 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   那会让整条流水线的归一化口径全变。
 - **乘号与字母 x 是同一个写法**：宽高比、笔画数、相对字高全都对不上，
   标注说它是乘号，形状就是字母 x。端侧模型分不出来，别指望调模型能解决。
+- **安卓的 WebView 可能很老，打包目标要压下来**：安卓跑的是系统 WebView，
+  没有 Play 服务的机器（国内不少）WebView 会停在旧版 ——
+  Android 11 自带的是 Chromium 83。打包目标是 es2022 时，
+  逻辑赋值（`||=` 是 Chrome 85 才有的）解析不了，报 "Unexpected token '='"，
+  应用永远停在启动页。现在压到 es2020（BigInt 字面量没法再往下压），
+  入口处还补了 `replaceChildren`（Chrome 86 才有的 DOM API）。
+  **但端侧符号模型仍然要求 Chrome 87+**：ORT 的 wasm 导入的是
+  「共享且带上限」的内存（limits flags = 0x03），老 V8 直接报
+  "invalid memory limits flags"，整个模块编译不过。
+  这种设备上端侧后端起不来，只能靠多模态后端兜着。
+- **JDK 21 在 Windows 上建 NIO Selector 要一个能放套接字文件的短路径**：
+  Selector 的唤醒管道走 AF_UNIX，管道文件放在用户的临时目录里时
+  connect 报 "Invalid argument"（套接字放不放得进去跟目录有关），
+  Gradle 连不上自己的守护进程，报的是 "Could not connect to the Gradle daemon"。
+  指一个短路径就行：`JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=C:/temp"`。
+  放在 `~/.gradle/gradle.properties` 的 `org.gradle.jvmargs` 里没用 ——
+  仓库那份 `apps/mobile/android/gradle.properties` 会盖过它。
+- **模拟器在这台机器上要关掉 Vulkan**：默认的 lavapipe 会卡在初始化
+  （`externalMemoryMode` 之后不动了）。用
+  `emulator -avd <名字> -no-snapshot -no-boot-anim -no-window -gpu swiftshader_indirect -feature -Vulkan -feature -GLDirectMem`，
+  30 秒能起来。强杀模拟器会留下 `hardware-qemu.ini.lock`（是个目录），
+  下次启动会失败 —— 删掉那个目录再起。
+  没有窗口时用 `adb shell input motionevent` 模拟触摸（一笔可以有多点，
+  `input swipe` 只能画直线），`adb exec-out screencap -p` 截图。
 
 ## 本地推理服务
 
@@ -812,6 +846,20 @@ MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文�
 评测集口径写在 `PLAN.md` 的「实测数据」一节，**改口径前先读那一节**：
 "横排四则运算"必须按 latex 判断，分式的分数线也标成 `-`，
 只看符号标签会把分式误判成减号。
+
+### 真机验真
+
+浏览器里的 E2E 过了不等于装上能用 —— 打包目标、WebView 版本、
+静态资源取不到，这些都只在装上以后才现形。发布前在两个壳上各验一遍：
+
+| 壳 | 怎么验 |
+| --- | --- |
+| 桌面 | `npm run build:small --workspace @inkdown/desktop`，装 `target/release/bundle/nsis/` 里的安装包（**Git Bash 下要 `MSYS_NO_PATHCONV=1`**，否则 `/S` 被改写成路径，会弹出安装界面窗口），启动后用鼠标在纸上写一个算式，等一秒看结果 |
+| 安卓 | `npm run sync --workspace @inkdown/mobile` + `cd apps/mobile/android && ./gradlew assembleDebug`，装到模拟器上；`adb shell input motionevent` 写算式，`adb exec-out screencap -p` 截图。模拟器起不来的话见「踩过的坑」里那一条 |
+
+安卓上用 DevTools 协议可以在页面里直接跑 JS，排查「资源取不到」这类问题很好用：
+`adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`，
+然后 `http://127.0.0.1:9222/json` 拿到页面的 WebSocket 地址。
 
 ## 提交
 
