@@ -1,0 +1,370 @@
+# -*- coding: utf-8 -*-
+"""符号语料的统一入口。
+
+端侧符号模型要的是"一个符号一组笔画"，不同来源的语料形状差别很大，
+这里统一成同一种东西：
+
+    (标签, [笔画, ...])        笔画 = [(x, y), ...]
+
+四种来源：
+
+- ``symbols-a``：符号语料（CSV 表格格式）。一条记录就是一个符号，逐笔带时间戳，
+  天然就是上面的形状。
+- ``symbols-b``：符号语料。同样的形状，类别更多。
+- ``jsonl``：通用格式，任何语料都能先转成它。
+- ``inkml``：任意 InkML 语料目录。文件里带真值分组的记号各算一条，
+  没分组的整式按整式算一条。InkML 是通用格式，不是某个数据集的专有格式。
+
+许可与署名要求见各语料自己的条款。
+坐标一律按原始值给出去：渲染那一层自己按包围盒归一化，
+在这里先缩一遍会把笔画粗细的比例改掉。
+
+样本是按个给的（生成器），不是一次性全塞进内存 ——
+十几万条样本一次性读进来，Python 里光元组就要几百兆。
+"""
+import base64
+import csv
+import glob
+import json
+import os
+import sys
+from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from inkml_parse import parse_inkml  # noqa: E402
+
+# 语料不进仓库：使用者自己下载到这些地方
+DEFAULT_SYMBOLS_A_ROOT = 'data/raw/symbols-a'
+DEFAULT_SYMBOLS_B_ROOT = 'data/raw/symbols-b'
+DEFAULT_JSONL_ROOT = 'data/corpus'
+DEFAULT_INKML_ROOT = 'data/raw/inkml'
+
+
+class Corpus:
+    """语料基类。"""
+
+    def __init__(self, root):
+        self.root = root
+
+    def samples(self, split):
+        """按个给样本的生成器：(标签, 笔画)。"""
+        raise NotImplementedError
+
+    def label_counts(self, split):
+        """各类样本数。走的是同一个生成器，不额外占内存。"""
+        c = Counter()
+        for lb, _ in self.samples(split):
+            c[lb] += 1
+        return c
+
+    def describe(self):
+        return self.root
+
+
+class InkmlCorpus(Corpus):
+    """InkML 语料目录。
+
+    目录里按 train / test 分开是最常见的摆法；没有分开时，
+    训练用全部文件，评测那一份会是空的（调用方会看到 0 条）。
+    """
+
+    TRAIN_DIRS = ('train', 'training', 'training')
+    TEST_DIRS = ('test', 'testing', 'testing', 'validation')
+
+    def _dirs(self, names):
+        for name in names:
+            p = os.path.join(self.root, name)
+            if os.path.isdir(p):
+                return p
+        return None
+
+    def files(self, split):
+        if split == 'all':
+            return sorted(glob.glob(os.path.join(self.root, '**', '*.inkml'), recursive=True))
+        names = self.TRAIN_DIRS if split == 'train' else self.TEST_DIRS
+        d = self._dirs(names)
+        if d is None:
+            return []
+        return sorted(glob.glob(os.path.join(d, '**', '*.inkml'), recursive=True))
+
+    def samples(self, split):
+        for path in self.files(split):
+            try:
+                strokes, groups = parse_inkml(path)
+            except Exception:
+                continue
+            if not strokes:
+                continue
+            if not groups:
+                # 没有分组的整式：当成一个符号
+                yield ('\\expression', strokes)
+                continue
+            for lb, refs in groups:
+                valid = [r for r in refs if 0 <= r < len(strokes)]
+                if not valid or not lb:
+                    continue
+                yield (lb, [strokes[r] for r in valid])
+
+
+class SymbolCsvCorpus(Corpus):
+    """符号语料（CSV 表格格式）。
+
+    解开后是三个 csv：
+
+    - ``symbols.csv``：``symbol_id;latex;training_samples;test_samples``
+      —— 类别表，把记录里的编号换成 LaTeX 标签。
+    - ``train-data.csv`` / ``test-data.csv``：
+      ``symbol_id;user_id;data;user_agent``
+      —— ``data`` 是 JSON，一层是笔画，一层是点（x / y / time）。
+
+    一条记录就是一个符号，天然就是"标签 + 一组笔画"。
+    """
+
+    FILES = {
+        'train': ('train-data.csv',),
+        'test': ('test-data.csv',),
+        'all': ('train-data.csv', 'test-data.csv'),
+    }
+
+    def __init__(self, root, split_by_writer=False):
+        super().__init__(root)
+        self.split_by_writer = split_by_writer
+        self._labels = None
+
+    def labels(self):
+        """symbol_id -> LaTeX 标签。"""
+        if self._labels is None:
+            table = {}
+            path = os.path.join(self.root, 'symbols.csv')
+            if os.path.exists(path):
+                with open(path, 'r', encoding='utf-8', errors='replace', newline='') as f:
+                    for row in csv.reader(f, delimiter=';'):
+                        if len(row) < 2 or row[0] == 'symbol_id':
+                            continue
+                        table[row[0].strip()] = row[1].strip()
+            self._labels = table
+        return self._labels
+
+    def _paths(self, split):
+        # 按书写者切的时候，两份 csv 都要看：
+        # 同一个人可能在 train 与 test 两个文件里都出现过，
+        # 只看其中一个文件切出来的两边仍然是这个人写的。
+        key = 'all' if self.split_by_writer else split
+        return [os.path.join(self.root, n) for n in self.FILES.get(key, ())]
+
+    def _writer_side(self, user_id):
+        """按书写者切：同一个人的字不会同时出现在训练与评测两边。"""
+        try:
+            h = int(user_id)
+        except ValueError:
+            return 'train'
+        return 'test' if h % 10 == 0 else 'train'
+
+    def samples(self, split):
+        table = self.labels()
+        for path in self._paths(split):
+            if not os.path.exists(path):
+                continue
+            with open(path, 'r', encoding='utf-8', errors='replace', newline='') as f:
+                for row in csv.reader(f, delimiter=';'):
+                    if len(row) < 3 or row[0] == 'symbol_id':
+                        continue
+                    symbol_id = row[0].strip()
+                    user_id = row[1].strip()
+                    if self.split_by_writer and self._writer_side(user_id) != split:
+                        continue
+                    label = table.get(symbol_id)
+                    if not label:
+                        continue
+                    strokes = _parse_symbols_a_strokes(row[2])
+                    if not strokes:
+                        continue
+                    yield label, strokes
+
+
+def _parse_symbols_a_strokes(body):
+    """笔画字段是 JSON：[[{x, y, time}, ...], [...]]。"""
+    body = body.strip()
+    if not body:
+        return []
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return []
+    strokes = []
+    for stroke in data:
+        pts = []
+        for p in stroke:
+            try:
+                pts.append((float(p['x']), float(p['y'])))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if pts:
+            strokes.append(pts)
+    return strokes
+
+
+class SymbolSnapshotCorpus(Corpus):
+    """符号语料（JSON 快照格式）。
+
+    快照是一个 json：键是 base64 编码的类别名（TeX 字形名），
+    值是记录列表，每条记录形如 {"strokes": [[{"x": .., "y": ..}, ...], ...]}。
+    坐标已经归一化到 [0, 1]。
+
+    与另一份符号语料同一许可，类别更多（1000 多），
+    同样不含 `=` `(` `)` 这些基本记号。
+    """
+
+    def samples(self, split):
+        path = os.path.join(self.root, 'snapshot.json')
+        if not os.path.exists(path):
+            return
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            data = json.load(f)
+        # 快照里没有书写者的信息，按记录顺序每十条留一条当评测 ——
+        # 不切的话训练与评测是同一批数据，量出来的准确率是虚的。
+        index = 0
+        for key, records in data.items():
+            label = _symbols_b_label(key)
+            if not label:
+                continue
+            for rec in records:
+                side = 'test' if index % 10 == 0 else 'train'
+                index += 1
+                if side != split:
+                    continue
+                strokes = []
+                for stroke in rec.get('strokes', []):
+                    pts = []
+                    for p in stroke:
+                        try:
+                            pts.append((float(p['x']), float(p['y'])))
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                    if pts:
+                        strokes.append(pts)
+                if strokes:
+                    yield label, strokes
+
+
+def _symbols_b_label(key):
+    """base64 的类别名 -> LaTeX 标签。
+
+    名字长这样 ``amssymb-OT1-_leq``：包名 + 字形名。
+    去掉前缀，字形名前面加个反斜杠就是标签 ——
+    认不出来的（空的、含空格或花括号的）就丢掉。
+    """
+    try:
+        name = base64.b64decode(key).decode('utf-8')
+    except Exception:
+        return None
+    glyph = name.split('-', 2)[-1]
+    if not glyph.startswith('_'):
+        return None
+    glyph = glyph[1:]
+    if not glyph or ' ' in glyph:
+        return None
+    return '\\' + glyph
+
+
+class JsonlCorpus(Corpus):
+    """通用格式：一行一条样本。
+
+    ``{"label": "x", "strokes": [[[x, y], ...], ...]}``
+
+    任何语料都能先转成这个格式（tools/build_corpus.py），
+    转好之后训练与评测就与来源无关了。
+    """
+
+    def samples(self, split):
+        name = {'train': 'train.jsonl', 'test': 'test.jsonl'}.get(split)
+        if name is None:
+            return
+        path = os.path.join(self.root, name)
+        if not os.path.exists(path):
+            return
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                strokes = [[(float(p[0]), float(p[1])) for p in s] for s in row.get('strokes', [])]
+                if not strokes or not row.get('label'):
+                    continue
+                yield row['label'], strokes
+
+
+class CombinedCorpus(Corpus):
+    """几个语料接起来用。"""
+
+    def __init__(self, corpora):
+        super().__init__(' + '.join(c.describe() for c in corpora))
+        self.corpora = corpora
+
+    def samples(self, split):
+        for c in self.corpora:
+            yield from c.samples(split)
+
+    def label_counts(self, split):
+        c = Counter()
+        for corpus in self.corpora:
+            c.update(corpus.label_counts(split))
+        return c
+
+
+def make_corpus(dataset, root=None, split_by_writer=False):
+    """dataset 是逗号隔开的来源名，每一项都可以带自己的目录。
+
+    - ``symbols-a``：符号语料（CSV 表格格式）
+    - ``symbols-b``：符号语料（JSON 快照格式）
+    - ``jsonl``：tools/build_corpus.py 转出来的通用格式
+    - ``inkml``：任意 InkML 语料目录
+
+    目录写在名字后面：``symbols-a=data/raw/symbols-a,jsonl=data/corpus``。
+    只有一个来源时，``root`` 参数也认。
+    """
+    specs = [d.strip() for d in dataset.split(',') if d.strip()]
+    corpora = []
+    for spec in specs:
+        name, _, path = spec.partition('=')
+        name = name.strip()
+        path = path.strip()
+        if name == 'symbols-a':
+            corpora.append(SymbolCsvCorpus(path or (root if len(specs) == 1 else None) or DEFAULT_SYMBOLS_A_ROOT,
+                                      split_by_writer=split_by_writer))
+        elif name == 'symbols-b':
+            corpora.append(SymbolSnapshotCorpus(path or (root if len(specs) == 1 else None) or DEFAULT_SYMBOLS_B_ROOT))
+        elif name == 'jsonl':
+            corpora.append(JsonlCorpus(path or (root if len(specs) == 1 else None) or DEFAULT_JSONL_ROOT))
+        elif name == 'inkml':
+            d = path or (root if len(specs) == 1 else None)
+            if not d:
+                raise ValueError('inkml 语料要给出目录')
+            corpora.append(InkmlCorpus(d))
+        else:
+            raise ValueError(f'不认识的语料：{name}')
+    if not corpora:
+        raise ValueError('没有指定语料')
+    if len(corpora) == 1:
+        return corpora[0]
+    return CombinedCorpus(corpora)
+
+
+def inkml_root(explicit=None):
+    """InkML 语料放在哪儿。
+
+    仓库里不放语料：数据是使用者自己下载的，指路靠环境变量
+    INKDOWN_INKML_ROOT，或者命令行直接给。
+    """
+    if explicit:
+        return explicit
+    return os.environ.get('INKDOWN_INKML_ROOT', DEFAULT_INKML_ROOT)
+
+
+def inkml_files(root, split='train'):
+    """InkML 语料里的文件。"""
+    return InkmlCorpus(root).files(split)

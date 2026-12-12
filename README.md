@@ -142,4 +142,17 @@ npm run sync  --workspace @inkdown/mobile    # 移动（Capacitor）
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)。模型权重是基于 Qwen3.5 微调而来，基座模型的许可条款同样适用于那些权重。
+[Apache License 2.0](LICENSE)。
+
+本仓库的代码、模型权重与文档都在这一份许可下发布，
+**允许商业使用，也允许再分发**（改动过的版本同样按这份许可发布）。
+
+| 组件 | 来源 | 许可 |
+| --- | --- | --- |
+| 端侧符号模型 `symbols.onnx` | 本仓库训练 | Apache-2.0 |
+| 多模态权重 `vlm-v2-q4.gguf` | 基于 Qwen3.5-0.8B 微调 | 基座模型的条款 |
+| 视觉投影器 `mmproj-*.gguf` | Qwen 官方 | 基座模型的条款 |
+
+多模态权重基于 [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-0.8B) 微调，
+基座模型的许可条款同样适用于那些权重。
+

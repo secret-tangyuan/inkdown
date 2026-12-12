@@ -121,7 +121,7 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
 | `--balanced --balance-alpha` | 平衡 softmax：把类别先验从 logits 里减掉，力度由 alpha 定 |
 | `--width` / `--epochs` | 网络宽度与轮数 |
 
-**先验可以压，但压过头会把数字也压没了**：InkML 里字母 x 有五千多样本、乘号只有五百多，
+**先验可以压，但压过头会把数字也压没了**：旧评测语料里字母 x 有五千多样本、乘号只有五百多，
 不平先验的话模型多学的是"哪个类常见"。
 全平衡（alpha=1）走过头：数字 0 被认成字母 o、1 被认成撇号，整行作废。
 试过的几个值（audit-arith / horiz_train 的语义正确条数）：
@@ -132,20 +132,37 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
 | 0.25 | **38** | **267** |
 | 1（全平衡） | 24 | 188 |
 
-（重训前的旧模型是 37 / 262。）
+（重训前的旧模型是 37 / 262。这几组数是在旧评测语料上量的，
+换语料之后要重新量一遍，结论未必一样。）
 
 **但 0 与 0.25 的差别在噪声里**：独立复核把两个模型端到端配对比较过，
 audit-arith 上 0 比 1 条、horiz_train 上 8 比 13 条，McNemar 精确 p = 1.0 / 0.38 ——
 分不出来。alpha=1 明显更差（24 / 188）才是真结论。
 
 **平衡 softmax 没有解决"乘号被认成 x"**：两个模型都是 35 次，乘号本身都是 2/37 认对，
-去掉 `--balanced` 只差 2 条。那是 InkML 标注本身的歧义，不是先验的问题（见「踩过的坑」）。
+去掉 `--balanced` 只差 2 条。那是标注本身的歧义，不是先验的问题（见「踩过的坑」）。
 
 量模型的准确率用 `python models/eval_symbols.py`（按类列出准确率与混淆），
 量端到端用 `bash tools/audit_model.sh 模型目录`。
 **两个模型要比同一套标签**：旧模型在自己的 97 类上是 86.6%，
 新模型在合并后的 91 类上是 90.3% —— 看着涨了四个点，其实是两把尺子；
 同一套标签下量是 90.1% → 90.3%，只涨 0.2 个点。
+
+### 语料从哪来
+
+训练语料由使用者自己准备，不入库。各类语料在本地是什么形状、怎么准备，
+见 `tools/symbol_corpus.py` 里各语料类的文档字符串与 `tools/prepare_corpus.py`。
+
+`tools/symbol_corpus.py` 是统一的入口：各类语料与通用 jsonl，
+都收成同一种东西（一个标签 + 一组笔画），训练与评测都不再关心语料是哪来的。
+`tools/build_corpus.py` 把任意语料转成通用格式。
+
+```bash
+python tools/prepare_corpus.py                                  # 准备一份符号语料
+python tools/build_corpus.py --dataset symbols-a --out data/corpus
+python models/train_symbols.py --dataset symbols-a --out models/out-symbols-a
+python models/train_symbols.py --dataset symbols-a --init-from models/out/symbols.pt  # 接着训
+```
 
 ## 推理运行时
 
@@ -161,8 +178,8 @@ audit-arith 上 0 比 1 条、horiz_train 上 8 比 13 条，McNemar 精确 p = 
 - 鸿蒙：NAPI 桥接 llama.cpp，或后续评估 ONNX 路线
 - 训练：Transformers + PEFT（LoRA），合并后由 llama.cpp 的 `convert_hf_to_gguf.py` 导出
 
-备选：`handwriting-gguf`（q4 仅 9.8 MB，专用手写数学，但权重为上游）；
-`SmolVLM2-256M` ONNX（约 310 MB，一套权重全端，可作更小基座）。
+备选：更小的多模态基座（全端一套权重，约 310 MB）。
+那个方向能省不少体积，但准确率要重新量。
 
 权重放 `data/raw/models/`，不提交进 Git。
 
@@ -271,7 +288,7 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   渲染出来是实心色块。**这会同时污染训练集和评测集**，
   此前所有模型准确率都因此作废。解析统一走 `tools/inkml_parse.py`，
   它会按"包围盒是否明显收紧"判定重复周期。
-- **形状完全相同的类要合并**：InkML 的 '1' 与 '|' 画法一模一样，
+- **形状完全相同的类要合并**：'1' 与 '|' 画法一模一样，
   孤立分类只能靠猜。算术域里竖线只能是 1，合并后准确率明显提升。
 - **渲染线宽必须固定像素值**：跟着源坐标缩放走，遇到坐标尺度异常的样本会涂满整张图。
 - **训练数据要肉眼看一眼**：色块、实心三角、尺寸异常，都是数据出错的信号。
@@ -438,7 +455,7 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   alpha=0.25 压着先验但不压过头，是稳妥的取值 —— 不过它与不压先验（alpha=0）
   的差别在噪声里，配对检验分不出来，别把 0.25 说成"唯一正确"。
   **先验也不是乘号被认成 x 的原因**：两个模型都是 35 次，去掉平衡 softmax 也不变。
-- **大小写同形的类分不开，别让模型硬分**：InkML 里大写 X 与小写 x 画得一模一样，
+- **大小写同形的类分不开，别让模型硬分**：大写 X 与小写 x 画得一模一样，
   分不开的类各占一份容量，全花在不可能的任务上。合成一个类，
   变量名也统一了 —— 这是有语义后果的：识别层只认得出 `x` 这一种写法，
   手写的 `X` 与 `x` 落进同一个变量里（求值层对变量名是大小写敏感的，
@@ -450,7 +467,7 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   分数线与减号都被拉成整幅宽的一条细线，一个像素都不差。
   想靠加一类"分数线"来区分是学不出来的 —— 除非改成按整行字高缩放，
   那会让整条流水线的归一化口径全变。
-- **InkML 的乘号与字母 x 是同一个写法**：宽高比、笔画数、相对字高全都对不上，
+- **乘号与字母 x 是同一个写法**：宽高比、笔画数、相对字高全都对不上，
   标注说它是乘号，形状就是字母 x。端侧模型分不出来，别指望调模型能解决。
 
 ## 本地推理服务
@@ -467,7 +484,7 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
 | 不开机自启 | 不写注册表、Run 键、计划任务 |
 | 端口不写死 | 向系统要空闲端口（绑 `127.0.0.1:0`），被占就换下一个重试 |
 | 退出必回收 | 正常退出时 kill 并 wait；异常退出由 Windows Job Object 兜底 |
-| 日志落盘 | `--log-file` 加上自己接管 stdout/stderr，写到 `%LOCALAPPDATA%\app.inkdown.desktop\logs\inference\` |
+| 日志落盘 | `--log-file` 加上自己接管 stdout/stderr，写到 `%LOCALAPPDATA%\com.secret-tangyuan.inkdown.desktop\logs\inference\` |
 
 **权重不入库**（约 670 MB）。构建前先跑 `tools/prepare-inference-resources.ps1`
 把运行库与权重摆到 `apps/desktop/src-tauri/resources/inference/`。
@@ -479,8 +496,14 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
 
 ### 移动端（Capacitor）
 
-安卓壳用原生插件做同一件事：`InferencePlugin`（`apps/mobile/android/app/src/main/java/`）
+安卓壳用原生插件做同一件事：`InferencePlugin`（`apps/mobile/android/app/src/main/java/com/secret_tangyuan/inkdown/`）
 在 `MainActivity.onCreate` 里登记，暴露 `status` / `start` / `stop` 三个方法。
+
+安卓的应用包名是 `com.secret_tangyuan.inkdown`（桌面是 `com.secret-tangyuan.inkdown.desktop`，
+带中横线 —— 那是官网 `secret-tangyuan.com` 的域名形态）。
+**安卓的包名不能带连字符**：aapt2 与 javac 都拒绝，编译不过。
+改了包名就是换了新应用 —— 旧包名下装的应用要手动卸载，
+六百多兆的权重不会自己跟过去。
 
 | 环节 | 做法 |
 | --- | --- |
@@ -587,8 +610,9 @@ CI 的 debug 钥匙跟用户手上的不一样，升级链路是断的。
 
 仓库在 GitHub 上叫 **inkdown**（墨落笔的英文名），本地文件夹同名。
 
-许可证：**Apache License 2.0**（`LICENSE`）。
-模型权重是基于 Qwen3.5 微调的，基座模型的许可条款同样适用于权重。
+许可证：**Apache License 2.0**（`LICENSE`）。代码、模型权重与文档都在这一份许可下，
+允许商业使用与再分发。
+多模态权重是基于 Qwen3.5 微调的，基座模型的许可条款同样适用于权重。
 README 与文档里不要用 emoji。
 
 发版流程：改版本号 → 打 tag → 推 tag，GitHub Actions 自己构建并挂到 Release。
@@ -757,7 +781,7 @@ MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文�
   - `tools/trace_sample.mjs` —— 追一条样本的分行、切分与分类
   - `tools/audit_model.sh` —— 换一个符号模型跑端到端审计
   - `models/eval_symbols.py` —— 符号模型逐类准确率与混淆
-  - `models/export_eval_data.py` —— 从 InkML 导出评测集
+  - `models/export_eval_data.py` —— 从 InkML 语料导出评测集
 
 评测集口径写在 `PLAN.md` 的「实测数据」一节，**改口径前先读那一节**：
 "横排四则运算"必须按 latex 判断，分式的分数线也标成 `-`，

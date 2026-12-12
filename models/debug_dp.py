@@ -2,19 +2,21 @@
 """把 DP 的切分结果画出来，肉眼定位问题。"""
 import sys, glob, json
 sys.path.insert(0, 'models')
+sys.path.insert(0, 'tools')
 import numpy as np
 import onnxruntime as ort
 from PIL import Image
-from train_symbols import parse_inkml
+from inkml_parse import parse_inkml
+from symbol_corpus import inkml_root, inkml_files
 from dp_segment import (make_line_map, clip_stroke, render_normalized,
                         candidate_cuts, score_segment)
 
 sess = ort.InferenceSession('models/out/symbols.onnx', providers=['CPUExecutionProvider'])
 labels = json.load(open('models/out/symbols.vocab.json', encoding='utf-8'))['labels']
 
-root = 'data/raw/inkml/set-x'
+root = inkml_root()
 target = sys.argv[1] if len(sys.argv) > 1 else '9 - 7'
-files = sorted(glob.glob(f'{root}/testing/*.inkml'))
+files = inkml_files(root, 'test')
 ARITH = set('0123456789+-x/=().')
 
 for f in files:

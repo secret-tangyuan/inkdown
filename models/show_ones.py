@@ -2,6 +2,7 @@
 import os, sys, glob
 sys.path.insert(0, 'tools')
 from inkml_parse import parse_inkml
+from symbol_corpus import inkml_root, inkml_files
 from PIL import Image, ImageDraw
 
 def draw_strokes(strokes, size=48, pad=4):
@@ -24,10 +25,10 @@ def draw_strokes(strokes, size=48, pad=4):
             dr.line([to_px(p) for p in s], fill=0, width=int(round(lw)), joint='curve')
     return img
 
-root = 'data/raw/inkml/set-x'
+root = inkml_root()
 want = ['1', '|']
 picks = {w: [] for w in want}
-for f in sorted(glob.glob(f'{root}/training/*/*.inkml')):
+for f in inkml_files(root, 'train'):
     strokes, groups = parse_inkml(f)
     for lb, refs in groups:
         if lb in picks and len(picks[lb]) < 14:
@@ -51,5 +52,5 @@ y = 0
 for r in rows:
     canvas.paste(r, (0, y)); y += r.size[1]
 canvas = canvas.resize((W * 2, H * 2), Image.LANCZOS)
-canvas.save('shots/inkml-ones.png')
-print('第一行是 1，第二行是 | ；已保存 shots/inkml-ones.png')
+canvas.save('shots/ones.png')
+print('第一行是 1，第二行是 | ；已保存 shots/ones.png')

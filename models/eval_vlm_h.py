@@ -2,7 +2,9 @@
 """横排算式子集上的 VLM 转写评测。"""
 import os, sys, glob, json, base64, urllib.request, time
 sys.path.insert(0, 'models')
-from train_symbols import parse_inkml
+sys.path.insert(0, 'tools')
+from inkml_parse import parse_inkml
+from symbol_corpus import inkml_root, inkml_files
 
 ARITH = set('0123456789+-x/=().')
 
@@ -47,9 +49,9 @@ def norm(t):
 
 PROMPT = '把这张手写数学表达式的图像转写成 LaTeX。只输出转写结果，不要计算，不要解释。'
 
-root = 'data/raw/inkml/set-x'
+root = inkml_root()
 picked = []
-for f in sorted(glob.glob(f'{root}/training/*/*.inkml')):
+for f in inkml_files(root, 'train'):
     try:
         strokes, groups = parse_inkml(f)
     except Exception:

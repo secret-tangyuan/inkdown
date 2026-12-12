@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把 InkML 的 inkml 轨迹渲染成图像，导出整式级标注（符号级为可选）。"""
+"""把 InkML 轨迹渲染成图像，导出整式级标注（符号级为可选）。"""
 import os, re, json, glob, argparse
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw
@@ -8,6 +8,7 @@ INKML = '{http://www.w3.org/2003/InkML}'
 
 
 from inkml_parse import parse_inkml  # noqa: E402  统一解析，避免各处重复实现
+from symbol_corpus import inkml_root, inkml_files  # noqa: E402
 
 
 def render(strokes, height=64, pad=6, width_cap=1024):
@@ -45,12 +46,12 @@ def main():
     ap.add_argument('--height', type=int, default=128)
     a = ap.parse_args()
 
-    root = 'data/raw/inkml/set-x'
+    root = inkml_root()
     out_expr = 'data/expr'
     os.makedirs(out_expr, exist_ok=True)
     splits = {
-        'train': sorted(glob.glob(f'{root}/training/*/*.inkml')),
-        'test': sorted(glob.glob(f'{root}/testing/*.inkml')) + sorted(glob.glob(f'{root}/testing/*/*.inkml')),
+        'train': inkml_files(root, 'train'),
+        'test': inkml_files(root, 'test'),
     }
     stats = {}
     for split, files in splits.items():

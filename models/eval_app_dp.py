@@ -6,6 +6,7 @@ import onnxruntime as ort
 sys.path.insert(0, 'tools')
 sys.path.insert(0, 'models')
 from inkml_parse import parse_inkml
+from symbol_corpus import inkml_root, inkml_files
 from dp_segment import make_line_map, clip_stroke, render_normalized, candidate_cuts, score_segment, segment_line
 
 
@@ -19,14 +20,14 @@ def norm(s):
 def main():
     sess = ort.InferenceSession('models/out/symbols.onnx', providers=['CPUExecutionProvider'])
     labels = json.load(open('models/out/symbols.vocab.json', encoding='utf-8'))['labels']
-    root = 'data/raw/inkml/set-x'
+    root = inkml_root()
     holdout = [json.loads(l) for l in open('data/expr/arith-holdout.vlm.jsonl', encoding='utf-8')]
     by_name = {os.path.splitext(os.path.basename(r['image']))[0]: r for r in holdout}
 
     ok = n = 0
     shown = 0
     t0 = time.time()
-    for f in sorted(glob.glob(f'{root}/training/*/*.inkml')):
+    for f in inkml_files(root, 'train'):
         key = os.path.splitext(os.path.basename(f))[0].replace(' ', '_')
         if key not in by_name:
             continue

@@ -89,6 +89,8 @@ def main():
     ap.add_argument('--lr', type=float, default=1e-4)
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--out', default='models/out/vlm-lora')
+    ap.add_argument('--resume-lora', default=None,
+                    help='接着已有的 LoRA 往下微调；--base 指向已合并的权重目录时用')
     ap.add_argument('--load-in-4bit', action='store_true', help='基座按 4bit 量化，显存不足时用')
     ap.add_argument('--device', default='cuda', choices=['cuda', 'cpu'])
     ap.add_argument('--max-image-pixels', type=int, default=262144)
@@ -127,7 +129,14 @@ def main():
         target_modules=['q_proj', 'k_proj', 'v_proj', 'o_proj',
                         'gate_proj', 'up_proj', 'down_proj'],
     )
-    model = get_peft_model(model, lora)
+    if a.resume_lora:
+        # 接着上一次微调的结果继续训：基座可以是已合并的权重目录，
+        # 也可以是原始基座 + 上一次的 LoRA 适配器。
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, a.resume_lora, is_trainable=True)
+        print(f'已接上 {a.resume_lora} 的 LoRA', flush=True)
+    else:
+        model = get_peft_model(model, lora)
     model.print_trainable_parameters()
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()

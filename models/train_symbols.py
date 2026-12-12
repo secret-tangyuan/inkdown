@@ -12,14 +12,14 @@
    乘号几乎全被认成字母 x。平衡 softmax 把先验从 logits 里减掉，
    形状能分开的地方就分开了。压太狠会走过头
    （alpha=1 时数字 0 被认成字母 o，整行作废），0.25 是试出来的。
-2. **合并同形的类**（`--merge-case`）：InkML 里大写 X 与小写 x 画得一模一样，
+2. **合并同形的类**（`--merge-case`）：大写 X 与小写 x 画得一模一样，
    分不开的类各占一份容量，全花在不可能的任务上。合成一个类腾出的容量
    花在能分开的符号上。顺带让变量名统一，代数式里 "x" 与 "X" 不再是两个东西。
-3. **根号的钩单列一类**（`--radical-hook`）：InkML 的根号是"钩 + 顶盖"一整组，
+3. **根号的钩单列一类**（`--radical-hook`）：根号在语料里是"钩 + 顶盖"一整组，
    而结构层把两者分开看 —— 顶盖没配上时钩会单独出现，
    分类器得能认出"这是个根号"，好让这一行走多模态复核。
 """
-import os, json, glob, math, random, argparse
+import os, json, glob, math, random, argparse, itertools, sys
 import numpy as np
 import torch
 import torch.nn as nn
@@ -27,14 +27,16 @@ import torch.nn as nn
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(os.path.abspath(__file__))), 'tools'))
 _sys.path.insert(0, _os.path.join(_os.path.dirname(os.path.abspath(__file__))))
-from inkml_parse import parse_inkml  # noqa: E402
 from radical_split import split_radical  # noqa: E402
+from symbol_corpus import make_corpus  # noqa: E402
 
 SIZE = 48
 PAD = 4
-# 竖线在算术里只能是数字 1；InkML 的 '1' 与 '|' 画法完全相同，
+# 竖线在算术里只能是数字 1；'1' 与 '|' 画法完全相同，
 # 孤立分类时无法区分，合并成一个类避免误伤。
 LABEL_ALIAS = {'|': '1'}
+# LaTeX 里的根号写作 \sqrt{}（带花括号），词表里用的是 \sqrt。
+LABEL_ALIAS['\\sqrt{}'] = '\\sqrt'
 # 大小写同形：画法一模一样，分不开，合成一个类。
 CASE_MERGE = {
     'X': 'x', 'P': 'p', 'S': 's', 'V': 'v', 'C': 'c', 'Y': 'y', 'F': 'f',
@@ -122,35 +124,25 @@ def normalize_label(lb, merge_case):
     return lb
 
 
-def build_dataset(files, vocab, train, merge_case=False, radical_hook=False):
+def build_dataset(samples, vocab, train, merge_case=False, radical_hook=False):
+    """samples 是 (标签, 笔画) 的可迭代对象。"""
     X, Y = [], []
-    for f in files:
-        try:
-            strokes, groups = parse_inkml(f)
-        except Exception:
+    for lb, sub in samples:
+        lb = normalize_label(lb, merge_case)
+        if lb not in vocab or not sub:
             continue
-        if not strokes or not groups:
-            continue
-        for lb, refs in groups:
-            lb = normalize_label(lb, merge_case)
-            if lb not in vocab:
+        X.append(augment(sub) if train else render(sub))
+        Y.append(vocab[lb])
+        # 根号整组之外，钩单独算一份：顶盖没配上时钩会单独出现
+        if radical_hook and lb == '\\sqrt' and HOOK_LABEL in vocab:
+            split = split_radical(sub)
+            if split is None:
                 continue
-            valid = [r for r in refs if 0 <= r < len(strokes)]
-            if not valid:
+            hook, _bar = split
+            if not hook:
                 continue
-            sub = [strokes[r] for r in valid]
-            X.append(augment(sub) if train else render(sub))
-            Y.append(vocab[lb])
-            # 根号整组之外，钩单独算一份：顶盖没配上时钩会单独出现
-            if radical_hook and lb == '\\sqrt' and HOOK_LABEL in vocab:
-                split = split_radical(sub)
-                if split is None:
-                    continue
-                hook, _bar = split
-                if not hook:
-                    continue
-                X.append(augment(hook) if train else render(hook))
-                Y.append(vocab[HOOK_LABEL])
+            X.append(augment(hook) if train else render(hook))
+            Y.append(vocab[HOOK_LABEL])
     return np.stack(X)[:, None, :, :] if X else np.zeros((0, 1, SIZE, SIZE), np.float32), np.array(Y, np.int64)
 
 
@@ -175,8 +167,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--epochs', type=int, default=14)
     ap.add_argument('--batch', type=int, default=256)
-    ap.add_argument('--max-files', type=int, default=0)
+    ap.add_argument('--max-samples', type=int, default=0, help='只取前 N 条训练样本，0 是全要')
+    ap.add_argument('--dataset', default='symbols-a',
+                    help='语料来源，逗号隔开：symbols-a / symbols-b / jsonl / inkml，可写成 symbols-a=data/raw/symbols-a')
+    ap.add_argument('--data-dir', default=None, help='语料目录；默认按来源各自的位置')
+    ap.add_argument('--split-by-writer', action='store_true',
+                    help='按书写者切训练与评测：同一个人的字不跨两边')
     ap.add_argument('--out', default='models/out')
+    ap.add_argument('--init-from', default=None,
+                    help='从已有的 symbols.pt 接着训；词表必须与这次的一致')
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--width', type=int, default=32, help='第一层卷积的通道数')
     ap.add_argument('--balanced', action='store_true', help='平衡 softmax：把类别先验从 logits 里减掉')
@@ -186,21 +185,12 @@ def main():
     ap.add_argument('--radical-hook', action='store_true', help='给根号的钩单列一个类')
     a = ap.parse_args()
 
-    root = 'data/raw/inkml/set-x'
-    train_files = sorted(glob.glob(f'{root}/training/*/*.inkml'))
-    test_files = sorted(glob.glob(f'{root}/testing/*.inkml'))
-    if a.max_files:
-        train_files = train_files[:a.max_files]
+    corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer)
+    print(f'语料 {a.dataset}：{corpus.describe()}', flush=True)
 
     counts = {}
-    for f in train_files:
-        try:
-            _, groups = parse_inkml(f)
-        except Exception:
-            continue
-        for lb, _ in groups:
-            lb = normalize_label(lb, a.merge_case)
-            counts[lb] = counts.get(lb, 0) + 1
+    for lb, c in corpus.label_counts('train').items():
+        counts[normalize_label(lb, a.merge_case)] = counts.get(normalize_label(lb, a.merge_case), 0) + c
     if a.radical_hook:
         counts[HOOK_LABEL] = counts.get('\\sqrt', 0)
     labels = sorted([lb for lb, c in counts.items() if c >= 25])
@@ -209,14 +199,27 @@ def main():
 
     random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed)
     print('构建训练集...', flush=True)
-    Xtr, Ytr = build_dataset(train_files, vocab, True, a.merge_case, a.radical_hook)
+    train_samples = corpus.samples('train')
+    if a.max_samples:
+        train_samples = list(itertools.islice(train_samples, a.max_samples))
+    Xtr, Ytr = build_dataset(train_samples, vocab, True, a.merge_case, a.radical_hook)
     print(f'训练样本 {len(Xtr)}', flush=True)
     print('构建测试集...', flush=True)
-    Xte, Yte = build_dataset(test_files, vocab, False, a.merge_case, a.radical_hook)
+    Xte, Yte = build_dataset(corpus.samples('test'), vocab, False, a.merge_case, a.radical_hook)
     print(f'测试样本 {len(Yte)}', flush=True)
 
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
     model = SymbolNet(len(vocab), a.width).to(dev)
+    if a.init_from:
+        # 接着已有的微调权重往下训：换了语料但还想保留之前的本事时用。
+        # 词表对不上就没法接权重（分类头的输出维度变了），直接停下来说清楚。
+        ck = torch.load(a.init_from, map_location='cpu')
+        if ck.get('labels') != labels:
+            print('旧权重的词表与这次的不一样，接不上：'
+                  f'旧 {len(ck.get("labels", []))} 类，新 {len(labels)} 类', flush=True)
+            return 1
+        model.load_state_dict(ck['state'])
+        print(f'已从 {a.init_from} 接着训', flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=3e-3, epochs=a.epochs,
@@ -277,7 +280,8 @@ def main():
     with open(f'{a.out}/symbols.vocab.json', 'w', encoding='utf-8') as f:
         json.dump({'size': SIZE, 'pad': PAD, 'labels': labels}, f, ensure_ascii=False, indent=1)
     print(f'已导出 {a.out}/symbols.onnx 与词表', flush=True)
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

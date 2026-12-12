@@ -3,6 +3,7 @@
 import sys, json, re, os, base64, urllib.request
 sys.path.insert(0, 'tools')
 from inkml_dataset import parse_inkml, render
+from symbol_corpus import inkml_root, inkml_files
 import xml.etree.ElementTree as ET
 
 INKML = '{http://www.w3.org/2003/InkML}'
@@ -40,9 +41,9 @@ def ask(endpoint, img_bytes):
         return json.loads(r.read())['choices'][0]['message'].get('content', '')
 
 
-root = 'data/raw/inkml/set-x'
+root = inkml_root()
 import glob
-files = sorted(glob.glob(f'{root}/training/*/*.inkml'))
+files = inkml_files(root, 'train')
 holdout = [json.loads(l) for l in open('data/expr/arith-holdout.vlm.jsonl', encoding='utf-8')]
 # 找到 holdout 对应的 inkml
 name_map = {os.path.splitext(os.path.basename(r['image']))[0].replace(' ', '_'): r for r in holdout}

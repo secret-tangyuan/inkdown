@@ -19,12 +19,17 @@ _sys.path.insert(0, _HERE)
 from train_symbols import (  # noqa: E402
     SIZE, PAD, SymbolNet, build_dataset, normalize_label,
 )
+from symbol_corpus import make_corpus  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', default='models/out/symbols.pt')
     ap.add_argument('--split', default='test', choices=['test', 'train'])
+    ap.add_argument('--dataset', default='symbols-a',
+                    help='语料来源，逗号隔开：symbols-a / symbols-b / jsonl / inkml')
+    ap.add_argument('--data-dir', default=None)
+    ap.add_argument('--split-by-writer', action='store_true')
     ap.add_argument('--top', type=int, default=15)
     ap.add_argument('--merge-case', action='store_true')
     ap.add_argument('--radical-hook', action='store_true')
@@ -39,13 +44,8 @@ def main():
     model.load_state_dict(ck['state'])
     model.eval()
 
-    root = 'data/raw/inkml/set-x'
-    if a.split == 'test':
-        files = sorted(glob.glob(f'{root}/testing/*.inkml'))
-    else:
-        files = sorted(glob.glob(f'{root}/training/*/*.inkml'))
-
-    X, Y = build_dataset(files, vocab, False, a.merge_case, a.radical_hook)
+    corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer)
+    X, Y = build_dataset(corpus.samples(a.split), vocab, False, a.merge_case, a.radical_hook)
     print(f'样本 {len(Y)}  类别 {len(labels)}', flush=True)
 
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'

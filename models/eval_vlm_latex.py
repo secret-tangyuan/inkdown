@@ -3,6 +3,9 @@
 import os, sys, glob, json, base64, urllib.request, time, re
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, 'tools')
+from symbol_corpus import inkml_root, inkml_files
+
 INKML = '{http://www.w3.org/2003/InkML}'
 
 
@@ -50,8 +53,8 @@ PROMPT = '把这张手写数学表达式的图像转写成 LaTeX。只输出转�
 
 def main():
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else 40
-    root = 'data/raw/inkml/set-x'
-    files = sorted(glob.glob(f'{root}/testing/*.inkml'))
+    root = inkml_root()
+    files = inkml_files(root, 'test')
     picked = []
     for f in files:
         lt = truth_latex(f)

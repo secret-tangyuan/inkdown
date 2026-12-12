@@ -5,6 +5,7 @@ import onnxruntime as ort
 sys.path.insert(0, 'tools')
 sys.path.insert(0, 'models')
 from inkml_parse import parse_inkml
+from symbol_corpus import inkml_root, inkml_files
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw
 
@@ -97,10 +98,10 @@ def main():
     sess = ort.InferenceSession('models/out/symbols.onnx', providers=['CPUExecutionProvider'])
     labels = json.load(open('models/out/symbols.vocab.json', encoding='utf-8'))['labels']
     inp = sess.get_inputs()[0]
-    root = 'data/raw/inkml/set-x'
+    root = inkml_root()
     ok = n = 0
     sim = 0.0
-    for f in sorted(glob.glob(f'{root}/testing/*.inkml')):
+    for f in inkml_files(root, 'test'):
         want = truth_latex(f)
         strokes, groups = parse_inkml(f)
         if not want or not strokes: continue

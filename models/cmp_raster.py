@@ -6,6 +6,7 @@ import onnxruntime as ort
 from PIL import Image, ImageDraw
 sys.path.insert(0, 'tools')
 from inkml_parse import parse_inkml
+from symbol_corpus import inkml_root, inkml_files
 
 SIZE, PAD = 48, 4
 
@@ -80,10 +81,10 @@ def main():
     labels = json.load(open('models/out/symbols.vocab.json', encoding='utf-8'))['labels']
     inp = sess.get_inputs()[0]
 
-    root = 'data/raw/inkml/set-x'
+    root = inkml_root()
     ok_pil = ok_dist = n = 0
     diff = 0
-    for f in sorted(glob.glob(f'{root}/testing/*.inkml'))[:60]:
+    for f in inkml_files(root, 'test')[:60]:
         strokes, groups = parse_inkml(f)
         if not groups:
             continue

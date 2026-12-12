@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """导出图像 + LaTeX 真值对，供多模态模型微调。"""
-import os, glob, json, re
+import os, sys, glob, json, re
 import xml.etree.ElementTree as ET
+
+sys.path.insert(0, 'tools')
+from symbol_corpus import inkml_root, inkml_files
 
 INKML = '{http://www.w3.org/2003/InkML}'
 
@@ -24,10 +27,10 @@ def clean(t):
 
 
 def main():
-    root = 'data/raw/inkml/set-x'
+    root = inkml_root()
     splits = {
-        'train': sorted(glob.glob(f'{root}/training/*/*.inkml')),
-        'test': sorted(glob.glob(f'{root}/testing/*.inkml')),
+        'train': inkml_files(root, 'train'),
+        'test': inkml_files(root, 'test'),
     }
     for split, files in splits.items():
         img_dir = f'data/expr/{split}'

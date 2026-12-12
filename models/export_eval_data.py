@@ -13,10 +13,11 @@
 import os, sys, glob, json, re, random
 sys.path.insert(0, 'tools')
 from inkml_parse import parse_inkml
+from symbol_corpus import inkml_root, inkml_files
 import xml.etree.ElementTree as ET
 
 INKML = '{http://www.w3.org/2003/InkML}'
-ROOT = 'data/raw/inkml/set-x'
+
 OUT_DIR = 'data/audit'
 PUBLIC_DIR = 'apps/web/public/data'
 
@@ -80,8 +81,9 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(PUBLIC_DIR, exist_ok=True)
 
-    test_files = sorted(glob.glob(f'{ROOT}/testing/*.inkml'))
-    train_files = sorted(glob.glob(f'{ROOT}/training/*/*.inkml'))
+    root = inkml_root()
+    test_files = inkml_files(root, 'test')
+    train_files = inkml_files(root, 'train')
 
     for name, files in [('horiz_test', test_files), ('horiz_train', train_files)]:
         rows = []
