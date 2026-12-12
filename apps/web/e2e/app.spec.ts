@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { withoutVlm } from './support';
+import { useTool, withoutGuide, withoutVlm } from './support';
 
 /** 在画布上画一段折线，模拟手写输入。 */
 async function drawStroke(page: Page, points: [number, number][]): Promise<void> {
@@ -40,8 +40,14 @@ async function inkColumn(page: Page, x: number): Promise<number> {
 /** 让识别用不了：纸面上只留手写笔迹，测试不去依赖识别结果。 */
 async function withoutRecognition(page: Page): Promise<void> {
   await withoutVlm(page);
+  await withoutGuide(page);
   await page.route('**/models/symbols.*', (route) => route.abort());
 }
+
+/** 引导是初次上手才弹的，E2E 测功能，不测引导。 */
+test.beforeEach(async ({ page }) => {
+  await withoutGuide(page);
+});
 
 /** 拖动画布：从 from 拖到 to（页面坐标）。 */
 async function dragCanvas(page: Page, from: [number, number], to: [number, number]): Promise<void> {
@@ -210,7 +216,24 @@ test('工具柜里钉一下，dock 上立刻出现；取消钉又收回去', asy
   await page.click('.toolbox-tile[data-block="pen"] .pin-btn');
   await page.click('#btn-toolbox-close');
   await expect(page.locator('#dock-pinned .tool[data-block="pen"]')).toBeHidden();
+  // 笔是当前用的工具，取消钉了也还在右组里 —— 不然没法切回去
   await expect(page.locator('#dock-frequent .tool[data-block="pen"]')).toBeVisible();
+});
+
+test('没置顶的工具默认不在 dock 上', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#dock-pinned .dock-item')).toHaveCount(3);
+  await expect(page.locator('#dock-frequent .dock-item')).toHaveCount(0);
+  // 点选、拖动、框选都没钉，默认藏着
+  await expect(page.locator('#toolbar .tool[data-block="region"]')).toHaveCount(0);
+  await expect(page.locator('#toolbar .tool[data-block="pan"]')).toHaveCount(0);
+});
+
+test('设置里可以把常用工具放回 dock', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#btn-settings');
+  await page.locator('#settings-panel .segmented button', { hasText: '显示' }).first().click();
+  await expect(page.locator('#dock-frequent .dock-item').first()).toBeVisible();
 });
 
 test('工具柜里点开是完整版设置，带钉子', async ({ page }) => {
@@ -262,12 +285,12 @@ test('笔、橡皮、点选、拖动四种模式互斥，再点一次当前模�
   await page.goto('/');
   const tool = (id: string) => page.locator(`.tool[data-block="${id}"]`);
 
-  await page.click('.tool[data-block="pan"]');
+  await useTool(page, 'pan');
   await expect(tool('pan')).toHaveAttribute('aria-pressed', 'true');
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await expect(tool('select')).toHaveAttribute('aria-pressed', 'true');
   await expect(tool('pan')).toHaveAttribute('aria-pressed', 'false');
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await expect(tool('select')).toHaveAttribute('aria-pressed', 'false');
   await expect(tool('pen')).toHaveAttribute('aria-pressed', 'true');
 });
@@ -275,7 +298,7 @@ test('笔、橡皮、点选、拖动四种模式互斥，再点一次当前模�
 test('点选工具下点击和拖动都不落墨', async ({ page }) => {
   await page.goto('/');
   await withoutRecognition(page);
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await drawStroke(page, [[100, 200], [200, 240]]);
   await page.mouse.click(300, 300);
   await page.waitForTimeout(200);
@@ -291,7 +314,7 @@ test('拖动工具平移纸面：笔迹跟着走，新写的落在平移后的�
   await drawStroke(page, [[box.x + 100, box.y + 150], [box.x + 200, box.y + 150]]);
   await expect.poll(() => inkColumn(page, 150)).toBeGreaterThan(0);
 
-  await page.click('.tool[data-block="pan"]');
+  await useTool(page, 'pan');
   await dragCanvas(page, [box.x + 300, box.y + 300], [box.x + 380, box.y + 360]);
   // 笔迹整体跟着视野走
   await expect.poll(() => inkColumn(page, 150)).toBe(0);
@@ -300,7 +323,7 @@ test('拖动工具平移纸面：笔迹跟着走，新写的落在平移后的�
   // 回到笔之后接着写：记的是世界坐标，视野移回去时它出现在该在的位置
   await page.click('.tool[data-block="pen"]');
   await drawStroke(page, [[box.x + 300, box.y + 300], [box.x + 360, box.y + 300]]);
-  await page.click('.tool[data-block="pan"]');
+  await useTool(page, 'pan');
   await dragCanvas(page, [box.x + 380, box.y + 360], [box.x + 300, box.y + 300]);
   await expect.poll(() => inkColumn(page, 300)).toBe(0);
   await expect.poll(() => inkColumn(page, 220)).toBeGreaterThan(0);
@@ -312,11 +335,11 @@ test('拖动工具的"回到笔迹"把视野拉回来', async ({ page }) => {
   const box = (await page.locator('#ink').boundingBox())!;
 
   await drawStroke(page, [[box.x + 100, box.y + 150], [box.x + 200, box.y + 150]]);
-  await page.click('.tool[data-block="pan"]');
+  await useTool(page, 'pan');
   await dragCanvas(page, [box.x + 20, box.y + 400], [box.x + box.width - 20, box.y + 400]);
   await expect.poll(() => inkPixels(page)).toBe(0);
 
-  await page.click('.dock-item:has(.tool[data-block="pan"]) .tool-mark');
+  await page.click('#dock-pinned .dock-item:has(.tool[data-block="pan"]) .tool-mark');
   await page.click('#tool-pop .mode-btn');
   await expect.poll(() => inkColumn(page, box.width / 2)).toBeGreaterThan(0);
 });

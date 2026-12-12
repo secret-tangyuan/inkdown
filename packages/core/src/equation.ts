@@ -1,6 +1,6 @@
 import { err, ok, type Result } from './errors.js';
 import { evaluate } from './evaluate.js';
-import { emptyContext, type EvalContext, type Expr } from './ir.js';
+import { emptyContext, type EvalContext, type Expr, type InequalityOp } from './ir.js';
 
 /**
  * 等式的处理。
@@ -41,3 +41,31 @@ export function readAssignment(expr: Expr, ctx: EvalContext = emptyContext): Res
   if (!value.ok) return value;
   return ok({ name: left.name, value: value.value });
 }
+
+/** 不等式在给定取值下是否成立。 */
+export function checkInequality(expr: Expr, ctx: EvalContext = emptyContext): Result<boolean> {
+  if (expr.kind !== 'inequality') {
+    return err({ code: 'syntax', message: '这不是一个不等式' });
+  }
+  const left = evaluate(expr.left, ctx);
+  if (!left.ok) return left;
+  const right = evaluate(expr.right, ctx);
+  if (!right.ok) return right;
+  return ok(compare(left.value, right.value, expr.op));
+}
+
+/** 按关系号比较两个数。相等按容差算，浮点算出来的 0.1+0.2 不算不等于 0.3。 */
+export function compare(a: number, b: number, op: InequalityOp): boolean {
+  switch (op) {
+    case '<': return a < b;
+    case '<=': return a <= b;
+    case '>': return a > b;
+    case '>=': return a >= b;
+    case '!=': return Math.abs(a - b) > 1e-9;
+  }
+}
+
+/** 关系号的文字形式。 */
+export const INEQUALITY_TEXT: Record<InequalityOp, string> = {
+  '<': '<', '<=': '≤', '>': '>', '>=': '≥', '!=': '≠',
+};

@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitRecognized, waitRecognizing, withoutVlm } from './support';
+import { useTool, waitRecognized, waitRecognizing, withoutGuide, withoutVlm } from './support';
 
 test.beforeEach(async ({ page }) => {
   await withoutVlm(page);
+  await withoutGuide(page);
 });
 
 /**
@@ -74,7 +75,7 @@ test('点一下规整后的符号，把它改成别的符号', async ({ page }) 
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 210);
   await expect(page.locator('#edit-pop .edit-key')).toHaveCount(18);
 
@@ -91,7 +92,7 @@ test('删掉一个识别错的符号', async ({ page }) => {
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 210);
   await page.click('#edit-pop .edit-delete');
   await expect(page.locator('#edit-pop')).toBeHidden();
@@ -105,7 +106,7 @@ test('给漏掉的括号补上：前面加一个、后面加一个', async ({ pa
   await write(page, [one(100, 180)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 100, 210);
   await page.click('#edit-pop .edit-modes button[data-action="before"]');
   await page.click('#edit-pop .edit-key[data-symbol="("]');
@@ -133,7 +134,7 @@ test('修改浮层与工具浮层互斥：同时最多一层', async ({ page }) 
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 210);
 
   // 修改浮层开着时点工具的小三角：工具浮层出来，修改浮层要让位
@@ -151,7 +152,7 @@ test('点工具条的留白或撤销，修改浮层也消失', async ({ page }) 
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 210);
 
   const bar = (await page.locator('#toolbar').boundingBox())!;
@@ -181,7 +182,7 @@ test('浮层放到上方时也不盖住同一行更高的符号', async ({ page 
   await write(page, [one(60, 500), plus(110, 530), one(170, 500)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 530);
 
   const pop = (await page.locator('#edit-pop').boundingBox())!;
@@ -194,7 +195,7 @@ test('横屏矮视口下修改浮层完整留在屏幕内', async ({ page }) => 
   await write(page, [one(60, 100), plus(110, 130), one(170, 100)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 130);
 
   const pop = (await page.locator('#edit-pop').boundingBox())!;
@@ -213,7 +214,7 @@ test('小屏上修改浮层不压到工具条，按键够大', async ({ page }) 
   await write(page, [one(60, 330), plus(110, 360), one(170, 330)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 360);
 
   const pop = (await page.locator('#edit-pop').boundingBox())!;
@@ -232,7 +233,7 @@ test('手动修改在重新识别之后仍然保留', async ({ page }) => {
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 210);
   await page.click('#edit-pop .edit-key[data-symbol="×"]');
 
@@ -251,7 +252,7 @@ test('点修改浮层外面，浮层立刻消失', async ({ page }) => {
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
 
-  await page.click('.tool[data-block="select"]');
+  await useTool(page, 'select');
   await tapWithSelect(page, 121, 210);
   await page.mouse.click(40, 120);
   await expect(page.locator('#edit-pop')).toBeHidden();

@@ -8,6 +8,9 @@
 export type BinaryOp = 'add' | 'sub' | 'mul' | 'div' | 'pow';
 export type UnaryOp = 'neg' | 'pos';
 
+/** 不等号。 */
+export type InequalityOp = '<' | '<=' | '>' | '>=' | '!=';
+
 export const BINARY_SYMBOL: Record<BinaryOp, string> = {
   add: '+', sub: '-', mul: '×', div: '/', pow: '^',
 };
@@ -41,7 +44,25 @@ export type Expr =
    *
    * 上标当幂（x²），下标只当标记（a₁），不进数值计算。
    */
-  | { kind: 'script'; base: Expr; mark: Expr; position: 'sup' | 'sub' };
+  | { kind: 'script'; base: Expr; mark: Expr; position: 'sup' | 'sub' }
+  /**
+   * 解集：左边是变量名，右边是若干候选值。
+   *
+   * 用户写 "x = 2, 3" 时说的是"x 可以是 2，也可以是 3" ——
+   * 不是一条赋值，是一组候选。求值时逐个试，
+   * 能算通的那个就是答案。
+   *
+   * 候选存的是表达式：解析层还不知道它们的值，
+   * 要等代入上下文之后才能定下来。
+   */
+  | { kind: 'solutionSet'; variable: string; candidates: Expr[] }
+  /**
+   * 不等式：左边与右边之间的关系。
+   *
+   * "x ≠ 3"、"2x > 4" 说的不是"等于多少"，而是"在哪个范围里成立"。
+   * 值的真假能直接判；解的范围要按边界算。
+   */
+  | { kind: 'inequality'; op: InequalityOp; left: Expr; right: Expr };
 
 export type ExprBuilder = Expr;
 

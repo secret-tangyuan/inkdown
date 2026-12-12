@@ -84,7 +84,7 @@ describe('题区的分组', () => {
 
 describe('上下文里的赋值', () => {
   it('x = 3 给变量赋值', () => {
-    expect(contextVars([line('a', ['x', '=', '3'])])).toEqual({ x: 3 });
+    expect(contextVars([line('a', ['x', '=', '3'])])).toEqual({ x: [3] });
   });
 
   it('等式右边有未知变量时不算赋值', () => {
@@ -96,6 +96,14 @@ describe('上下文里的赋值', () => {
   });
 
   it('多行的赋值都收下', () => {
-    expect(contextVars([line('a', ['x', '=', '3']), line('b', ['y', '=', '4'])])).toEqual({ x: 3, y: 4 });
+    expect(contextVars([line('a', ['x', '=', '3']), line('b', ['y', '=', '4'])])).toEqual({ x: [3], y: [4] });
+  });
+
+  it('x = 2, 3 是两个候选值', () => {
+    expect(contextVars([line('a', ['x', '=', '2', ',', '3'])])).toEqual({ x: [2, 3] });
+  });
+
+  it('同一个变量写两遍，两个候选都留着', () => {
+    expect(contextVars([line('a', ['x', '=', '2']), line('b', ['x', '=', '3'])])).toEqual({ x: [2, 3] });
   });
 });

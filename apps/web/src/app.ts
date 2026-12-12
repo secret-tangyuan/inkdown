@@ -15,8 +15,11 @@ import {
 } from '@inkdown/ink';
 import {
   checkEquation,
+  checkInequality,
   evaluate,
+  evaluateAll,
   explainSteps,
+  format,
   formatLayout,
   formatLexemes,
   formatNumber,
@@ -24,6 +27,12 @@ import {
   normalizeLexeme,
   parse,
   parseLayout,
+  readAssignment,
+  readBinding,
+  solveEquation,
+  solveRelation,
+  substitute,
+  varsIn,
   type LayoutNode,
 } from '@inkdown/core';
 import { clusterStrokesByRows, createRegistry } from '@inkdown/recognizer';
@@ -47,9 +56,12 @@ import {
   type Usage,
 } from './settings';
 import { buildRecognizer } from './accept';
+import { createGuide, guideSeen } from './guide';
+import { onSplashDone } from './splash';
 import {
   computeProblems as computeProblemsIn,
   contextVars as contextVarsOf,
+  firstValues,
   IN_REGION_THRESHOLD,
   type ProblemView,
 } from './problems';
@@ -185,6 +197,13 @@ interface LineOutcome {
    * 每行各出一个数看着像几道题。
    */
   noAnswer?: boolean;
+  /**
+   * 这一行用到的题区变量。
+   *
+   * 代值之后式子里看不出原来的变量了，得在这里留个底，
+   * 用户才知道那个 1 是哪来的。
+   */
+  bindings?: Record<string, number[]>;
 }
 
 /** 规整后画在纸面上的一个符号，及其命中区（世界坐标） */
@@ -237,8 +256,11 @@ export function mount(root: HTMLElement): void {
   const sepFrequent = root.querySelector<HTMLElement>('#tool-sep-frequent')!;
   const toolboxBtn = root.querySelector<HTMLButtonElement>('#btn-toolbox')!;
   const settingsBtn = root.querySelector<HTMLButtonElement>('#btn-settings')!;
+  const helpBtn = root.querySelector<HTMLButtonElement>('#btn-help')!;
   const toolPop = root.querySelector<HTMLElement>('#tool-pop')!;
   const toolPopBody = root.querySelector<HTMLElement>('#tool-pop-body')!;
+  /** 初次上手的引导：顶栏的问号随时能再叫回来 */
+  const guide = createGuide(root);
 
   const ctx = canvas.getContext('2d')!;
   /**
@@ -486,6 +508,19 @@ export function mount(root: HTMLElement): void {
     return DISPLAY_SYMBOLS[text] ?? text;
   }
 
+  /**
+   * 这个符号纸面上写什么。
+   *
+   * 题区里定了值的变量，纸面上就写成它的值 ——
+   * 上面写着 a = 1，下面那个 a 就是 1，不是"一个还不知道的 a"。
+   * 有多个候选值（x 可以是 2，也可以是 3）时还是写变量：写哪个都不对。
+   */
+  function tokenText(token: { text: string }, o: LineOutcome): string {
+    const bound = o.bindings?.[token.text];
+    if (bound && bound.length === 1) return formatNumber(bound[0]!);
+    return token.text;
+  }
+
   /** 数位与小数点连着写，中间不留空。 */
   function isNumberPart(text: string): boolean {
     const head = text[0] ?? '';
@@ -687,7 +722,7 @@ export function mount(root: HTMLElement): void {
     } else {
       const boxes = resolveBoxes(tokens, row.bbox);
       tokens.forEach((token, i) => {
-        const text = displayText(token.text);
+        const text = displayText(tokenText(token, o));
         const box = boxes[i]!;
         if (!text) return;
         const m = inkMetrics(text);
@@ -762,7 +797,7 @@ export function mount(root: HTMLElement): void {
     const space = size * 0.3;
     let x = row.bbox.x;
     o.line.tokens.forEach((token, i) => {
-      const text = displayText(token.text);
+      const text = displayText(tokenText(token, o));
       if (!text) return;
       const width = drawTypeset(ctx, text, x, y, size, { color: PRINT_COLOR, baseline: 'top' });
       placements.push({ signature: row.signature, index: i, rect: { x, y, w: Math.max(1, width), h: size }, text });
@@ -975,7 +1010,7 @@ export function mount(root: HTMLElement): void {
   // ---------- 题区 ----------
 
   /** 每行的上下文变量与是否出答案，由 rebuildOutcomes 填好 */
-  const rowVars = new Map<string, Record<string, number>>();
+  const rowVars = new Map<string, Record<string, number[]>>();
   const rowShows = new Map<string, boolean>();
 
   /**
@@ -998,7 +1033,7 @@ export function mount(root: HTMLElement): void {
   }
 
   /** 上下文里的等式给题提供变量的值。 */
-  function contextVars(rows: readonly RowView[]): Record<string, number> {
+  function contextVars(rows: readonly RowView[]): Record<string, number[]> {
     const lines = rows.map((row) => findLine(row)).filter((l): l is RecognizedLine => !!l);
     return contextVarsOf(lines);
   }
@@ -1011,7 +1046,7 @@ export function mount(root: HTMLElement): void {
     rowVars.clear();
     rowShows.clear();
 
-    const build = (row: RowView, vars: Record<string, number>, showAnswer: boolean): void => {
+    const build = (row: RowView, vars: Record<string, number[]>, showAnswer: boolean): void => {
       const line = findLine(row);
       if (!line) return;
       // 手动改过的行以用户的修改为准：笔迹没变，就不让识别结果再覆盖它
@@ -1163,7 +1198,7 @@ export function mount(root: HTMLElement): void {
     source: RecognizedLine,
     signature: string,
     row: Box,
-    vars: Record<string, number>,
+    vars: Record<string, number[]>,
     showAnswer: boolean,
   ): LineOutcome {
     const edits = tokenEdits.get(signature);
@@ -1178,7 +1213,7 @@ export function mount(root: HTMLElement): void {
     line: RecognizedLine,
     source: RecognizedLine,
     edited: boolean,
-    vars: Record<string, number>,
+    vars: Record<string, number[]>,
     showAnswer: boolean,
   ): LineOutcome {
     // 置信度拿不到时是空的，此时不能因为"没有把握"就把结果判成未知
@@ -1189,7 +1224,8 @@ export function mount(root: HTMLElement): void {
     // 分子分母上下叠着，扁平的那串记号拼不出原意
     const structured = line.layout && hasStructure(line.layout);
     const expression = structured ? formatLayout(line.layout!) : formatLexemes(line.tokens);
-    const base = { line, source, edited, expression, minConfidence, resultBelow: false, keepSize: 0 };
+    const base = { line, source, edited, expression, minConfidence, resultBelow: false, keepSize: 0, bindings: {} as Record<string, number[]> };
+    const unsure = minConfidence !== undefined && minConfidence < UNKNOWN_CONFIDENCE;
 
     // 竖式：几行是一道题，答案只出在最后一行
     if (line.column) {
@@ -1210,9 +1246,36 @@ export function mount(root: HTMLElement): void {
       return { ...base, result: '', unknown: false, error: parsed.error.message };
     }
     // 上下文里的变量：同一竖带里的等式（比如 x = 3）给这一行提供变量的值
-    const context = { vars, fns: {} };
+    const bindings = { vars };
+    const context = { vars: firstValues(vars), fns: {} };
+
+    // 解集：x = 2, 3 —— x 可以是 2，也可以是 3
+    if (parsed.value.kind === 'solutionSet') {
+      const values: number[] = [];
+      for (const candidate of parsed.value.candidates) {
+        const out = evaluate(candidate, context);
+        if (!out.ok) {
+          return { ...base, result: '', unknown: false, error: out.error.message };
+        }
+        values.push(out.value);
+      }
+      // 这一行说的是"可以是哪些"，不是一道要算的题：纸面写清楚就行
+      return {
+        ...base,
+        expression: `${parsed.value.variable} = ${values.map(formatNumber).join(' 或 ')}`,
+        result: '',
+        unknown: false,
+        noAnswer: true,
+      };
+    }
+
     // 等式没有唯一的值：两边都是数时比相等，不相等就说明写错了
     if (parsed.value.kind === 'equation') {
+      // 赋值：x = 3 是给变量定值，不是要解的方程
+      const assignment = readAssignment(parsed.value, context);
+      if (assignment.ok && assignment.value) {
+        return { ...base, result: '', unknown: false, noAnswer: true };
+      }
       const checked = checkEquation(parsed.value, context);
       if (checked.ok) {
         return {
@@ -1222,16 +1285,81 @@ export function mount(root: HTMLElement): void {
           ...(checked.value ? {} : { error: '两边不相等' }),
         };
       }
-      return { ...base, result: '', unknown: false, error: '这是一个方程' };
+      // 两边算不出数：那是方程，解出来
+      const solved = solveEquation(parsed.value);
+      if (solved.ok) {
+        return {
+          ...base,
+          result: solved.value
+            .map((s, i) => `${s.variable}${i + 1}=${formatNumber(s.value)}`)
+            .join(','),
+          unknown: unsure,
+          ...(showAnswer ? {} : { noAnswer: true }),
+        };
+      }
+      return { ...base, result: '', unknown: false, error: solved.error.message };
     }
+
+    // 不等式：先看它在已知取值下成不成立，不成立就解出范围
+    if (parsed.value.kind === 'inequality') {
+      const checked = checkInequality(parsed.value, context);
+      if (checked.ok) {
+        return {
+          ...base,
+          result: checked.value ? '成立' : '',
+          unknown: false,
+          ...(checked.value ? {} : { error: '不成立' }),
+        };
+      }
+      const solved = solveRelation(parsed.value);
+      if (solved.ok) {
+        const range = solved.value;
+        return {
+          ...base,
+          result: range.kind === 'range'
+            ? `${range.variable}${range.relation}${formatNumber(range.boundary)}`
+            : range.holds ? '恒成立' : '恒不成立',
+          unknown: unsure,
+          ...(showAnswer ? {} : { noAnswer: true }),
+        };
+      }
+      return { ...base, result: '', unknown: false, error: solved.error.message };
+    }
+
+    // 题区里有已知变量就代进去：a(a+1)+b 变成 1+1+2
+    // 只在式子真的用到那个变量时才代：别的行不该因为旁边有等式就被改样。
+    // 到这里已经是普通算式了：等式与不等式里的字母是未知量，不是上下文给定的值。
+    const used = varsIn(parsed.value).filter((name) => (vars[name]?.length ?? 0) > 0);
+    const bound = used.length > 0;
+    const shown = bound ? format(substitute(parsed.value, bindings)) : expression;
+    // 只留用到的那些：纸面上代值也只代这几个
+    base.bindings = Object.fromEntries(used.map((name) => [name, vars[name]!]));
+
+    // 变量有多个候选值时逐个组合算：x 可以是 2，也可以是 3
+    const multi = used.some((name) => (vars[name]?.length ?? 0) > 1);
+    if (multi) {
+      const all = evaluateAll(parsed.value, { vars, fns: {} });
+      if (!all.ok) {
+        return { ...base, expression: shown, result: '', unknown: false, error: all.error.message };
+      }
+      return {
+        ...base,
+        expression: shown,
+        result: all.value.map(formatNumber).join(' 或 '),
+        unknown: unsure,
+        ...(showAnswer ? {} : { noAnswer: true }),
+      };
+    }
+
     const evaluated = evaluate(parsed.value, context);
     if (!evaluated.ok) {
-      return { ...base, result: '', unknown: false, error: evaluated.error.message };
+      return { ...base, expression: shown, result: '', unknown: false, error: evaluated.error.message };
     }
     return {
       ...base,
+      expression: shown,
       result: formatNumber(evaluated.value),
-      unknown: minConfidence !== undefined && minConfidence < UNKNOWN_CONFIDENCE,
+      unknown: unsure,
       // 这一行是题的一部分（框里但不是最后一行），不单独出答案
       ...(showAnswer ? {} : { noAnswer: true }),
     };
@@ -1277,9 +1405,23 @@ export function mount(root: HTMLElement): void {
       notes.push(o.error);
       return notes;
     }
+    // 题区里的变量代进去了：式子里看不出原来的变量，底要留在这儿
+    const bound = Object.entries(o.bindings ?? {});
+    if (bound.length) {
+      const parts = bound.map(([name, list]) => `${name}=${list.map(formatNumber).join(' 或 ')}`);
+      notes.push(`题区里 ${parts.join('，')}，已代入`);
+    }
     const parsed = parse(o.line.tokens.map((t) => ({ text: t.text, confidence: t.confidence ?? 1 })));
     if (parsed.ok) {
-      for (const step of explainSteps(parsed.value)) notes.push(step);
+      // 讲解也要带上上下文：不带的话 x + 1 的第一步就是 NaN
+      const vars = firstValues(o.bindings ?? {});
+      const own = readBinding(parsed.value);
+      if (own.ok && own.value) {
+        for (const b of own.value) {
+          if (vars[b.name] === undefined) vars[b.name] = b.value;
+        }
+      }
+      for (const step of explainSteps(parsed.value, { vars, fns: {} })) notes.push(step);
     }
     if (o.unknown) notes.push('把握不大，建议核对一下写的内容');
     notes.push(`由${detailNote.textContent || '识别引擎'}读出`);
@@ -1580,7 +1722,8 @@ export function mount(root: HTMLElement): void {
     canvas.style.cursor = next === 'eraser' ? 'none' : next === 'pan' ? 'grab' : next === 'select' ? 'pointer' : 'crosshair';
     regionDrag = null;
     draw();
-    syncDockState();
+    // 当前工具变了，dock 右组可能要多一个（没置顶时的那个例外）
+    renderDock();
     refreshBlockBodies('eraser');
     refreshBlockBodies('pan');
     refreshBlockBodies('region');
@@ -1773,19 +1916,35 @@ export function mount(root: HTMLElement): void {
 
   // ---------- dock ----------
 
+  /** 纸面上的四种模式里，能当成工具用的那几个。 */
+  const MODE_TOOLS: BlockId[] = ['pen', 'eraser', 'select', 'pan', 'region'];
+
   function pinnedIds(): BlockId[] {
     return settings.pinned.filter((id) => BLOCKS.includes(id));
   }
 
+  /**
+   * dock 右组：常用但没置顶的工具。
+   *
+   * 默认不显示 —— dock 只留置顶的那几个。
+   * 当前正在用的那个工具一定要在：不然进了框选模式，
+   * 那个按钮不见了，用户连怎么退出来都不知道。
+   */
   function frequentIds(): BlockId[] {
     const pinned = new Set(pinnedIds());
+    const current = MODE_TOOLS.includes(mode as BlockId) ? (mode as BlockId) : null;
+    if (!settings.dockShowFrequent) {
+      return current && !pinned.has(current) ? [current] : [];
+    }
     const rest = BLOCK_ORDER.filter((id) => !pinned.has(id));
     const score = (id: BlockId) => usage[id] ?? 0;
     const sorted = rest.slice().sort((a, b) => {
       const diff = score(b) - score(a);
       return diff !== 0 ? diff : BLOCK_ORDER.indexOf(a) - BLOCK_ORDER.indexOf(b);
     });
-    return sorted.slice(0, FREQUENT_MAX);
+    const out = sorted.slice(0, FREQUENT_MAX);
+    if (current && !pinned.has(current) && !out.includes(current)) out.push(current);
+    return out;
   }
 
   /**
@@ -1984,6 +2143,20 @@ export function mount(root: HTMLElement): void {
     const body = document.createElement('div');
     body.className = 'block-body';
     trackHost(bodyHostsFull, id, body);
+    // 没置顶的工具在 dock 上看不见，从工具柜点进来要能直接切过去
+    if (MODE_TOOLS.includes(id)) {
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'mode-btn block-use';
+      const active = mode === id;
+      use.textContent = active ? '正在用这个工具' : `切到${BLOCK_LABELS[id]}`;
+      use.disabled = active;
+      use.addEventListener('click', () => {
+        setMode(id as Mode);
+        blockWindow.hidden = true;
+      });
+      body.appendChild(use);
+    }
     blockOf(id).full(body);
 
     host.append(head, body);
@@ -2119,6 +2292,52 @@ export function mount(root: HTMLElement): void {
     layoutBody.appendChild(layoutNote);
     layoutBlock.append(layoutHead, layoutBody);
     settingsBody.appendChild(layoutBlock);
+
+    // 工具栏：dock 上留哪些工具
+    const dockBlock = document.createElement('div');
+    dockBlock.className = 'block';
+    const dockHead = document.createElement('header');
+    dockHead.className = 'block-head';
+    const dockIcon = document.createElement('span');
+    dockIcon.className = 'block-icon';
+    dockIcon.innerHTML = listIcon;
+    const dockName = document.createElement('span');
+    dockName.className = 'block-name';
+    dockName.textContent = '工具栏';
+    dockHead.append(dockIcon, dockName);
+    const dockBody = document.createElement('div');
+    dockBody.className = 'block-body';
+
+    const frequentField = document.createElement('div');
+    frequentField.className = 'field';
+    const frequentLabel = document.createElement('div');
+    frequentLabel.className = 'field-label';
+    frequentLabel.textContent = '常用工具';
+    const frequentSeg = document.createElement('div');
+    frequentSeg.className = 'segmented';
+    for (const [on, text] of [[false, '隐藏'], [true, '显示']] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = text;
+      btn.setAttribute('aria-pressed', String(settings.dockShowFrequent === on));
+      btn.addEventListener('click', () => {
+        settings.dockShowFrequent = on;
+        saveSettings(settings);
+        renderSettingsPanel();
+        renderDock();
+      });
+      frequentSeg.appendChild(btn);
+    }
+    frequentField.append(frequentLabel, frequentSeg);
+    dockBody.appendChild(frequentField);
+
+    const dockNote = document.createElement('p');
+    dockNote.className = 'field-note';
+    dockNote.textContent = '默认只留置顶的工具，其余的从工具柜里拿；置顶的工具在工具柜里点一下图钉';
+    dockBody.appendChild(dockNote);
+
+    dockBlock.append(dockHead, dockBody);
+    settingsBody.appendChild(dockBlock);
 
     const detailBlock = document.createElement('div');
     detailBlock.className = 'block';
@@ -2872,6 +3091,17 @@ export function mount(root: HTMLElement): void {
   settingsClose.addEventListener('click', () => { settingsPanel.hidden = true; });
   toolboxClose.addEventListener('click', () => { toolbox.hidden = true; });
   settingsBody.addEventListener('scroll', syncPanelFade);
+
+  // 顶栏的问号：回到引导
+  helpBtn.addEventListener('click', () => {
+    closeOverlays();
+    guide.open();
+  });
+
+  // 第一次用：引导自己冒出来。看过之后就不再自动打扰。
+  if (!guideSeen()) {
+    onSplashDone(() => guide.open());
+  }
 
   document.addEventListener('pointerdown', (e) => {
     const target = e.target as Node;

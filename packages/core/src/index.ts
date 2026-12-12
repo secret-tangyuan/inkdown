@@ -12,3 +12,5 @@ export * from './equation.js';
 export * from './layout.js';
 export * from './column.js';
 export * from './algebra/index.js';
+export * from './multi.js';
+export * from './substitute.js';

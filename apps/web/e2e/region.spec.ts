@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitRecognized, withoutVlm } from './support';
+import { waitRecognized, withoutGuide, withoutVlm } from './support';
 
 test.beforeEach(async ({ page }) => {
   await withoutVlm(page);
+  await withoutGuide(page);
 });
 
 /** 手写一条笔画。 */
@@ -55,12 +56,18 @@ test('框选：框里的式子是要算的题', async ({ page }) => {
   await write(page, [...xMark(60, 280), ...plus(100, 300), ...one(150, 280)]);
   await waitRecognized(page);
 
-  // 进框选模式，把两行一起框住
-  await page.click('#dock-pinned button[data-block="region"], #dock-frequent button[data-block="region"]');
+  // 框选没置顶，dock 上看不见：从工具柜里切过去
+  await page.click('#btn-toolbox');
+  await page.click('#toolbox-grid .toolbox-tile[data-block="region"] .toolbox-open');
+  await page.click('.block-window .mode-btn.block-use');
+  await page.click('#btn-toolbox-close');
+  // 进了框选模式才拖：不然这一拖会画成一道笔迹
+  await expect(page.locator('#status-text')).toContainText('拖一个框');
   await page.mouse.move(40, 160);
   await page.mouse.down();
   await page.mouse.move(230, 340, { steps: 8 });
   await page.mouse.up();
+  await waitRecognized(page);
 
   await page.click('#btn-settings');
   const rows = page.locator('#settings-panel .detail-row');

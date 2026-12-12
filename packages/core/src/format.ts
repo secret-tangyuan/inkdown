@@ -1,7 +1,11 @@
-import { BINARY_SYMBOL, type BinaryOp, type Expr } from './ir.js';
+import { BINARY_SYMBOL, type BinaryOp, type Expr, type InequalityOp } from './ir.js';
 
 const OP_TEXT: Record<BinaryOp, string> = {
   add: '+', sub: '-', mul: '×', div: '÷', pow: '^',
+};
+
+const INEQUALITY_TEXT: Record<InequalityOp, string> = {
+  '<': '<', '<=': '≤', '>': '>', '>=': '≥', '!=': '≠',
 };
 
 export function format(expr: Expr): string {
@@ -28,6 +32,10 @@ export function format(expr: Expr): string {
       return `${expr.name}(${expr.args.map(format).join(',')})`;
     case 'equation':
       return `${format(expr.left)}=${format(expr.right)}`;
+    case 'solutionSet':
+      return `${expr.variable}=${expr.candidates.map(format).join(',')}`;
+    case 'inequality':
+      return `${format(expr.left)}${INEQUALITY_TEXT[expr.op]}${format(expr.right)}`;
     case 'root': {
       const body = format(expr.radicand);
       const inner = expr.radicand.kind === 'binary' || expr.radicand.kind === 'unary' ? `(${body})` : body;
@@ -39,14 +47,19 @@ export function format(expr: Expr): string {
       return expr.position === 'sup' ? `${base}^${mark}` : `${base}_${mark}`;
     }
     case 'frac': {
+      // 括号只在真的需要时留：a/b、a/(b+c)、(a+b)/c
       const num = format(expr.numerator);
       const den = format(expr.denominator);
-      if (expr.denominator.kind === 'number') {
-        return expr.numerator.kind === 'number' ? `${num}/${den}` : `(${num})/${den}`;
-      }
-      return `(${num})/(${den})`;
+      const numText = needsParens(expr.numerator) ? `(${num})` : num;
+      const denText = needsParens(expr.denominator) ? `(${den})` : den;
+      return `${numText}/${denText}`;
     }
   }
+}
+
+/** 这一块外面要不要加括号。 */
+function needsParens(expr: Expr): boolean {
+  return expr.kind === 'binary' || expr.kind === 'unary' || expr.kind === 'frac';
 }
 
 function precedence(expr: Expr): number {

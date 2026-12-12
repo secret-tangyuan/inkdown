@@ -47,3 +47,31 @@ export function playSplash(video: HTMLVideoElement): void {
     hide();
   });
 }
+
+/**
+ * 启动画面撤掉之后叫我一声。
+ *
+ * 引导要压在画面上，不能让两个遮罩叠在一起 ——
+ * 引导得等画面走了再出现。
+ */
+export function onSplashDone(cb: () => void): void {
+  const splash = document.querySelector('.splash');
+  if (!splash) {
+    cb();
+    return;
+  }
+  let done = false;
+  const fire = (): void => {
+    if (done) return;
+    done = true;
+    cb();
+  };
+  const observer = new MutationObserver(() => {
+    if (document.querySelector('.splash')) return;
+    observer.disconnect();
+    fire();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  // 画面赖着不走的时候也别把引导永远压着
+  window.setTimeout(fire, 10_000);
+}

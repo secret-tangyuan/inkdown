@@ -253,6 +253,11 @@ export type Expr =
   就被解析成**变量赋值**，作为 `EvalContext.vars` 喂给题里的式子。
 - 上下文自己**不显示结果**。
 - 上下文的等式如果也含未知变量（`x = y + 1`），按方程处理，不作为赋值。
+- `x = 2, 3` 不是一条赋值，是**一组候选**：x 可以是 2，也可以是 3。
+  题里的式子把每个组合都算一遍，答案是几个值（`6 或 12`）。
+- 代值的顺序是**先展开、再代入**：`a(a+1)+b` 先展开成 `a²+a+b`，
+  再把 `a=1` 代进去成 `1+1+2`。展示给用户看的是代过值的那一版，
+  详情里再写一句「题区里 a=1，已代入」。
 
 ### 5.4 数据结构
 
@@ -410,6 +415,12 @@ export type LayoutNode =
 | `packages/recognizer/src/structure.ts` | 各 class 的几何判据 |
 | `packages/recognizer/src/region.ts` | 题区划分 |
 | `packages/recognizer/src/vlm/backend.ts` | 多模态保留 LaTeX 结构 |
+| `packages/core/src/algebra/expand.ts` | 符号展开：乘法分配到加法上、同类项合并；数字之间的加法不折叠 |
+| `packages/core/src/substitute.ts` | 展开后代值；题区的变量绑定 |
+| `packages/core/src/multi.ts` | 多值变量的逐组合求值 |
+| `packages/core/src/algebra/solve.ts` | 解方程（接进界面）与解不等式的范围 |
+| `apps/web/src/settings.ts` | `dockShowFrequent`：dock 默认只留置顶的工具 |
+| `apps/web/src/guide.ts` | 初次启动引导；顶栏问号能再叫回来 |
 
 ---
 
@@ -425,6 +436,8 @@ export type LayoutNode =
 | 5 | 题区：自动划分 + 框选工具 + 上下文代入 | 框外 `x=3`、框内 `x²+1` | 已完成 |
 | 6 | 结构化渲染：分数线、根号钩、角标 | 规整后的式子画得出来 | 已完成 |
 | 7 | 版本号 0.0.1-1 → 0.1.0-1 | 三处版本号一致，`versionCode` 递增 | 已完成 |
+| 8 | 题区代数：先展开再代值、多值变量、方程与不等式求解 | `a(a+1)+b` 在 `a=1` 下显示 `1+1+2`；`x=2,3` 是两个候选；`x²=4` 解成 `x1=2,x2=-2` | 已完成 |
+| 9 | 工具栏与引导：dock 默认只留置顶工具、初次启动引导、顶栏问号 | 没置顶的工具不在 dock 上；引导走一遍能看完；问号能再叫回来 | 已完成 |
 
 每一阶段都能独立验收，不做完不算完 —— 出半截的式子比不出更糟。
 每阶段一个提交，从代数层到版本号共八个。

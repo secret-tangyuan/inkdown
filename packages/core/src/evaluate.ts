@@ -80,6 +80,12 @@ export function evaluate(expr: Expr, context: EvalContext = emptyContext): Resul
     case 'equation':
       return err({ code: 'equation', message: '这是一个等式，要解出来才有值' });
 
+    case 'solutionSet':
+      return err({ code: 'equation', message: '这是一组解，要选一个才有值' });
+
+    case 'inequality':
+      return err({ code: 'equation', message: '这是一个不等式，要看它在哪个范围里成立' });
+
     case 'call': {
       const fn = context.fns[expr.name] ?? BUILTIN_FNS[expr.name];
       if (!fn) return err({ code: 'unknown-symbol', message: `未知函数 ${expr.name}` });

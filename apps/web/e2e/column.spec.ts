@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitRecognized, withoutVlm } from './support';
+import { waitRecognized, withoutGuide, withoutVlm } from './support';
 
 test.beforeEach(async ({ page }) => {
   await withoutVlm(page);
+  await withoutGuide(page);
 });
 
 /** 手写一条笔画。 */

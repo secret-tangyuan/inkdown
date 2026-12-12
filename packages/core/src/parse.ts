@@ -1,6 +1,6 @@
 import { err, ok, type Result } from './errors.js';
 import { isDigitChar, isOperator, isParen, lex, type Lexeme, type LexemeGroup } from './lex.js';
-import type { BinaryOp, Expr, UnaryOp } from './ir.js';
+import type { BinaryOp, Expr, InequalityOp, UnaryOp } from './ir.js';
 
 const BINARY_OPS: Record<string, BinaryOp> = {
   '+': 'add', '-': 'sub', '×': 'mul', '/': 'div', '^': 'pow',
@@ -39,23 +39,76 @@ class Parser {
   }
 
   /**
-   * 等式：expression (= expression)?
+   * 等式与不等式：expression (关系 expression)?
    *
-   * 等号的优先级最低，一行里只能有一个。
+   * 关系的优先级最低，一行里只能有一个。
+   *
+   * 等号右边可以是逗号隔开的几个值："x = 2, 3" 说的是
+   * x 可以是 2 也可以是 3，不是一条赋值。这种写法解析成解集。
    */
   private equation(): Result<Expr> {
     const left = this.expression();
     if (!left.ok) return left;
-    const g = this.peek();
-    if (textOf(g) !== '=') return left;
-    this.pos++;
+    const relation = this.readRelation();
+    if (!relation) return left;
     const right = this.expression();
     if (!right.ok) return right;
+
+    // 逗号隔开的几个值：x = 2, 3
+    // 只有等号有"几个候选"的意思，不等号后面跟逗号是写错了
+    const values: Expr[] = [right.value];
+    if (relation === 'eq') {
+      for (;;) {
+        const sep = this.peek();
+        if (!sep || textOf(sep) !== ',') break;
+        this.pos++;
+        const next = this.expression();
+        if (!next.ok) return next;
+        values.push(next.value);
+      }
+    }
+
     const after = this.peek();
-    if (textOf(after) === '=') {
-      return err({ code: 'syntax', message: '一行里只能有一个等号', span: [this.pos, this.pos + 1] });
+    if (after && this.readRelation()) {
+      return err({ code: 'syntax', message: '一行里只能有一个关系号', span: [this.pos, this.pos + 1] });
+    }
+
+    if (relation !== 'eq') {
+      return ok({ kind: 'inequality', op: relation, left: left.value, right: right.value });
+    }
+
+    if (values.length > 1) {
+      // 左边得是个变量名才有"x 可以是 2 也可以是 3"的意思
+      if (left.value.kind !== 'variable') {
+        return err({ code: 'syntax', message: '等号左边要是一个变量名才能列多个解', span: [this.pos, this.pos + 1] });
+      }
+      return ok({ kind: 'solutionSet', variable: left.value.name, candidates: values });
     }
     return ok({ kind: 'equation', left: left.value, right: right.value });
+  }
+
+  /**
+   * 读一个关系号。
+   *
+   * 没有关系号就返回 null（不消耗记号）。
+   * "小于等于"写成两个记号（< 与 =）时合成一个。
+   */
+  private readRelation(): 'eq' | InequalityOp | null {
+    const g = this.peek();
+    if (!g) return null;
+    const t = textOf(g);
+    if (t === '=') { this.pos++; return 'eq'; }
+    if (t === '≠' || t === '≤' || t === '≥') { this.pos++; return t === '≠' ? '!=' : (t === '≤' ? '<=' : '>='); }
+    if (t === '<' || t === '>') {
+      const next = this.items[this.pos + 1];
+      if (next && textOf(next) === '=') {
+        this.pos += 2;
+        return t === '<' ? '<=' : '>=';
+      }
+      this.pos++;
+      return t === '<' ? '<' : '>';
+    }
+    return null;
   }
 
   private peek(): ParseItem | undefined {
@@ -95,10 +148,22 @@ class Parser {
         continue;
       }
       // 隐式乘法：2x、3xy 里的字母紧跟着前面的因子，它本身就是乘数
-      if (!/^[a-zA-Z]$/.test(t)) break;
-      this.pos++;
-      const right: Expr = { kind: 'variable', name: t };
-      left = { kind: 'binary', op: 'mul', left, right };
+      if (/^[a-zA-Z]$/.test(t)) {
+        this.pos++;
+        const right: Expr = { kind: 'variable', name: t };
+        left = { kind: 'binary', op: 'mul', left, right };
+        continue;
+      }
+      // 隐式乘法：2(x+1)、a(b+1) —— 括号紧跟着前面的因子。
+      // 单个字母后面跟括号是相乘，不是函数调用：
+      // 已知函数名（sqrt、sin 这些）走函数那条路，这里的括号是乘数。
+      if (t === '(' && (left.kind === 'number' || left.kind === 'variable')) {
+        const paren = this.primary();
+        if (!paren.ok) return paren;
+        left = { kind: 'binary', op: 'mul', left, right: paren.value };
+        continue;
+      }
+      break;
     }
     return ok(left);
   }

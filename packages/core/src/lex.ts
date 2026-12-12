@@ -20,13 +20,24 @@ export const isDigitChar = (c: string) => c >= '0' && c <= '9';
 export const isOperator = (c: string) => OPERATORS.includes(c);
 export const isParen = (c: string) => PARENS.includes(c);
 
-/** 把常见的符号别名归一到内部使用的记号。 */
+/**
+ * 把常见的符号别名归一到内部使用的记号。
+ *
+ * LaTeX 命令要写成双反斜杠：`'\times'` 在 JavaScript 里是 "times"（反斜杠被丢掉），
+ * 永远匹配不上 `\\times`。单反斜杠的 `\t` 是制表符，更要紧。
+ */
 export function normalizeLexeme(text: string): string {
   if (text === '*') return '×';
   if (text === '×' || text === '·' || text === '⋅') return '×';
-  if (text === '\times' || text === '\cdot' || text === '\cdotp' || text === '\ast') return '×';
-  if (text === '÷' || text === ':' || text === '\div') return '/';
+  if (text === '\\times' || text === '\\cdot' || text === '\\cdotp' || text === '\\ast') return '×';
+  if (text === '÷' || text === ':' || text === '\\div') return '/';
   if (text === '−' || text === '—') return '-';
+  // 不等号：写法有五六种，都归到同一个记号上
+  if (text === '!=' || text === '\\neq' || text === '\\ne') return '≠';
+  if (text === '\\le' || text === '\\leq' || text === '<=') return '≤';
+  if (text === '\\ge' || text === '\\geq' || text === '>=') return '≥';
+  if (text === '\\lt') return '<';
+  if (text === '\\gt') return '>';
   return text;
 }
 

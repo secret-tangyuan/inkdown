@@ -31,6 +31,13 @@ export interface Settings {
   /** 钉在 dock 左组的块 */
   pinned: BlockId[];
   /**
+   * dock 上要不要显示常用工具。
+   *
+   * 默认不显示：dock 只留置顶的那几个，别的工具从工具柜里拿。
+   * 一排挤挤挨挨的图标看着乱，真正天天用的钉上去反而更快。
+   */
+  dockShowFrequent: boolean;
+  /**
    * 运行时资源（模型权重、推理运行库）的下载地址。
    *
    * 小安装包里没有模型，第一次使用时从这里取。
@@ -109,6 +116,7 @@ const DEFAULTS: Settings = {
   penRatio: 0.05,
   penColor: PEN_COLORS[0]!.value,
   pinned: [...DEFAULT_PINNED],
+  dockShowFrequent: false,
   resourceUrl: DEFAULT_RESOURCE_URL,
 };
 
@@ -140,6 +148,7 @@ export function loadSettings(): Settings {
       penRatio: clampPenRatio(ratio),
       penColor: typeof parsed.penColor === 'string' ? parsed.penColor : DEFAULTS.penColor,
       pinned: [...pinned],
+      dockShowFrequent: parsed.dockShowFrequent === true,
       resourceUrl:
         typeof parsed.resourceUrl === 'string' && parsed.resourceUrl.trim()
           ? parsed.resourceUrl.trim()
