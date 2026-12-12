@@ -138,6 +138,9 @@ def main():
                          '才能用 --init-from 接着训')
     ap.add_argument('--split-by-writer', action='store_true',
                     help='按书写者切训练与评测：同一个人的字不跨两边')
+    ap.add_argument('--noise', action='store_true',
+                    help='把加噪副本与原样并列着训：模型既见过工整的写法，'
+                         '也见过手抖一点的写法。原数据一个字节都不动。')
     ap.add_argument('--out', default='models/out')
     ap.add_argument('--init-from', default=None,
                     help='从已有的 symbols.pt 接着训；词表必须与这次的一致')
@@ -153,7 +156,7 @@ def main():
                          '多进程能把二十来分钟压到一两分钟，画出来的图一模一样')
     a = ap.parse_args()
 
-    corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer)
+    corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer, noise=a.noise)
     print(f'语料 {a.dataset}：{corpus.describe()}', flush=True)
 
     counts = {}

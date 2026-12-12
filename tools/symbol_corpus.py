@@ -10,12 +10,15 @@
 
 - ``symbols-a``：符号语料（CSV 表格格式）。一条记录就是一个符号，逐笔带时间戳，
   天然就是上面的形状。
-- ``symbols-b``：符号语料。同样的形状，类别更多。
+- ``symbols-b``：符号语料（JSON 快照格式）。同样的形状，类别更多。
 - ``jsonl``：通用格式，任何语料都能先转成它。
 - ``inkml``：任意 InkML 语料目录。文件里带真值分组的记号各算一条，
   没分组的整式按整式算一条。InkML 是通用格式，不是某个数据集的专有格式。
 
-许可与署名要求见各语料自己的条款。
+每一份来源都可以再叠一层加噪副本（``--noise``）：原样与加噪两份并列，
+模型既见过工整的写法，也见过手抖一点的写法。**原数据一个字节都不动。**
+
+各类语料在本地是什么形状、怎么准备，见本文件各语料类的文档字符串。
 坐标一律按原始值给出去：渲染那一层自己按包围盒归一化，
 在这里先缩一遍会把笔画粗细的比例改掉。
 
@@ -80,6 +83,9 @@ class InkmlCorpus(Corpus):
 
     目录里按 train / test 分开是最常见的摆法；没有分开时，
     训练用全部文件，评测那一份会是空的（调用方会看到 0 条）。
+
+    训练与测试目录可能在根下面再套几层（语料常常按来源分目录摆），
+    所以找不到的时候往下找一层再找。
     """
 
     TRAIN_DIRS = ('train', 'training', 'training')
@@ -90,6 +96,16 @@ class InkmlCorpus(Corpus):
             p = os.path.join(self.root, name)
             if os.path.isdir(p):
                 return p
+        # 根下面没直接摆着：往下找一层，找不到就放弃
+        for dirpath, dirnames, _ in os.walk(self.root):
+            depth = os.path.relpath(dirpath, self.root).count(os.sep)
+            if depth >= 2:
+                dirnames[:] = []
+                continue
+            for name in names:
+                p = os.path.join(dirpath, name)
+                if os.path.isdir(p):
+                    return p
         return None
 
     def files(self, split):
@@ -231,7 +247,7 @@ class SymbolSnapshotCorpus(Corpus):
     值是记录列表，每条记录形如 {"strokes": [[{"x": .., "y": ..}, ...], ...]}。
     坐标已经归一化到 [0, 1]。
 
-    与另一份符号语料同一许可，类别更多（1000 多），
+    类别比 CSV 表格格式那份多一倍，但**同样没有** `=` `(` `)` 这些基本记号。
     同样不含 `=` `(` `)` 这些基本记号。
     """
 
@@ -289,6 +305,62 @@ def _symbols_b_label(key):
     if not glyph or ' ' in glyph:
         return None
     return '\\' + glyph
+
+
+class NoisyCorpus(Corpus):
+    """某个语料的加噪副本。
+
+    读法与被包的语料一样，只是每个样本的坐标都加了一点抖动。
+    抖动的幅度按这一条样本自己的笔画范围算 —— 同一个符号不管写得
+    大还是小，抖动的相对幅度一样。
+
+    **原数据一个字节都不动。** 这一层是在读的时候现算的：
+    语料目录里存的还是原样，加噪副本只存在于喂给模型的那一路。
+    要一份落盘的副本，用 tools/make_noisy_corpus.py。
+    """
+
+    def __init__(self, corpus, sigma=0.02, seed=0):
+        super().__init__(corpus.root + ' +noise')
+        self.corpus = corpus
+        self.sigma = sigma
+        self.seed = seed
+
+    def samples(self, split):
+        rng = np.random.default_rng(self.seed)
+        for label, strokes in self.corpus.samples(split):
+            yield label, _add_noise(strokes, self.sigma, rng)
+
+    def label_counts(self, split):
+        return self.corpus.label_counts(split)
+
+    def source_files(self, split):
+        return self.corpus.source_files(split)
+
+    def describe(self):
+        return self.corpus.describe() + ' +noise'
+
+
+def _add_noise(strokes, sigma, rng):
+    """给一组笔画加噪：每个点按笔画范围的比例抖动。
+
+    抖的是坐标，不是加新点 —— 笔画数量与顺序不变，
+    形状还是原来那个形状，只是手抖了一点。
+    """
+    if not strokes:
+        return strokes
+    xs = [p[0] for st in strokes for p in st]
+    ys = [p[1] for st in strokes for p in st]
+    if not xs:
+        return strokes
+    span = max(max(xs) - min(xs), max(ys) - min(ys))
+    if span <= 0:
+        return strokes
+    scale = span * sigma
+    out = []
+    for st in strokes:
+        out.append([(x + float(rng.normal(0.0, scale)), y + float(rng.normal(0.0, scale)))
+                    for x, y in st])
+    return out
 
 
 class JsonlCorpus(Corpus):
@@ -461,17 +533,21 @@ class CachedCorpus(Corpus):
                     pass
 
 
-def make_corpus(dataset, root=None, split_by_writer=False, cache=True):
+def make_corpus(dataset, root=None, split_by_writer=False, cache=True, noise=False):
     """dataset 是逗号隔开的来源名，每一项都可以带自己的目录。
 
     - ``all``：全都算上 —— 本地的 InkML 语料与符号语料
     - ``symbols-a``：符号语料（CSV 表格格式）
     - ``symbols-b``：符号语料（JSON 快照格式）
+    - ``symbols-a-noise`` / ``symbols-b-noise``：上面两套的加噪副本
     - ``jsonl``：tools/build_corpus.py 转出来的通用格式
     - ``inkml``：任意 InkML 语料目录
 
     目录写在名字后面：``symbols-a=data/raw/symbols-a,jsonl=data/corpus``。
     只有一个来源时，``root`` 参数也认。
+
+    ``noise=True`` 时整个语料都套上加噪副本 ——
+    原样与加噪两份并列喂给模型，原数据不动。
     """
     specs = [d.strip() for d in dataset.split(',') if d.strip()]
     corpora = []
@@ -491,6 +567,12 @@ def make_corpus(dataset, root=None, split_by_writer=False, cache=True):
                                       split_by_writer=split_by_writer))
         elif name == 'symbols-b':
             corpora.append(SymbolSnapshotCorpus(path or (root if len(specs) == 1 else None) or DEFAULT_SYMBOLS_B_ROOT))
+        elif name == 'symbols-a-noise':
+            base = path or (root if len(specs) == 1 else None) or DEFAULT_SYMBOLS_A_ROOT
+            corpora.append(NoisyCorpus(SymbolCsvCorpus(base, split_by_writer=split_by_writer)))
+        elif name == 'symbols-b-noise':
+            base = path or (root if len(specs) == 1 else None) or DEFAULT_SYMBOLS_B_ROOT
+            corpora.append(NoisyCorpus(SymbolSnapshotCorpus(base)))
         elif name == 'jsonl':
             corpora.append(JsonlCorpus(path or (root if len(specs) == 1 else None) or DEFAULT_JSONL_ROOT))
         elif name == 'inkml':
@@ -506,6 +588,8 @@ def make_corpus(dataset, root=None, split_by_writer=False, cache=True):
         corpus = corpora[0]
     else:
         corpus = CombinedCorpus(corpora)
+    if noise:
+        corpus = NoisyCorpus(corpus)
     return CachedCorpus(corpus) if cache else corpus
 
 
@@ -522,22 +606,38 @@ def inkml_root(explicit=None):
     env = os.environ.get('INKDOWN_INKML_ROOT')
     if env:
         return env
-    if os.path.isdir(DEFAULT_INKML_ROOT):
+    if _has_split_dirs(DEFAULT_INKML_ROOT):
         return DEFAULT_INKML_ROOT
-    return discover_inkml_root() or DEFAULT_INKML_ROOT
+    found = discover_inkml_root()
+    if found:
+        return found
+    return DEFAULT_INKML_ROOT
 
 
-def discover_inkml_root(base='data/raw', max_depth=4):
+def _has_split_dirs(root):
+    """这个目录下直接摆着 train / test 吗？"""
+    if not os.path.isdir(root):
+        return False
+    names = set(os.listdir(root))
+    return bool(names & {'train', 'test', 'training', 'testing', 'training', 'testing'})
+
+
+def discover_inkml_root(base='data/raw', max_depth=6):
     """在 base 底下找一个 InkML 语料目录。
 
     认得出语料的样子：里面有 train / test 或 training / testing
     这样的子目录。只往下找 max_depth 层，也绕开那些大而无用的目录 ——
     安卓 SDK 与推理运行库动辄上 G，目录树不小。
+
+    语料常常按来源分目录摆，空的壳目录也长得像语料目录。
+    所以收集所有候选，挑**真的有 inkml 文件**的那个；
+    都没有的话返回第一个候选。
     """
     if not os.path.isdir(base):
         return None
     skip = {'android-sdk', 'toolchains', 'llama', 'llama-src', 'models', 'node_modules'}
     base_depth = base.rstrip(os.sep).count(os.sep)
+    candidates = []
     for dirpath, dirnames, _ in os.walk(base):
         if dirpath.count(os.sep) - base_depth >= max_depth:
             dirnames[:] = []
@@ -545,8 +645,16 @@ def discover_inkml_root(base='data/raw', max_depth=4):
         dirnames[:] = [d for d in dirnames if d not in skip]
         names = set(dirnames)
         if names & {'training', 'testing'} or {'train', 'test'} <= names:
-            return dirpath
-    return None
+            candidates.append(dirpath)
+    best = None
+    best_n = 0
+    for cand in candidates:
+        n = len(InkmlCorpus(cand).files('all'))
+        if n > best_n:
+            best, best_n = cand, n
+    if best:
+        return best
+    return candidates[0] if candidates else None
 
 
 def inkml_files(root, split='train'):

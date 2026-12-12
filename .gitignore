@@ -36,6 +36,7 @@ apps/desktop/src-tauri/wix/resources.wxs
 apps/mobile/android/app/src/main/assets/llama/
 apps/mobile/android/app/src/main/jniLibs/
 data/tmp-install/
+data/tmp-backup/
 
 # 安卓 release 签名：密钥与口令都不入库。
 # 丢了这把钥匙就永远发不了更新（安卓要求同一签名），备份见发行说明。

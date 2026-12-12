@@ -31,6 +31,8 @@ def main():
                     help='语料来源，逗号隔开：all / symbols-a / symbols-b / jsonl / inkml')
     ap.add_argument('--data-dir', default=None)
     ap.add_argument('--split-by-writer', action='store_true')
+    ap.add_argument('--noise', action='store_true',
+                    help='评测时也用加噪副本（与训练时的口径保持一致）')
     ap.add_argument('--top', type=int, default=15)
     ap.add_argument('--merge-case', action='store_true')
     ap.add_argument('--radical-hook', action='store_true')
@@ -47,7 +49,7 @@ def main():
     model.load_state_dict(ck['state'])
     model.eval()
 
-    corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer)
+    corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer, noise=a.noise)
     X, Y = build_dataset(corpus.samples(a.split), vocab, False, a.merge_case, a.radical_hook,
                          workers=a.workers)
     print(f'样本 {len(Y)}  类别 {len(labels)}', flush=True)

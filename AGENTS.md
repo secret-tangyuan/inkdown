@@ -181,13 +181,13 @@ InkML 文件。解析一遍要半分钟，每轮训练与评测都要重来一�
 不归一就会把同一个形状拆成两个类。
 
 ```bash
-python tools/prepare_corpus.py                                  # 准备一份符号语料
+python tools/prepare_corpus.py --archive <压缩包路径> --kind symbols-a  # 准备一份符号语料
 python tools/build_corpus.py --dataset symbols-a --out data/corpus
-python models/train_symbols.py --dataset all --out models/out-symbols-a
+python models/train_symbols.py --dataset all --out models/out
 # 词表钉死 + 接着已有的微调权重往下训（类数与顺序不变才接得上）
 python models/train_symbols.py --dataset all \
     --vocab-from models/out/symbols.vocab.json \
-    --init-from models/out/symbols.pt --out models/out-symbols-a2
+    --init-from models/out/symbols.pt --out models/out-2
 ```
 
 **渲染是整条流水线最慢的一段**（逐段算距离场，纯 Python 循环）。
