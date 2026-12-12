@@ -48,18 +48,22 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      # 钉到 master 的提交 SHA（不在 master 历史里的提交会被回收，钉了会失效）。
+      # 钉 SHA 后工具链要显式写 —— 平时靠 @stable 这个 ref 带上默认值。
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
 
       # Rust 编译缓存：cargo registry 与 target 目录一起存下来，
       # 下次构建不用从零编一遍 Tauri 的依赖（首次仍然要编）
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop/src-tauri
           key: inkdown-desktop
@@ -67,7 +71,7 @@ jobs:
       # Tauri 在 Windows 上要 MSVC 的链接器与工具。
       # 这个 action 还停在 Node 20，runner 会警告一句 —— 第三方 action，
       # 没有 Node 24 的版本，只能留着。
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
 
       - run: npm ci
 
@@ -196,21 +200,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
 
       # AGP 9 不接受 JDK 17
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '21'
 
       # 剥安卓运行库的调试信息用 rust-objcopy（Linux 上没有 llvm-strip）
-      - uses: dtolnay/rust-toolchain@stable
+      # 钉到 master 的提交 SHA（不在 master 历史里的提交会被回收，钉了会失效）。
+      # 钉 SHA 后工具链要显式写 —— 平时靠 @stable 这个 ref 带上默认值。
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
 
       - run: npm ci
 
@@ -392,9 +400,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
 
@@ -451,7 +459,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # 产物已经被两个构建 job 直接挂到 Release 上了，哈希是它们算好的小 JSON。
       # 不走 Actions 的产物存储：一次发布 2.4 GB，那个配额扛不住。

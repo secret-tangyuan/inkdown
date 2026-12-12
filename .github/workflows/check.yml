@@ -1,0 +1,70 @@
+# 每次推送与 PR 都跑一遍：类型检查、单元测试、端到端。
+#
+# 以前只有「提交署名检查」在跑，单元测试要等打 tag 才发现挂了。
+# 仓库要公开，外来的 PR 也得靠这道关 —— 合并前先把明显的问题挡住。
+name: 检查
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: 类型检查与单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 单元测试
+        run: npm test
+
+  e2e:
+    name: 端到端
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      # 端侧符号模型几十兆，用例要真识别才有意义 —— 从 models-v1 release 取。
+      # 多模态复核在 e2e/support.ts 里被拦掉了，不依赖本机有没有推理服务。
+      - name: 取端侧符号模型
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p models/out
+          gh release download models-v1 \
+            --pattern 'symbols.onnx' --pattern 'symbols.vocab.json' \
+            --dir models/out --clobber
+
+      # 用例跑的是系统装的 Chrome（runner 镜像里已经有了），
+      # --with-deps 装的是它要用的系统库，不是浏览器。
+      - name: 端到端测试
+        working-directory: apps/web
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --project=phone --project=desktop
