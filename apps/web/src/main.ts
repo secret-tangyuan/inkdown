@@ -1,3 +1,4 @@
+import './compat';
 import './styles.css';
 import { mount } from './app';
 import { isMobile } from './mobile';

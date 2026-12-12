@@ -157,21 +157,19 @@ def main():
     print(f'语料 {a.dataset}：{corpus.describe()}', flush=True)
 
     counts = {}
-    for lb, c in corpus.label_counts('train').items():
-        key = normalize_label(lb, a.merge_case)
-        counts[key] = counts.get(key, 0) + c
-    if a.radical_hook:
-        counts[HOOK_LABEL] = counts.get('\\sqrt', 0)
     if a.vocab_from:
         # 词表钉死：跟上一个模型一模一样，类数与顺序都不变，
         # 才能用 --init-from 把它的权重接过来接着训
         # （分类头的输出维度就是类别数，词表变了就接不上）。
+        # 类数已经定死了，就不必先把整个语料数一遍 ——
+        # 那一步要把几十万条样本全解析出来，白花半分钟。
         labels = json.load(open(a.vocab_from, encoding='utf-8'))['labels']
-        empty = [lb for lb in labels if counts.get(lb, 0) < 25]
-        if empty:
-            print(f'钉住的词表里有 {len(empty)} 个类这次没拿到足够的样本：'
-                  f'{" ".join(empty[:10])}', flush=True)
     else:
+        for lb, c in corpus.label_counts('train').items():
+            key = normalize_label(lb, a.merge_case)
+            counts[key] = counts.get(key, 0) + c
+        if a.radical_hook:
+            counts[HOOK_LABEL] = counts.get('\\sqrt', 0)
         labels = sorted([lb for lb, c in counts.items() if c >= 25])
     vocab = {lb: i for i, lb in enumerate(labels)}
     print(f'类别 {len(labels)}', flush=True)
@@ -181,11 +179,19 @@ def main():
     train_samples = corpus.samples('train')
     if a.max_samples:
         train_samples = list(itertools.islice(train_samples, a.max_samples))
-    Xtr, Ytr = build_dataset(train_samples, vocab, True, a.merge_case, a.radical_hook, a.max_per_class)
+    Xtr, Ytr = build_dataset(train_samples, vocab, True, a.merge_case, a.radical_hook,
+                             a.max_per_class, workers=a.workers)
     print(f'训练样本 {len(Xtr)}', flush=True)
+    if a.vocab_from:
+        # 钉住词表时没先把语料数一遍，用实际拿到的样本数报一下
+        got = Counter(Ytr.tolist())
+        empty = [lb for lb in labels if got.get(vocab[lb], 0) < 25]
+        if empty:
+            print(f'钉住的词表里有 {len(empty)} 个类这次没拿到足够的样本：'
+                  f'{" ".join(empty[:10])}', flush=True)
     print('构建测试集...', flush=True)
     Xte, Yte = build_dataset(corpus.samples('test'), vocab, False, a.merge_case, a.radical_hook,
-                             a.max_test_per_class or a.max_per_class)
+                             a.max_test_per_class or a.max_per_class, workers=a.workers)
     print(f'测试样本 {len(Yte)}', flush=True)
 
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'

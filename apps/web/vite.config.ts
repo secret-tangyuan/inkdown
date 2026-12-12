@@ -55,5 +55,11 @@ export default defineConfig({
       '@inkdown/recognizer': r('../../packages/recognizer/src/index.ts'),
     },
   },
-  build: { target: 'es2022' },
+  // 构建目标压到 es2020：安卓那边跑的是系统 WebView，
+  // 没有 Play 服务的机器（国内不少）WebView 停在旧版 ——
+  // Android 11 自带的是 Chromium 83，解析不了逻辑赋值（`||=` 是 Chrome 85 才有的），
+  // 报 "Unexpected token '='"，应用就永远停在启动页。
+  // es2020 是下限：BigInt 字面量（`0n`）没法再往下压，
+  // 而 BigInt 与可选链（Chrome 80）都远早于逻辑赋值（Chrome 85）。
+  build: { target: 'es2020' },
 });
