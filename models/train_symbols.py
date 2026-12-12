@@ -35,8 +35,17 @@ PAD = 4
 # 竖线在算术里只能是数字 1；'1' 与 '|' 画法完全相同，
 # 孤立分类时无法区分，合并成一个类避免误伤。
 LABEL_ALIAS = {'|': '1'}
-# LaTeX 里的根号写作 \sqrt{}（带花括号），词表里用的是 \sqrt。
+# 根号在 LaTeX 里写作 \sqrt{}（带花括号），词表里用的是 \sqrt。
 LABEL_ALIAS['\\sqrt{}'] = '\\sqrt'
+# 同一个记号，两套语料写法不一样 —— 不归一的话会拆成两个类，
+# 同一个形状被分到两个标签上，分类器凭空多学一份。
+LABEL_ALIAS['\\dots'] = '\\ldots'
+LABEL_ALIAS['\\leqslant'] = '\\leq'
+LABEL_ALIAS['\\geqslant'] = '\\geq'
+LABEL_ALIAS['\\less'] = '\\lt'
+LABEL_ALIAS['\\greater'] = '\\gt'
+LABEL_ALIAS['<'] = '\\lt'
+LABEL_ALIAS['>'] = '\\gt'
 # 大小写同形：画法一模一样，分不开，合成一个类。
 CASE_MERGE = {
     'X': 'x', 'P': 'p', 'S': 's', 'V': 'v', 'C': 'c', 'Y': 'y', 'F': 'f',
@@ -168,9 +177,12 @@ def main():
     ap.add_argument('--epochs', type=int, default=14)
     ap.add_argument('--batch', type=int, default=256)
     ap.add_argument('--max-samples', type=int, default=0, help='只取前 N 条训练样本，0 是全要')
-    ap.add_argument('--dataset', default='symbols-a',
-                    help='语料来源，逗号隔开：symbols-a / symbols-b / jsonl / inkml，可写成 symbols-a=data/raw/symbols-a')
+    ap.add_argument('--dataset', default='all',
+                    help='语料来源，逗号隔开：all / symbols-a / symbols-b / jsonl / inkml，可写成 symbols-a=data/raw/symbols-a')
     ap.add_argument('--data-dir', default=None, help='语料目录；默认按来源各自的位置')
+    ap.add_argument('--vocab-from', default=None,
+                    help='从已有的 symbols.vocab.json 钉住词表；类数与顺序都一样，'
+                         '才能用 --init-from 接着训')
     ap.add_argument('--split-by-writer', action='store_true',
                     help='按书写者切训练与评测：同一个人的字不跨两边')
     ap.add_argument('--out', default='models/out')
@@ -190,10 +202,21 @@ def main():
 
     counts = {}
     for lb, c in corpus.label_counts('train').items():
-        counts[normalize_label(lb, a.merge_case)] = counts.get(normalize_label(lb, a.merge_case), 0) + c
+        key = normalize_label(lb, a.merge_case)
+        counts[key] = counts.get(key, 0) + c
     if a.radical_hook:
         counts[HOOK_LABEL] = counts.get('\\sqrt', 0)
-    labels = sorted([lb for lb, c in counts.items() if c >= 25])
+    if a.vocab_from:
+        # 词表钉死：跟上一个模型一模一样，类数与顺序都不变，
+        # 才能用 --init-from 把它的权重接过来接着训
+        # （分类头的输出维度就是类别数，词表变了就接不上）。
+        labels = json.load(open(a.vocab_from, encoding='utf-8'))['labels']
+        empty = [lb for lb in labels if counts.get(lb, 0) < 25]
+        if empty:
+            print(f'钉住的词表里有 {len(empty)} 个类这次没拿到足够的样本：'
+                  f'{" ".join(empty[:10])}', flush=True)
+    else:
+        labels = sorted([lb for lb, c in counts.items() if c >= 25])
     vocab = {lb: i for i, lb in enumerate(labels)}
     print(f'类别 {len(labels)}', flush=True)
 

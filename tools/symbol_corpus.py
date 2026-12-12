@@ -319,6 +319,7 @@ class CombinedCorpus(Corpus):
 def make_corpus(dataset, root=None, split_by_writer=False):
     """dataset 是逗号隔开的来源名，每一项都可以带自己的目录。
 
+    - ``all``：全都算上 —— 本地的 InkML 语料与符号语料
     - ``symbols-a``：符号语料（CSV 表格格式）
     - ``symbols-b``：符号语料（JSON 快照格式）
     - ``jsonl``：tools/build_corpus.py 转出来的通用格式
@@ -333,7 +334,14 @@ def make_corpus(dataset, root=None, split_by_writer=False):
         name, _, path = spec.partition('=')
         name = name.strip()
         path = path.strip()
-        if name == 'symbols-a':
+        if name == 'all':
+            # 三样都算上：本地那套 InkML 语料（算式整式的来源）
+            # 与两套符号语料（真实笔迹的来源）。
+            # 没有的那几样就是空的，不会出错。
+            corpora.append(InkmlCorpus(inkml_root()))
+            corpora.append(SymbolCsvCorpus(DEFAULT_SYMBOLS_A_ROOT, split_by_writer=split_by_writer))
+            corpora.append(SymbolSnapshotCorpus(DEFAULT_SYMBOLS_B_ROOT))
+        elif name == 'symbols-a':
             corpora.append(SymbolCsvCorpus(path or (root if len(specs) == 1 else None) or DEFAULT_SYMBOLS_A_ROOT,
                                       split_by_writer=split_by_writer))
         elif name == 'symbols-b':
@@ -357,12 +365,41 @@ def make_corpus(dataset, root=None, split_by_writer=False):
 def inkml_root(explicit=None):
     """InkML 语料放在哪儿。
 
-    仓库里不放语料：数据是使用者自己下载的，指路靠环境变量
-    INKDOWN_INKML_ROOT，或者命令行直接给。
+    仓库里不放语料：数据是使用者自己下载的。指路的顺序是
+    命令行给的、环境变量 INKDOWN_INKML_ROOT、默认的 data/raw/inkml，
+    都找不到就自己到 data/raw/ 底下找一个像样的语料目录 ——
+    目录里有 train / test 这样的子目录才算数。
     """
     if explicit:
         return explicit
-    return os.environ.get('INKDOWN_INKML_ROOT', DEFAULT_INKML_ROOT)
+    env = os.environ.get('INKDOWN_INKML_ROOT')
+    if env:
+        return env
+    if os.path.isdir(DEFAULT_INKML_ROOT):
+        return DEFAULT_INKML_ROOT
+    return discover_inkml_root() or DEFAULT_INKML_ROOT
+
+
+def discover_inkml_root(base='data/raw', max_depth=4):
+    """在 base 底下找一个 InkML 语料目录。
+
+    认得出语料的样子：里面有 train / test 或 training / testing
+    这样的子目录。只往下找 max_depth 层，也绕开那些大而无用的目录 ——
+    安卓 SDK 与推理运行库动辄上 G，目录树不小。
+    """
+    if not os.path.isdir(base):
+        return None
+    skip = {'android-sdk', 'toolchains', 'llama', 'llama-src', 'models', 'node_modules'}
+    base_depth = base.rstrip(os.sep).count(os.sep)
+    for dirpath, dirnames, _ in os.walk(base):
+        if dirpath.count(os.sep) - base_depth >= max_depth:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        names = set(dirnames)
+        if names & {'training', 'testing'} or {'train', 'test'} <= names:
+            return dirpath
+    return None
 
 
 def inkml_files(root, split='train'):

@@ -154,15 +154,27 @@ audit-arith 上 0 比 1 条、horiz_train 上 8 比 13 条，McNemar 精确 p = 
 见 `tools/symbol_corpus.py` 里各语料类的文档字符串与 `tools/prepare_corpus.py`。
 
 `tools/symbol_corpus.py` 是统一的入口：各类语料与通用 jsonl，
-都收成同一种东西（一个标签 + 一组笔画），训练与评测都不再关心语料是哪来的。
+都收成同一种东西（一个标签 + 一组笔画），
+训练与评测都不再关心语料是哪来的。
 `tools/build_corpus.py` 把任意语料转成通用格式。
+
+两套语料对同一个记号的写法不一样时（`\sqrt{}` 与 `\sqrt`、`\dots` 与 `\ldots`…），
+在 `models/train_symbols.py` 的 `LABEL_ALIAS` 里归一 ——
+不归一就会把同一个形状拆成两个类。
 
 ```bash
 python tools/prepare_corpus.py                                  # 准备一份符号语料
 python tools/build_corpus.py --dataset symbols-a --out data/corpus
-python models/train_symbols.py --dataset symbols-a --out models/out-symbols-a
-python models/train_symbols.py --dataset symbols-a --init-from models/out/symbols.pt  # 接着训
+python models/train_symbols.py --dataset all --out models/out-symbols-a
+# 词表钉死 + 接着已有的微调权重往下训（类数与顺序不变才接得上）
+python models/train_symbols.py --dataset all \
+    --vocab-from models/out/symbols.vocab.json \
+    --init-from models/out/symbols.pt --out models/out-symbols-a2
 ```
+
+语料放在哪儿：命令行 `--data-dir`、环境变量 `INKDOWN_INKML_ROOT`、
+默认的 `data/raw/inkml`，都找不到就自己到 `data/raw/` 底下找 ——
+目录里有 `train` / `test` 这样的子目录就算数。
 
 ## 推理运行时
 

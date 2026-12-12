@@ -26,8 +26,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', default='models/out/symbols.pt')
     ap.add_argument('--split', default='test', choices=['test', 'train'])
-    ap.add_argument('--dataset', default='symbols-a',
-                    help='语料来源，逗号隔开：symbols-a / symbols-b / jsonl / inkml')
+    ap.add_argument('--dataset', default='all',
+                    help='语料来源，逗号隔开：all / symbols-a / symbols-b / jsonl / inkml')
     ap.add_argument('--data-dir', default=None)
     ap.add_argument('--split-by-writer', action='store_true')
     ap.add_argument('--top', type=int, default=15)

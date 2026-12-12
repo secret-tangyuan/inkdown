@@ -84,6 +84,11 @@ def main():
     root = inkml_root()
     test_files = inkml_files(root, 'test')
     train_files = inkml_files(root, 'train')
+    if not test_files and not train_files:
+        print(f'{root} 里没有找到 InkML 语料，导出来的是空的。', flush=True)
+        print('把语料放到 data/raw/ 下（目录里有 train / test 子目录），'
+              '或者用环境变量 INKDOWN_INKML_ROOT 指到别处。', flush=True)
+        return 1
 
     for name, files in [('horiz_test', test_files), ('horiz_train', train_files)]:
         rows = []
@@ -120,4 +125,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
