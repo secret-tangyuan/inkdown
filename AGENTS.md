@@ -567,6 +567,22 @@ KeyPath 的注册表路径（`Software\{publisher}\{产品名}\Resources\...`）
 所以 `bundle.publisher` 要显式写死（现在是 `inkdown`），别让它随标识符漂。
 改标识符还会改 MSI 的组件 GUID（`uuid_v5(标识符)`），已装的会被当成另一个应用。
 
+## 安卓签名
+
+安卓的 APK 用固定的 release 密钥签名。**这把钥匙丢了就永远发不了更新** ——
+安卓要求同一签名才能覆盖已装的应用。
+
+| 环节 | 做法 |
+| --- | --- |
+| 密钥 | `apps/mobile/android/keystore/inkdown-release.jks`，PKCS12、alias `inkdown`、RSA 4096、有效期 10950 天；**不入库**（`.gitignore` 挡着） |
+| 口令 | `apps/mobile/android/keystore.properties`，同样不入库 |
+| CI | 四个 GitHub Secrets：`ANDROID_KEYSTORE_BASE64`（密钥的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；工作流解出 `keystore.properties` 再构建 |
+| 构建 | `assembleRelease`（不是 `assembleDebug`）。`build.gradle` 里没有钥匙就直接抛异常，不让未签名的包流出去 |
+| 验签 | CI 跑 `apksigner verify --print-certs`；本机用 `data/raw/android-sdk/build-tools/*/apksigner` |
+
+**以前发的是 `assembleDebug`** —— debug 签名的包只在同一个钥匙下才能覆盖，
+CI 的 debug 钥匙跟用户手上的不一样，升级链路是断的。
+
 ## 发布
 
 仓库在 GitHub 上叫 **inkdown**（墨落笔的英文名），本地文件夹同名。

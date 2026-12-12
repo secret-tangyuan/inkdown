@@ -1,5 +1,19 @@
 apply plugin: 'com.android.application'
 
+// release 签名：密钥与口令都不入库。
+//
+// keystore.properties 与 keystore/ 目录在 .gitignore 里，本机摆一份就能出 release 包；
+// CI 从 GitHub Secrets 解出同样的内容（见 .github/workflows/release.yml）。
+// 两者都没有时 release 构建直接失败 —— 不让未签名的包流出去。
+// 已装的用户只能被同一把钥匙的包覆盖，所以这把钥匙丢了就永远发不了更新。
+def signingPropsFile = rootProject.file('keystore.properties')
+def signingProps = new Properties()
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def hasReleaseSigning = signingProps.containsKey('storeFile') &&
+        rootProject.file(signingProps['storeFile']).exists()
+
 android {
     namespace = "com.secret_tangyuan.inkdown"
     compileSdk rootProject.ext.compileSdkVersion
@@ -15,10 +29,27 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile rootProject.file(signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (!hasReleaseSigning) {
+                // 没钥匙就别想出 release 包：签不出来的 APK 装不上，也覆盖不了旧的
+                throw new GradleException(
+                    'release 签名密钥没找到。本机：把 apps/mobile/android/keystore.properties ' +
+                    '与 keystore/ 摆好；CI：从 GitHub Secrets 注入 ANDROID_KEYSTORE_BASE64 等四个变量。')
+            }
+            signingConfig signingConfigs.release
         }
     }
     packaging {

@@ -292,6 +292,33 @@ jobs:
           echo "没拿到可用的 Gradle" >&2
           exit 1
 
+      # release 签名：密钥与口令从 GitHub Secrets 来，不在仓库里。
+      # 少了任何一个变量，这一步直接失败 —— 未签名的 APK 装不上，
+      # 也覆盖不了已经装了的那个应用（安卓要求同一签名）。
+      - name: 摆 release 签名密钥
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "缺少 GitHub Secret：$v" >&2
+              exit 1
+            fi
+          done
+          mkdir -p apps/mobile/android/keystore
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > apps/mobile/android/keystore/inkdown-release.jks
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            'keystore/inkdown-release.jks' "$ANDROID_KEYSTORE_PASSWORD" \
+            "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
+            > apps/mobile/android/keystore.properties
+          # 确认这把钥匙真的能用：能列出证书才算密钥没解坏
+          keytool -list -keystore apps/mobile/android/keystore/inkdown-release.jks \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null
+
       # 小包：运行库内置，权重靠下载
       - name: 摆运行库（不带权重）
         shell: pwsh
@@ -303,11 +330,11 @@ jobs:
           cd apps/mobile/android
           chmod +x gradlew
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
-          "$GRADLE_CMD" assembleDebug --warning-mode all --no-daemon || ./gradlew assembleDebug --warning-mode all --no-daemon
+          "$GRADLE_CMD" assembleRelease --warning-mode all --no-daemon || ./gradlew assembleRelease --warning-mode all --no-daemon
           # 拷到构建目录外面去：Gradle 会把上一次留下的陈旧产物清掉，
-          # 下一次 assembleDebug 会把小包删掉。
+          # 下一次 assembleRelease 会把小包删掉。
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/InkDown-small.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/InkDown-small.apk"
 
       - name: APK 小包的体积得小
         env:
@@ -331,8 +358,18 @@ jobs:
         run: |
           cd apps/mobile/android
           export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
-          "$GRADLE_CMD" assembleDebug --warning-mode all --no-daemon || ./gradlew assembleDebug --warning-mode all --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/InkDown-full.apk"
+          "$GRADLE_CMD" assembleRelease --warning-mode all --no-daemon || ./gradlew assembleRelease --warning-mode all --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/InkDown-full.apk"
+
+      # 签名要是对了，apksigner 验得出证书；验不出说明发出去的是废包
+      - name: 验一下 APK 的签名
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -1)"
+          for apk in dist/InkDown-small.apk dist/InkDown-full.apk; do
+            echo "== $apk =="
+            "$APKSIGNER" verify --print-certs "$apk" | head -4
+          done
 
       # 产物直接挂到 Release，不走 Actions 的产物存储（配额扛不住 2.4 GB）
       - name: 安卓产物挂到 Release
