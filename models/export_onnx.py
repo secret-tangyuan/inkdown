@@ -4,7 +4,8 @@ import json, os, sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from train_symbols import SymbolNet, SIZE, PAD
+from train_symbols import SIZE, PAD
+from symbol_net import SymbolNet
 
 def main():
     ckpt = torch.load('models/out/symbols.pt', map_location='cpu', weights_only=False)

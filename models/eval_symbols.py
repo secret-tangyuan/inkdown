@@ -17,8 +17,9 @@ _ROOT = _os.path.dirname(_HERE)
 _sys.path.insert(0, _os.path.join(_ROOT, 'tools'))
 _sys.path.insert(0, _HERE)
 from train_symbols import (  # noqa: E402
-    SIZE, PAD, SymbolNet, build_dataset, normalize_label,
+    SIZE, PAD, build_dataset, normalize_label,
 )
+from symbol_net import SymbolNet  # noqa: E402
 from symbol_corpus import make_corpus  # noqa: E402
 
 
@@ -33,6 +34,8 @@ def main():
     ap.add_argument('--top', type=int, default=15)
     ap.add_argument('--merge-case', action='store_true')
     ap.add_argument('--radical-hook', action='store_true')
+    ap.add_argument('--workers', type=int, default=0,
+                    help='并行渲染的进程数（0 是单进程）')
     a = ap.parse_args()
 
     ck = torch.load(a.model, map_location='cpu')
@@ -45,7 +48,8 @@ def main():
     model.eval()
 
     corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer)
-    X, Y = build_dataset(corpus.samples(a.split), vocab, False, a.merge_case, a.radical_hook)
+    X, Y = build_dataset(corpus.samples(a.split), vocab, False, a.merge_case, a.radical_hook,
+                         workers=a.workers)
     print(f'样本 {len(Y)}  类别 {len(labels)}', flush=True)
 
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'

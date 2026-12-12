@@ -20,18 +20,24 @@
    分类器得能认出"这是个根号"，好让这一行走多模态复核。
 """
 import os, json, glob, math, random, argparse, itertools, sys
+import multiprocessing as mp
+from collections import Counter
 import numpy as np
-import torch
-import torch.nn as nn
 
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(os.path.abspath(__file__))), 'tools'))
 _sys.path.insert(0, _os.path.join(_os.path.dirname(os.path.abspath(__file__))))
 from radical_split import split_radical  # noqa: E402
 from symbol_corpus import make_corpus  # noqa: E402
+# 渲染单独放在 tools/symbol_render.py：它与 packages/recognizer/src/raster.ts
+# 是一对（两边必须逐像素一致），且不 import torch —— 并行渲染的子进程
+# 只用它，不必把整套 torch 拉起来。
+# torch 同理不进模块层：并行渲染的子进程（Windows 上是 spawn）
+# 要把主模块重新 import 一遍。
+from symbol_render import (  # noqa: E402
+    SIZE, PAD, REACH, render, augment, render_worker,
+)
 
-SIZE = 48
-PAD = 4
 # 竖线在算术里只能是数字 1；'1' 与 '|' 画法完全相同，
 # 孤立分类时无法区分，合并成一个类避免误伤。
 LABEL_ALIAS = {'|': '1'}
@@ -52,78 +58,6 @@ CASE_MERGE = {
 }
 # 根号的钩：整组里的钩单独拿出来算一个样本
 HOOK_LABEL = '\\radicalhook'
-# 判定半径，与 packages/recognizer/src/raster.ts 保持一致
-REACH = 0.75
-
-
-def render(strokes, size=SIZE, pad=PAD, angle=0.0, shear=0.0, scale=1.0, noise=0.0):
-    """按 bbox 等比缩放居中，用距离场画硬边笔画。"""
-    pts = [p for s in strokes for p in s]
-    if len(pts) < 1:
-        return np.zeros((size, size), np.float32)
-    xs = [p[0] for p in pts]
-    ys = [p[1] for p in pts]
-    minx, maxx, miny, maxy = min(xs), max(xs), min(ys), max(ys)
-    w = max(maxx - minx, 1e-6)
-    h = max(maxy - miny, 1e-6)
-    inner = size - 2 * pad
-    s = inner / max(w, h) * scale
-    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
-    rad = math.radians(angle)
-    cos_a, sin_a = math.cos(rad), math.sin(rad)
-
-    def to_px(p):
-        dx = (p[0] - cx) * s
-        dy = (p[1] - cy) * s
-        dx = dx + dy * shear
-        rx = dx * cos_a - dy * sin_a
-        ry = dx * sin_a + dy * cos_a
-        return (size / 2 + rx, size / 2 - ry)
-
-    # 所有线段的端点一次性算好，之后用广播求点到线段的距离
-    segs = []
-    for st in strokes:
-        mapped = [to_px(p) for p in st]
-        if len(mapped) == 1:
-            segs.append((np.float32(mapped[0][0]), np.float32(mapped[0][1]), np.float32(mapped[0][0]), np.float32(mapped[0][1]), True))
-        else:
-            for i in range(1, len(mapped)):
-                ax, ay = mapped[i - 1]
-                bx, by = mapped[i]
-                segs.append((np.float32(ax), np.float32(ay), np.float32(bx), np.float32(by), False))
-    if not segs:
-        return np.zeros((size, size), np.float32)
-
-    grid = (np.arange(size, dtype=np.float32) + np.float32(0.5)).astype(np.float32)
-    gx = grid[None, :].astype(np.float64)
-    gy = grid[:, None].astype(np.float64)
-    best = np.full((size, size), 1e18, np.float64)
-    for ax, ay, bx, by, is_point in segs:
-        dx = np.float32(bx - ax)
-        dy = np.float32(by - ay)
-        l2 = dx * dx + dy * dy
-        if is_point or l2 == 0:
-            d = np.hypot(gx - ax, gy - ay).astype(np.float32)
-        else:
-            t = ((gx - ax) * dx + (gy - ay) * dy) / np.float32(l2)
-            np.clip(t, np.float32(0.0), np.float32(1.0), out=t)
-            d = np.hypot(gx - (ax + t * dx), gy - (ay + t * dy)).astype(np.float32)
-        np.minimum(best, d, out=best)
-
-    out = (best <= REACH).astype(np.float32)
-    if noise > 0:
-        out = np.clip(out + np.random.normal(0, noise, out.shape).astype(np.float32), 0, 1).astype(np.float32)
-    return out.astype(np.float32)
-
-
-def augment(strokes):
-    return render(
-        strokes,
-        angle=random.uniform(-9, 9),
-        shear=random.uniform(-0.18, 0.18),
-        scale=random.uniform(0.85, 1.12),
-        noise=random.uniform(0.0, 0.03),
-    )
 
 
 def normalize_label(lb, merge_case):
@@ -133,15 +67,28 @@ def normalize_label(lb, merge_case):
     return lb
 
 
-def build_dataset(samples, vocab, train, merge_case=False, radical_hook=False):
-    """samples 是 (标签, 笔画) 的可迭代对象。"""
-    X, Y = [], []
+def build_dataset(samples, vocab, train, merge_case=False, radical_hook=False, cap=0, workers=0):
+    """samples 是 (标签, 笔画) 的可迭代对象。
+
+    cap 是每类最多取多少条（0 是全要）：语料里样本多的类能到几千条，
+    少数类只有几十条 —— 不封顶的话，渲染的工夫全花在那几个大类上，
+    内存也吃在它们身上。
+
+    workers 是并行渲染的进程数（0 是单进程）。渲染是整条流水线上最慢的一段
+    —— 逐段算距离场，纯 Python 循环，多核跑不满；开进程能把二十来分钟
+    压到一两分钟。画出来的图与单进程一模一样（每个样本按序号定种子，
+    跑几个进程都一样）。
+    """
+    items = []   # (词表下标, 笔画)
+    per = Counter()
     for lb, sub in samples:
         lb = normalize_label(lb, merge_case)
         if lb not in vocab or not sub:
             continue
-        X.append(augment(sub) if train else render(sub))
-        Y.append(vocab[lb])
+        if cap and per[lb] >= cap:
+            continue
+        per[lb] += 1
+        items.append((vocab[lb], sub))
         # 根号整组之外，钩单独算一份：顶盖没配上时钩会单独出现
         if radical_hook and lb == '\\sqrt' and HOOK_LABEL in vocab:
             split = split_radical(sub)
@@ -150,33 +97,39 @@ def build_dataset(samples, vocab, train, merge_case=False, radical_hook=False):
             hook, _bar = split
             if not hook:
                 continue
-            X.append(augment(hook) if train else render(hook))
-            Y.append(vocab[HOOK_LABEL])
-    return np.stack(X)[:, None, :, :] if X else np.zeros((0, 1, SIZE, SIZE), np.float32), np.array(Y, np.int64)
+            items.append((vocab[HOOK_LABEL], hook))
 
+    if not items:
+        return np.zeros((0, 1, SIZE, SIZE), np.float32), np.array([], np.int64)
 
-class SymbolNet(nn.Module):
-    def __init__(self, n_classes, width=32):
-        super().__init__()
-        def block(cin, cout):
-            return nn.Sequential(
-                nn.Conv2d(cin, cout, 3, padding=1), nn.BatchNorm2d(cout), nn.ReLU(inplace=True),
-                nn.Conv2d(cout, cout, 3, padding=1), nn.BatchNorm2d(cout), nn.ReLU(inplace=True),
-                nn.MaxPool2d(2),
-            )
-        self.features = nn.Sequential(block(1, width), block(width, width * 2), block(width * 2, width * 4))
-        self.head = nn.Sequential(
-            nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Dropout(0.25), nn.Linear(width * 4, n_classes))
+    if workers > 1 and len(items) >= 256:
+        tasks = [(i, strokes, train) for i, (_, strokes) in enumerate(items)]
+        with mp.Pool(workers) as pool:
+            imgs = pool.map(render_worker, tasks, chunksize=64)
+    else:
+        imgs = [augment(strokes) if train else render(strokes) for _, strokes in items]
 
-    def forward(self, x):
-        return self.head(self.features(x))
+    X = np.stack(imgs)[:, None, :, :]
+    Y = np.array([y for y, _ in items], np.int64)
+    return X, Y
 
 
 def main():
+    # torch 只在这里 import：并行渲染的子进程要把主模块重新 import 一遍，
+    # 模块层 import torch 的话，每个子进程都得把整套 torch 拉起来。
+    import torch
+    import torch.nn as nn
+    from symbol_net import SymbolNet
+
     ap = argparse.ArgumentParser()
     ap.add_argument('--epochs', type=int, default=14)
     ap.add_argument('--batch', type=int, default=256)
     ap.add_argument('--max-samples', type=int, default=0, help='只取前 N 条训练样本，0 是全要')
+    ap.add_argument('--max-per-class', type=int, default=0,
+                    help='每类最多取多少条（0 是全要）；语料里大类几千条、小类几十条，'
+                         '不封顶的话渲染工夫与内存都花在大类上')
+    ap.add_argument('--max-test-per-class', type=int, default=0,
+                    help='评测集里每类最多取多少条（0 是全要）')
     ap.add_argument('--dataset', default='all',
                     help='语料来源，逗号隔开：all / symbols-a / symbols-b / jsonl / inkml，可写成 symbols-a=data/raw/symbols-a')
     ap.add_argument('--data-dir', default=None, help='语料目录；默认按来源各自的位置')
@@ -195,6 +148,9 @@ def main():
                     help='先验减掉的力度：1 是全平衡，0.3 是只轻轻压一下先验')
     ap.add_argument('--merge-case', action='store_true', help='合并大小写同形的类')
     ap.add_argument('--radical-hook', action='store_true', help='给根号的钩单列一个类')
+    ap.add_argument('--workers', type=int, default=0,
+                    help='并行渲染的进程数（0 是单进程）；渲染是整条流水线最慢的一段，'
+                         '多进程能把二十来分钟压到一两分钟，画出来的图一模一样')
     a = ap.parse_args()
 
     corpus = make_corpus(a.dataset, a.data_dir, split_by_writer=a.split_by_writer)
@@ -225,10 +181,11 @@ def main():
     train_samples = corpus.samples('train')
     if a.max_samples:
         train_samples = list(itertools.islice(train_samples, a.max_samples))
-    Xtr, Ytr = build_dataset(train_samples, vocab, True, a.merge_case, a.radical_hook)
+    Xtr, Ytr = build_dataset(train_samples, vocab, True, a.merge_case, a.radical_hook, a.max_per_class)
     print(f'训练样本 {len(Xtr)}', flush=True)
     print('构建测试集...', flush=True)
-    Xte, Yte = build_dataset(corpus.samples('test'), vocab, False, a.merge_case, a.radical_hook)
+    Xte, Yte = build_dataset(corpus.samples('test'), vocab, False, a.merge_case, a.radical_hook,
+                             a.max_test_per_class or a.max_per_class)
     print(f'测试样本 {len(Yte)}', flush=True)
 
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -260,13 +217,22 @@ def main():
     log_prior = log_prior * (a.balance_alpha if a.balanced else 0.0)
 
     Xtr_t = torch.from_numpy(Xtr); Ytr_t = torch.from_numpy(Ytr)
+    # 整个训练集放进显存：每个 batch 就不用再从内存往显卡搬一遍。
+    # 放不下就留在内存里（randperm 仍在 CPU 上出，两边的顺序一样）。
+    on_gpu = dev == 'cuda' and Xtr_t.nbytes < 2 * 1024 ** 3
+    if on_gpu:
+        Xtr_t = Xtr_t.to(dev); Ytr_t = Ytr_t.to(dev)
     for ep in range(a.epochs):
         model.train()
         perm = torch.randperm(len(Xtr_t))
         total, correct, lsum = 0, 0, 0.0
         for i in range(0, len(perm), a.batch):
             idx = perm[i:i + a.batch]
-            xb = Xtr_t[idx].to(dev); yb = Ytr_t[idx].to(dev)
+            if on_gpu:
+                idx = idx.to(dev)
+                xb = Xtr_t[idx]; yb = Ytr_t[idx]
+            else:
+                xb = Xtr_t[idx].to(dev); yb = Ytr_t[idx].to(dev)
             opt.zero_grad()
             out = model(xb)
             if a.balanced:
@@ -291,7 +257,8 @@ def main():
     print(f'符号级测试准确率: {correct/max(len(Yte),1):.4f}  ({correct}/{len(Yte)})', flush=True)
 
     os.makedirs(a.out, exist_ok=True)
-    torch.save({'state': model.state_dict(), 'labels': labels}, f'{a.out}/symbols.pt')
+    torch.save({'state': model.state_dict(), 'labels': labels, 'width': a.width},
+               f'{a.out}/symbols.pt')
     # 导出要在 CPU 上做：dummy 输入在 CPU，模型留在 GPU 会报设备不一致
     model = model.to('cpu')
     dummy = torch.zeros(1, 1, SIZE, SIZE)

@@ -158,6 +158,14 @@ audit-arith 上 0 比 1 条、horiz_train 上 8 比 13 条，McNemar 精确 p = 
 训练与评测都不再关心语料是哪来的。
 `tools/build_corpus.py` 把任意语料转成通用格式。
 
+**解析结果有缓存**：有的语料每一行都是一段 JSON，十几万行；有的是几千个
+InkML 文件。解析一遍要半分钟，每轮训练与评测都要重来一遍。
+`CachedCorpus` 把解析好的笔画平铺存到 `data/corpus-cache/`，
+键是源文件的路径、大小与修改时间 —— 源动了缓存自动作废。
+点是 float64 存的：float32 会截断几个 ulp，少数样本的像素正好卡在判定半径上，
+缓存出来的训练集与不缓存的不是同一份。
+想绕过它：`make_corpus(..., cache=False)`，或删掉 `data/corpus-cache/`。
+
 两套语料对同一个记号的写法不一样时（`\sqrt{}` 与 `\sqrt`、`\dots` 与 `\ldots`…），
 在 `models/train_symbols.py` 的 `LABEL_ALIAS` 里归一 ——
 不归一就会把同一个形状拆成两个类。
@@ -171,6 +179,12 @@ python models/train_symbols.py --dataset all \
     --vocab-from models/out/symbols.vocab.json \
     --init-from models/out/symbols.pt --out models/out-symbols-a2
 ```
+
+**渲染是整条流水线最慢的一段**（逐段算距离场，纯 Python 循环）。
+`--workers N` 开 N 个进程并行渲染：每个样本按序号定种子，
+画出来的图与单进程一模一样，跑几个进程都一样。
+Windows 上 spawn 出来的子进程要把主模块重新 import 一遍，
+所以主模块别在模块层 import torch —— 渲染函数单独放在 `tools/symbol_render.py`。
 
 语料放在哪儿：命令行 `--data-dir`、环境变量 `INKDOWN_INKML_ROOT`、
 默认的 `data/raw/inkml`，都找不到就自己到 `data/raw/` 底下找 ——

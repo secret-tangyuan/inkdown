@@ -18,6 +18,7 @@ data/raw/
 data/audit/
 # 转成通用格式的语料缓存（tools/build_corpus.py 生成），体积大不入库
 data/corpus/
+data/corpus-cache/
 apps/desktop/src-tauri/target/
 shots/
 data/expr/

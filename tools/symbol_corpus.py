@@ -25,10 +25,13 @@
 import base64
 import csv
 import glob
+import hashlib
 import json
 import os
 import sys
 from collections import Counter
+
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from inkml_parse import parse_inkml  # noqa: E402
@@ -38,6 +41,9 @@ DEFAULT_SYMBOLS_A_ROOT = 'data/raw/symbols-a'
 DEFAULT_SYMBOLS_B_ROOT = 'data/raw/symbols-b'
 DEFAULT_JSONL_ROOT = 'data/corpus'
 DEFAULT_INKML_ROOT = 'data/raw/inkml'
+
+# 缓存文件的格式版本：布局一改就把它加一，旧缓存自然作废
+_CACHE_FORMAT = 4
 
 
 class Corpus:
@@ -59,6 +65,14 @@ class Corpus:
 
     def describe(self):
         return self.root
+
+    def source_files(self, split):
+        """这一份语料是从哪些文件来的。
+
+        缓存的键由它算出来：源文件动了（大小或修改时间变了），
+        缓存就作废。给不出来（0 个文件）就不缓存。
+        """
+        return []
 
 
 class InkmlCorpus(Corpus):
@@ -104,6 +118,9 @@ class InkmlCorpus(Corpus):
                 if not valid or not lb:
                     continue
                 yield (lb, [strokes[r] for r in valid])
+
+    def source_files(self, split):
+        return self.files(split)
 
 
 class SymbolCsvCorpus(Corpus):
@@ -181,6 +198,9 @@ class SymbolCsvCorpus(Corpus):
                         continue
                     yield label, strokes
 
+    def source_files(self, split):
+        return [p for p in self._paths(split) if os.path.exists(p)]
+
 
 def _parse_symbols_a_strokes(body):
     """笔画字段是 JSON：[[{x, y, time}, ...], [...]]。"""
@@ -246,6 +266,10 @@ class SymbolSnapshotCorpus(Corpus):
                 if strokes:
                     yield label, strokes
 
+    def source_files(self, split):
+        path = os.path.join(self.root, 'snapshot.json')
+        return [path] if os.path.exists(path) else []
+
 
 def _symbols_b_label(key):
     """base64 的类别名 -> LaTeX 标签。
@@ -297,6 +321,13 @@ class JsonlCorpus(Corpus):
                     continue
                 yield row['label'], strokes
 
+    def source_files(self, split):
+        name = {'train': 'train.jsonl', 'test': 'test.jsonl'}.get(split)
+        if name is None:
+            return []
+        path = os.path.join(self.root, name)
+        return [path] if os.path.exists(path) else []
+
 
 class CombinedCorpus(Corpus):
     """几个语料接起来用。"""
@@ -315,8 +346,122 @@ class CombinedCorpus(Corpus):
             c.update(corpus.label_counts(split))
         return c
 
+    def source_files(self, split):
+        out = []
+        for corpus in self.corpora:
+            out.extend(corpus.source_files(split))
+        return out
 
-def make_corpus(dataset, root=None, split_by_writer=False):
+
+class CachedCorpus(Corpus):
+    """把解析好的样本缓存到磁盘。
+
+    解析不便宜：符号语料每一行都是一段 JSON，十几万行；
+    表达式语料是几千个 InkML 文件。每轮训练与评测都要重来一遍，
+    而语料本身很少变。缓存存的是解析后的笔画（CSR 式平铺：
+    所有点连成一条，每条样本与每一笔各有一组偏移）。
+
+    缓存的键由源文件的路径、大小、修改时间算出来 ——
+    源动了缓存自动作废，语料换了也不会读到旧的那份。
+    缓存坏了（读不出来）就当没有，重新解析一遍。
+    """
+
+    def __init__(self, corpus, cache_dir=None):
+        super().__init__(corpus.root)
+        self.corpus = corpus
+        self.cache_dir = cache_dir or os.environ.get('INKDOWN_CORPUS_CACHE', 'data/corpus-cache')
+
+    def describe(self):
+        return self.corpus.describe()
+
+    def source_files(self, split):
+        return self.corpus.source_files(split)
+
+    def _key(self, split):
+        files = self.corpus.source_files(split)
+        if not files:
+            return None
+        h = hashlib.sha1()
+        h.update(f'|fmt={_CACHE_FORMAT}'.encode('utf-8'))
+        for path in sorted(files):
+            try:
+                st = os.stat(path)
+            except OSError:
+                return None
+            h.update(f'{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}\n'.encode('utf-8'))
+        h.update(f'|split={split}'.encode('utf-8'))
+        return h.hexdigest()[:24]
+
+    def _path(self, split):
+        key = self._key(split)
+        if key is None:
+            return None
+        return os.path.join(self.cache_dir, f'{key}.npz')
+
+    def _read(self, path):
+        with np.load(path, allow_pickle=False) as z:
+            labels = z['labels']
+            points = z['points']
+            soff = z['soff']
+            spoff = z['spoff']
+        # 先把偏移对一遍：读到一半才发现对不上的话，
+        # 调用方已经拿到前半截样本了，再重新解析一遍就重了
+        if (len(soff) != len(labels) + 1 or len(spoff) - 1 != int(soff[-1])
+                or int(spoff[-1]) != len(points) or int(soff[0]) != 0 or int(spoff[0]) != 0):
+            raise ValueError('缓存里的偏移对不上')
+        for i in range(len(labels)):
+            strokes = []
+            for j in range(int(soff[i]), int(soff[i + 1])):
+                seg = points[int(spoff[j]):int(spoff[j + 1])]
+                strokes.append([(float(x), float(y)) for x, y in seg])
+            yield str(labels[i]), strokes
+
+    def _write(self, path, labels, points, soff, spoff):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        # 临时文件名带上进程号：两个进程同时写同一份缓存时不会互相覆盖
+        tmp = f'{path}.{os.getpid()}.tmp'
+        # 点存成 (P, 2)：偏移 spoff 按点数算，对得上这里的每行一个点。
+        # 用 float64 存 —— float32 会把坐标截断几个 ulp，
+        # 少数样本的像素正好卡在判定半径上，翻过来翻过去，
+        # 缓存出来的训练集与不缓存的不是同一份。
+        np.savez(tmp,
+                 labels=np.array(labels, dtype='<U64'),
+                 points=np.asarray(points, np.float64).reshape(-1, 2),
+                 soff=np.asarray(soff, np.int64),
+                 spoff=np.asarray(spoff, np.int64))
+        os.replace(tmp + '.npz', path)
+
+    def samples(self, split):
+        path = self._path(split)
+        if path and os.path.exists(path):
+            try:
+                yield from self._read(path)
+                return
+            except Exception:
+                pass    # 缓存坏了就重新解析
+        labels, soff, spoff = [], [0], [0]
+        points = []
+        done = False
+        try:
+            for lb, strokes in self.corpus.samples(split):
+                labels.append(lb)
+                for st in strokes:
+                    spoff.append(spoff[-1] + len(st))
+                    points.extend(st)
+                # soff 是「每条样本」一格：记下这一条样本的笔画从第几笔开始
+                soff.append(soff[-1] + len(strokes))
+                yield lb, strokes
+            done = True
+        finally:
+            # 只在整份读完时才写缓存：调用方中途掐断的话写出来的是半份。
+            if done and path and labels:
+                try:
+                    self._write(path, labels, points, soff, spoff)
+                except Exception:
+                    pass
+
+
+def make_corpus(dataset, root=None, split_by_writer=False, cache=True):
     """dataset 是逗号隔开的来源名，每一项都可以带自己的目录。
 
     - ``all``：全都算上 —— 本地的 InkML 语料与符号语料
@@ -358,8 +503,10 @@ def make_corpus(dataset, root=None, split_by_writer=False):
     if not corpora:
         raise ValueError('没有指定语料')
     if len(corpora) == 1:
-        return corpora[0]
-    return CombinedCorpus(corpora)
+        corpus = corpora[0]
+    else:
+        corpus = CombinedCorpus(corpora)
+    return CachedCorpus(corpus) if cache else corpus
 
 
 def inkml_root(explicit=None):
