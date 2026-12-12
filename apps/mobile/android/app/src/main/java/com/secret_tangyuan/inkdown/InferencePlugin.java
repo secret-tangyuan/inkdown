@@ -1,4 +1,4 @@
-package app.inkdown.mobile;
+package com.secret_tangyuan.inkdown;
 
 import android.content.Context;
 import android.content.res.AssetManager;

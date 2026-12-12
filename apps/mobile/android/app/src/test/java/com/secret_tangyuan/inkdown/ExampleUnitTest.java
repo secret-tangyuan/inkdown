@@ -1,4 +1,4 @@
-package com.getcapacitor.myapp;
+package com.secret_tangyuan.inkdown;
 
 import static org.junit.Assert.*;
 

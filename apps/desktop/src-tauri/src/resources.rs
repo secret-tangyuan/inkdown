@@ -121,6 +121,31 @@ pub struct Resources {
 /// 清单与状态都用同一把锁，简单点够用。
 type Mutex<T> = std::sync::Mutex<T>;
 
+/// 改名之前的老标识符是 `app.inkdown.desktop`，而数据目录是跟着标识符走的
+/// （`%LOCALAPPDATA%\{标识符}`）。改了标识符，用户已经下好的六百多兆就留在老目录里，
+/// 新目录是空的 —— 应用会以为模型没下过，让人重下一遍。
+/// 老目录还在、新目录里还没有对应的东西时，把它们搬过来（同一个盘上是改名，不是复制）。
+fn migrate_legacy_data(base: &Path) {
+    const LEGACY: &str = "app.inkdown.desktop";
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let legacy = PathBuf::from(local).join(LEGACY);
+    if !legacy.exists() {
+        return;
+    }
+    if fs::create_dir_all(base).is_err() {
+        return;
+    }
+    for sub in ["resources", "logs"] {
+        let from = legacy.join(sub);
+        let to = base.join(sub);
+        if from.exists() && !to.exists() {
+            let _ = fs::rename(&from, &to);
+        }
+    }
+}
+
 impl Resources {
     pub fn new(dir: PathBuf, packaged: Option<PathBuf>) -> Self {
         let status = ResourceStatus {
@@ -146,7 +171,8 @@ impl Resources {
             .path()
             .app_local_data_dir()
             .ok()
-            .or_else(|| std::env::var("LOCALAPPDATA").ok().map(|d| PathBuf::from(d).join("app.inkdown.desktop")))?;
+            .or_else(|| std::env::var("LOCALAPPDATA").ok().map(|d| PathBuf::from(d).join("com.secret-tangyuan.inkdown.desktop")))?;
+        migrate_legacy_data(&base);
         Some(base.join("resources"))
     }
 

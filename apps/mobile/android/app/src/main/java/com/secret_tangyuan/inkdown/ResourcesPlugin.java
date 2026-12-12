@@ -1,4 +1,4 @@
-package app.inkdown.mobile;
+package com.secret_tangyuan.inkdown;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;

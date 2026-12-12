@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "app.inkdown.mobile"
+    namespace = "com.secret_tangyuan.inkdown"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.inkdown.mobile"
+        applicationId "com.secret_tangyuan.inkdown"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 4
         versionName "0.1.0-1"

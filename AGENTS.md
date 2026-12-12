@@ -559,6 +559,14 @@ Windows Installer 就把整件事当成卸载（REMOVE=ALL）：
 故意改坏一个字节的 DLL 被修好了 ——
 Windows Installer 拿 MsiFileHash 里的哈希跟磁盘上的文件比，对不上就换新的。
 
+**MSI 的 Manufacturer 与组件身份跟着 `bundle.publisher` 走**：
+`bundle.publisher` 没写时，Tauri 取标识符的第二段 —— 标识符改了它就跟着变。
+`prepare-bundle.mjs` 用的是同一个算法，两边因此永远一致。
+KeyPath 的注册表路径（`Software\{publisher}\{产品名}\Resources\...`）跟着它走 ——
+中途改了值，MSI 就不再认得旧组件，六百多兆的模型会被重写一遍。
+所以 `bundle.publisher` 要显式写死（现在是 `inkdown`），别让它随标识符漂。
+改标识符还会改 MSI 的组件 GUID（`uuid_v5(标识符)`），已装的会被当成另一个应用。
+
 ## 发布
 
 仓库在 GitHub 上叫 **inkdown**（墨落笔的英文名），本地文件夹同名。

@@ -238,9 +238,12 @@ function writeWixFragment(packaged, known) {
   // KeyPath 一致，组件才是同一个组件，升级时 Windows Installer 才认得出
   // "还是那个组件"，再按哈希与版本逐个比文件：没变的大文件不用重写。
   const config = JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8'));
-  // 发布者没写就取标识符的第二段 —— 与 Tauri 自己的算法一致（MSI 的 Manufacturer）
+  // 发布者没写就取标识符的第二段 —— 与 Tauri 自己的算法一致（MSI 的 Manufacturer）。
+  // tauri.conf.json 里显式写了 bundle.publisher，两边因此永远取同一个值：
+  // KeyPath 的注册表路径跟着它走，中途改了值，MSI 就不再认得旧组件，
+  // 六百多兆的模型会被重写一遍。
   const manufacturer =
-    config.bundle?.publisher ?? (config.identifier ?? 'app.inkdown.desktop').split('.')[1] ?? 'inkdown';
+    config.bundle?.publisher ?? (config.identifier ?? 'com.secret-tangyuan.inkdown.desktop').split('.')[1] ?? 'inkdown';
   const regKey = `Software\\${manufacturer}\\${config.productName ?? 'inkdown'}\\Resources`;
   const dirName = targets.length > 0 ? [...dirs][0] : 'inference';
   const lines = [
