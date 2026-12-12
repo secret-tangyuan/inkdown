@@ -14,9 +14,9 @@
 
 ![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-arm64-3DDC84?logo=android&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white)
-![Vue](https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white)
 ![ONNX](https://img.shields.io/badge/ONNX-local-5c9ee6)
 
 </div>
@@ -152,6 +152,8 @@ npm run sync  --workspace @inkdown/mobile    # 移动（Capacitor）
 | 端侧符号模型 `symbols.onnx` | 本仓库训练 | Apache-2.0 |
 | 多模态权重 `vlm-v2-q4.gguf` | 基于 Qwen3.5-0.8B 微调 | 基座模型的条款 |
 | 视觉投影器 `mmproj-*.gguf` | Qwen 官方 | 基座模型的条款 |
+| 端侧推理运行库 `packages/recognizer/assets/ort/` | onnxruntime-web（Microsoft） | MIT |
+| 本机推理服务运行库（随安装包与 `resources-v1` 发布） | llama.cpp（ggml-org） | MIT |
 
 多模态权重基于 [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-0.8B) 微调，
 基座模型的许可条款同样适用于那些权重。
