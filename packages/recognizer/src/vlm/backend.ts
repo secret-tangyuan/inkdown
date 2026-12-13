@@ -1,6 +1,7 @@
 import { referenceHeight, type Stroke } from '@inkdown/ink';
 import { groupStrokesByRows } from '../segment.js';
 import { LATEX_SYMBOLS } from '../symbols.js';
+import { interpreters, type InterpreterId } from '@inkdown/core';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
 
 export interface VlmBackendOptions {
@@ -26,13 +27,139 @@ export interface VlmBackendOptions {
    * 交叉笔画尤其容易认不出来。调粗一档能明显提升识别率。
    */
   strokeWidth?: number;
+  /**
+   * 让模型用 function calling 挑解释器。
+   *
+   * 模型只挑"这一行怎么读"（算式 / 赋值 / 恒等式 / 方程 / 不等式 / 解集），
+   * 数值一律由 core 算 —— 模型给数就是编数。
+   *
+   * 实测：llama.cpp 的 Qwen3.5 模板能把工具说明渲染进提示词，
+   * 但现在这份多模态权重不会真的调工具（tool_choice=required 也只回散文）。
+   * 所以这个开关默认关着 —— 开着只是让提示词多一段说明，
+   * 转写质量没变，解释器还是 core 按自己的顺序挑。
+   */
+  useTools?: boolean;
 }
 
 const DEFAULT_PROMPT =
   '把这张手写数学表达式的图像转写成 LaTeX。只输出转写结果，不要计算，不要解释。';
 
+/** 开了工具时的提示词：让模型转写的同时挑一个解释器。 */
+const TOOLS_PROMPT =
+  '把这张手写数学表达式的图像转写成 LaTeX，并调用工具说明这一行该怎么读。不要计算，不要解释。';
+
 interface ChatResponse {
-  choices?: { message?: { content?: string } }[];
+  choices?: {
+    message?: {
+      content?: string;
+      tool_calls?: { function?: { name?: string; arguments?: string } }[];
+    };
+  }[];
+}
+
+/** 模型这一轮给了什么。 */
+interface Answer {
+  /** 模型说的原话 */
+  content: string;
+  /** 转写出来的式子（工具调用或标记里带的） */
+  latex?: string;
+  /** 模型挑的解释器 */
+  kind?: InterpreterId;
+}
+
+/** 全部解释器的名字。 */
+const KIND_IDS = new Set<string>(interpreters().map((i) => i.id));
+
+/**
+ * 给模型的工具：core 的六个解释器。
+ *
+ * 每个工具的参数是这一行的 LaTeX —— 模型挑工具就是挑解释器，
+ * 它给的式子只用来转写，数值一律由 core 算。
+ */
+export function interpreterTools(): unknown[] {
+  return interpreters().map((i) => ({
+    type: 'function',
+    function: {
+      name: i.id,
+      description: `${i.label}：${describeKind(i.id)}`,
+      parameters: {
+        type: 'object',
+        properties: {
+          latex: { type: 'string', description: '这一行的 LaTeX 转写' },
+        },
+        required: ['latex'],
+      },
+    },
+  }));
+}
+
+/** 解释器的说明，喂给模型挑。 */
+function describeKind(id: InterpreterId): string {
+  switch (id) {
+    case 'evaluate': return '普通算式，算出一个数';
+    case 'assignment': return '给变量定值，比如 x = 3';
+    case 'identity': return '两边都是数的等式，比如 1+1 = 2';
+    case 'equation': return '要解出来的方程，比如 2x = 6';
+    case 'inequality': return '不等式，比如 x > 3';
+    case 'solution-set': return '几个候选值，比如 x = 2, 3';
+  }
+}
+
+/**
+ * 读模型这一轮的回答。
+ *
+ * 三条路：
+ * 1. 模型调了工具 —— 工具名就是解释器，参数里带着式子；
+ * 2. 模型在文字里留了标记 —— `<latex>…</latex> <kind>…</kind>`；
+ * 3. 都没有 —— 只有式子，解释器由 core 按自己的顺序挑。
+ */
+export function readAnswer(message: {
+  content?: string;
+  tool_calls?: { function?: { name?: string; arguments?: string } }[];
+}): Answer {
+  const content = message.content ?? '';
+  const call = message.tool_calls?.[0]?.function;
+  if (call) {
+    const args = readArguments(call.arguments);
+    const latex = typeof args.latex === 'string' ? args.latex : undefined;
+    const byName = call.name && KIND_IDS.has(call.name) ? (call.name as InterpreterId) : undefined;
+    const byArg = typeof args.kind === 'string' && KIND_IDS.has(args.kind)
+      ? (args.kind as InterpreterId)
+      : undefined;
+    if (latex || byName || byArg) {
+      return { content, latex, kind: byName ?? byArg };
+    }
+  }
+  // 标记兜底
+  const latex = /<latex>([\s\S]*?)<\/latex>/i.exec(content)?.[1];
+  const kind = /<kind>\s*([a-z-]+)\s*<\/kind>/i.exec(content)?.[1];
+  return {
+    content: stripMarkers(content),
+    latex: latex?.trim() || undefined,
+    kind: kind && KIND_IDS.has(kind) ? (kind as InterpreterId) : undefined,
+  };
+}
+
+/** 工具参数是一段 JSON，坏了就当没有。 */
+function readArguments(text: string | undefined): Record<string, unknown> {
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>;
+  } catch {
+    // 参数不是 JSON：有的运行时会原样给一段文本
+  }
+  const latex = /"?latex"?\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
+  return latex ? { latex: JSON.parse(`"${latex[1]}"`) } : {};
+}
+
+/** 把标记整块去掉，别让标记里的字母变成符号。 */
+function stripMarkers(content: string): string {
+  return content
+    .replace(/<latex>[\s\S]*?<\/latex>/gi, ' ')
+    .replace(/<kind>[\s\S]*?<\/kind>/gi, ' ')
+    .replace(/<\/?(?:latex|kind)>/gi, '')
+    .trim();
 }
 
 /**
@@ -42,9 +169,11 @@ interface ChatResponse {
  * 推理服务跑在本机，全程不联网。
  */
 export async function createVlmRecognizer(options: VlmBackendOptions): Promise<Recognizer> {
-  const prompt = options.prompt ?? DEFAULT_PROMPT;
+  const useTools = options.useTools === true;
+  const prompt = options.prompt ?? (useTools ? TOOLS_PROMPT : DEFAULT_PROMPT);
   const height = options.renderHeight ?? 128;
   const maxWidth = options.maxRenderWidth ?? 1024;
+  const tools = useTools ? interpreterTools() : undefined;
 
   return {
     async recognize(strokes: readonly Stroke[]): Promise<{ lines: RecognizedLine[] }> {
@@ -54,23 +183,34 @@ export async function createVlmRecognizer(options: VlmBackendOptions): Promise<R
       for (const rowStrokes of rows) {
         if (rowStrokes.length === 0) continue;
         const image = renderRow(rowStrokes, height, maxWidth, options.strokeWidth);
-        const text = await askModel(options, prompt, image);
-        const tokens = tokenize(text);
+        const answer = await askModel(options, prompt, image, tools);
+        const tokens = tokenize(answer.latex ?? answer.content);
         if (tokens.length === 0) continue;
-        lines.push({ id: `row-${lines.length}`, tokens, bbox: bboxOf(rowStrokes) });
+        lines.push({
+          id: `row-${lines.length}`,
+          tokens,
+          bbox: bboxOf(rowStrokes),
+          // 模型挑的解释器：挑错也没关系，core 会按自己的顺序兜底
+          ...(answer.kind ? { kind: answer.kind } : {}),
+        });
       }
       return { lines };
     },
   };
 }
 
-async function askModel(options: VlmBackendOptions, prompt: string, imageDataUrl: string): Promise<string> {
+async function askModel(
+  options: VlmBackendOptions,
+  prompt: string,
+  imageDataUrl: string,
+  tools?: unknown[],
+): Promise<Answer> {
   const primary = typeof options.endpoint === 'function' ? options.endpoint() : options.endpoint;
   const endpoints = [primary, options.fallbackEndpoint].filter(Boolean) as string[];
   let lastError: unknown = null;
   for (const endpoint of endpoints) {
     try {
-      return await askEndpoint(endpoint, prompt, imageDataUrl);
+      return await askEndpoint(endpoint, prompt, imageDataUrl, tools);
     } catch (error) {
       lastError = error;
     }
@@ -78,23 +218,33 @@ async function askModel(options: VlmBackendOptions, prompt: string, imageDataUrl
   throw lastError instanceof Error ? lastError : new Error('本地推理服务不可用');
 }
 
-async function askEndpoint(endpoint: string, prompt: string, imageDataUrl: string): Promise<string> {
+async function askEndpoint(
+  endpoint: string,
+  prompt: string,
+  imageDataUrl: string,
+  tools?: unknown[],
+): Promise<Answer> {
+  const body: Record<string, unknown> = {
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: imageDataUrl } },
+      ],
+    }],
+    temperature: 0,
+    max_tokens: 128,
+    // Qwen3.5 默认走思考模式，输出会落进 reasoning 字段，这里关掉
+    chat_template_kwargs: { enable_thinking: false },
+  };
+  if (tools?.length) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
+  }
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'text', text: prompt },
-          { type: 'image_url', image_url: { url: imageDataUrl } },
-        ],
-      }],
-      temperature: 0,
-      max_tokens: 128,
-      // Qwen3.5 默认走思考模式，输出会落进 reasoning 字段，这里关掉
-      chat_template_kwargs: { enable_thinking: false },
-    }),
+    body: JSON.stringify(body),
   });
   if (!response.ok) {
     // 服务端的报错信息是定位问题的关键，不能只丢一个状态码
@@ -102,7 +252,7 @@ async function askEndpoint(endpoint: string, prompt: string, imageDataUrl: strin
     throw new Error(`推理服务返回 ${response.status}${detail ? `：${detail.slice(0, 200)}` : ''}`);
   }
   const json = (await response.json()) as ChatResponse;
-  return json.choices?.[0]?.message?.content ?? '';
+  return readAnswer(json.choices?.[0]?.message ?? {});
 }
 
 /**

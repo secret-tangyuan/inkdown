@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { toInternalSymbol } from '../src/symbols.js';
-import { tokenize } from '../src/vlm/backend.js';
+import { interpreterTools, readAnswer, tokenize } from '../src/vlm/backend.js';
 
 const texts = (raw: string) => tokenize(raw).map((t) => t.text);
 
@@ -60,5 +60,60 @@ describe('多模态输出的符号切分', () => {
   it('无法识别的内容不产生符号', () => {
     expect(texts('\\sqrt')).toEqual([]);
     expect(texts('')).toEqual([]);
+  });
+});
+
+describe('模型挑解释器', () => {
+  it('工具调用的名字就是解释器，参数里带着式子', () => {
+    const answer = readAnswer({
+      content: '',
+      tool_calls: [{
+        function: {
+          name: 'equation',
+          arguments: JSON.stringify({ latex: '2x = 6' }),
+        },
+      }],
+    });
+    expect(answer.kind).toBe('equation');
+    expect(answer.latex).toBe('2x = 6');
+  });
+
+  it('参数是一段文本时也认得出版本', () => {
+    const answer = readAnswer({
+      content: '',
+      tool_calls: [{ function: { name: 'evaluate', arguments: '{latex: "1 + 2"}' } }],
+    });
+    expect(answer.kind).toBe('evaluate');
+    expect(answer.latex).toBe('1 + 2');
+  });
+
+  it('不认识的名字不采纳', () => {
+    const answer = readAnswer({
+      content: '1 + 2',
+      tool_calls: [{ function: { name: 'make_coffee', arguments: '{}' } }],
+    });
+    expect(answer.kind).toBeUndefined();
+  });
+
+  it('文字里的标记也能读出来', () => {
+    const answer = readAnswer({ content: '<latex>2x = 6</latex> <kind>equation</kind>' });
+    expect(answer.kind).toBe('equation');
+    expect(answer.latex).toBe('2x = 6');
+    // 标记里的字母不能变成符号
+    expect(tokenize(answer.content).map((t) => t.text)).toEqual([]);
+  });
+
+  it('没有工具也没有标记时只取式子', () => {
+    const answer = readAnswer({ content: '1 + 2 = 3' });
+    expect(answer.kind).toBeUndefined();
+    expect(answer.latex).toBeUndefined();
+    expect(tokenize(answer.content).map((t) => t.text)).toEqual(['1', '+', '2', '=', '3']);
+  });
+
+  it('工具就是 core 的六个解释器', () => {
+    const tools = interpreterTools() as { function: { name: string } }[];
+    expect(tools.map((t) => t.function.name).sort()).toEqual(
+      ['assignment', 'equation', 'evaluate', 'identity', 'inequality', 'solution-set'],
+    );
   });
 });

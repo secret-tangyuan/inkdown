@@ -1285,7 +1285,8 @@ export function mount(root: HTMLElement): void {
     // 怎么读这一行，由 core 的解释器说了算：
     // 是算式、是赋值、是方程还是不等式，规则都在 core 里一处。
     // 界面上不再认识 equation / inequality 这些形态。
-    const read = interpret(parsed.value, { vars, fns: {} });
+    // 模型挑了一个解释器就用它挑的；挑错或没挑，core 按自己的顺序兜底。
+    const read = interpret(parsed.value, { vars, fns: {} }, line.kind);
     if (!read.ok) {
       return { ...base, result: '', unknown: false, error: read.error.message };
     }

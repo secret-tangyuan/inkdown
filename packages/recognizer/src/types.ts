@@ -1,6 +1,6 @@
 import type { Stroke } from '@inkdown/ink';
 import type { Box } from '@inkdown/ink';
-import type { LayoutNode } from '@inkdown/core';
+import type { InterpreterId, LayoutNode } from '@inkdown/core';
 
 export interface RecognizedToken {
   text: string;
@@ -33,6 +33,13 @@ export interface RecognizedLine {
    * 结构树只是给"上下叠着"的那几行多一层描述。
    */
   layout?: LayoutNode;
+  /**
+   * 这一行该怎么读，由模型挑的。
+   *
+   * 模型只挑解释器（算式、赋值、恒等式、方程、不等式、解集），
+   * 数值一律由 core 算。挑错或没挑时，core 按自己的顺序来。
+   */
+  kind?: InterpreterId;
 }
 
 /** 竖式：几行右对齐的数。 */
