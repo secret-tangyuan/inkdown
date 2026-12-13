@@ -72,21 +72,25 @@ def ask(message, image_url, tools=None, tool_choice=None, max_tokens=256):
     return out["choices"][0]["message"]
 
 
-TOOLS = [{
-    "type": "function",
-    "function": {
-        "name": "read_expression",
-        "description": "转写一行手写数学，并说明这一行该怎么读",
+TOOLS = [
+    {"type": "function", "function": {
+        "name": name,
+        "description": desc,
         "parameters": {
             "type": "object",
-            "properties": {
-                "latex": {"type": "string", "description": "这一行的 LaTeX"},
-                "kind": {"type": "string", "description": "evaluate / equation / assignment / identity / inequality / solution-set"},
-            },
-            "required": ["latex", "kind"],
+            "properties": {"latex": {"type": "string", "description": "这一行的 LaTeX"}},
+            "required": ["latex"],
         },
-    },
-}]
+    }}
+    for name, desc in (
+        ("evaluate", "普通算式，算出一个数"),
+        ("assignment", "给变量定值，比如 x = 3"),
+        ("identity", "两边都是数的等式，比如 1+1 = 2"),
+        ("equation", "要解出来的方程，比如 2x = 6"),
+        ("inequality", "不等式，比如 x > 3"),
+        ("solution-set", "几个候选值，比如 x = 2, 3"),
+    )
+]
 
 PLAIN = "把这张手写数学表达式的图像转写成 LaTeX。只输出转写结果，不要计算，不要解释。"
 MARKER = ("把这张手写数学表达式的图像转写成 LaTeX。"
