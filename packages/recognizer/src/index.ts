@@ -7,6 +7,8 @@ export * from './structure.js';
 export * from './region.js';
 export * from './column.js';
 export * from './cascade.js';
+export * from './metrics.js';
+export * from './lines.js';
 export type { BackendDescriptor, BackendRegistry } from './backends/types.js';
 
 

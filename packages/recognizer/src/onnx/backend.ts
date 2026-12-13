@@ -4,6 +4,7 @@ import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
+import { rowMetrics, type RowMetrics } from '../metrics.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
 import { detectColumnLayout, type ColumnLayout } from '../column.js';
 import { detectColumn, partitionProblems } from '../region.js';
@@ -86,12 +87,12 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
 
       for (const rowStrokes of rows) {
         if (rowStrokes.length === 0) continue;
-        const charHeight = charHeightOf(rowStrokes);
+        const metrics = rowMetrics(rowStrokes);
 
         // 先认形状，再认符号：
         // 分式的分子分母上下叠着，x 投影切不开，
         // 等切完再认形状就晚了 —— 它们已经被并成一块墨迹。
-        const built = await buildLayout(rowStrokes, charHeight, classify, options.refineSegmentation === false);
+        const built = await buildLayout(rowStrokes, metrics, classify, options.refineSegmentation === false);
 
         if (built.tokens.length === 0) continue;
         lines.push({
@@ -125,10 +126,11 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
  */
 async function buildLayout(
   strokes: readonly Stroke[],
-  charHeight: number,
+  metrics: RowMetrics,
   classify: SymbolClassifier,
   skipRefine: boolean,
 ): Promise<{ node: LayoutNode; tokens: RecognizedToken[]; column?: ColumnInfo }> {
+  const charHeight = metrics.charHeight;
   const shapes = buildShapes(strokes, charHeight);
   const children: LayoutNode[] = [];
   const tokens: RecognizedToken[] = [];
@@ -139,22 +141,22 @@ async function buildLayout(
       // 竖式的几行右对齐、上下叠着，x 投影切不开 —— 先认出它的骨架
       const column = detectColumnLayout(shape.group.strokes, charHeight);
       if (column) {
-        const built = await buildColumn(column, charHeight, classify, skipRefine);
+        const built = await buildColumn(column, metrics, classify, skipRefine);
         children.push(built.node);
         tokens.push(...built.tokens);
         if (built.column) column0 = built.column;
         continue;
       }
-      const built = await classifyGroup(shape.group, charHeight, classify, skipRefine);
+      const built = await classifyGroup(shape.group, metrics, classify, skipRefine);
       children.push(...built.nodes);
       tokens.push(...built.tokens);
       continue;
     }
 
     if (shape.kind === 'fraction') {
-      const top = await buildLayout(shape.numerator.strokes, charHeight, classify, skipRefine);
-      const bottom = await buildLayout(shape.denominator.strokes, charHeight, classify, skipRefine);
-      const bar = await classifyGroup(shape.bar, charHeight, classify, skipRefine);
+      const top = await buildLayout(shape.numerator.strokes, metrics, classify, skipRefine);
+      const bottom = await buildLayout(shape.denominator.strokes, metrics, classify, skipRefine);
+      const bar = await classifyGroup(shape.bar, metrics, classify, skipRefine);
       // 分数线自己也是一个叶子：渲染时要在那个位置画一条横杠
       const barNode: LayoutNode = bar.nodes[0] ?? {
         kind: 'leaf',
@@ -171,7 +173,7 @@ async function buildLayout(
     }
 
     // 根号：钩与顶盖是根号的一部分，被开方式才是内容
-    const body = await buildLayout(shape.body.strokes, charHeight, classify, skipRefine);
+    const body = await buildLayout(shape.body.strokes, metrics, classify, skipRefine);
     children.push({
       kind: 'enclose',
       box: unionBoxes([shape.sign.box, body.node.box]),
@@ -194,7 +196,7 @@ async function buildLayout(
  */
 async function buildColumn(
   column: ColumnLayout,
-  charHeight: number,
+  metrics: RowMetrics,
   classify: SymbolClassifier,
   skipRefine: boolean,
 ): Promise<{ node: LayoutNode; tokens: RecognizedToken[]; column?: ColumnInfo }> {
@@ -203,7 +205,7 @@ async function buildColumn(
   const texts: string[][] = [];
 
   for (const band of column.bands) {
-    const built = await classifyGroup({ strokes: band.strokes, box: band.box }, charHeight, classify, skipRefine);
+    const built = await classifyGroup({ strokes: band.strokes, box: band.box }, metrics, classify, skipRefine);
     rows.push({ kind: 'row', box: band.box, children: built.nodes });
     tokens.push(...built.tokens);
     texts.push(built.tokens.map((t) => t.text));
@@ -230,10 +232,11 @@ async function buildColumn(
 /** 一组笔画：切分、分类，产出叶子节点与记号。 */
 async function classifyGroup(
   group: Group,
-  charHeight: number,
+  metrics: RowMetrics,
   classify: SymbolClassifier,
   skipRefine: boolean,
 ): Promise<{ nodes: LayoutNode[]; tokens: RecognizedToken[] }> {
+  const charHeight = metrics.charHeight;
   const base = geometricSegments(group.strokes);
   if (base.length === 0) return { nodes: [], tokens: [] };
 
@@ -253,9 +256,12 @@ async function classifyGroup(
 
   // 上下标：角标比正文小一截，又偏上或偏下
   const scripts = detectScripts(
-    results.map((r) => r.segment.box),
-    results.map((r) => r.guess.label),
-    charHeight,
+    results.map((r) => ({
+      box: r.segment.box,
+      label: r.guess.label,
+      strokes: r.segment.strokes,
+    })),
+    metrics,
   );
 
   const nodes: LayoutNode[] = [];
@@ -324,19 +330,6 @@ function isValidExpression(tokens: readonly string[]): boolean {
   const lexed = lex(tokens.map((text) => ({ text, confidence: 1 })));
   if (!lexed.ok) return false;
   return parse(lexed.value).ok;
-}
-
-/** 同行正文字高，用中位数抗离群。 */
-function charHeightOf(strokes: readonly Stroke[]): number {
-  const heights = strokes
-    .map((s) => {
-      const ys = s.points.map((p) => p.y);
-      return ys.length ? Math.max(...ys) - Math.min(...ys) : 0;
-    })
-    .filter((h) => h > 0)
-    .sort((a, b) => a - b);
-  if (heights.length === 0) return 0;
-  return heights[Math.floor(heights.length / 2)]!;
 }
 
 /** 纯几何切分。 */

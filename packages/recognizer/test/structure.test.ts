@@ -22,8 +22,30 @@ const digit = (id: string, x: number, y: number): Stroke[] => [
 describe('上下标的判据', () => {
   const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 
+  /** 一个待判的块。 */
+  const mark = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    label = '?',
+    strokes: Stroke[] = [],
+  ) => ({ box: box(x, y, w, h), label, strokes });
+
+  /** 一行的度量：字高与基线。 */
+  const line = (charHeight: number, baseline: number) => ({
+    charHeight,
+    baseline,
+    xHeight: charHeight,
+    top: baseline - charHeight,
+    bottom: baseline,
+  });
+
   it('小一号又偏上的块是上标', () => {
-    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 0, 10, 20)], ['x', '2'], 40);
+    const pairs = detectScripts(
+      [mark(0, 0, 20, 40, 'x'), mark(25, 0, 10, 20, '2')],
+      line(40, 40),
+    );
     expect(pairs).toHaveLength(1);
     expect(pairs[0]!.position).toBe('sup');
     expect(pairs[0]!.base).toEqual([0]);
@@ -31,27 +53,66 @@ describe('上下标的判据', () => {
   });
 
   it('小一号又偏下的块是下标', () => {
-    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 25, 10, 20)], ['a', '1'], 40);
+    const pairs = detectScripts(
+      [mark(0, 0, 20, 40, 'a'), mark(25, 25, 10, 20, '1')],
+      line(40, 40),
+    );
     expect(pairs).toHaveLength(1);
     expect(pairs[0]!.position).toBe('sub');
   });
 
   it('大小一样只是挨得近，不是上下标', () => {
-    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 0, 20, 40)], ['x', 'y'], 40);
+    const pairs = detectScripts(
+      [mark(0, 0, 20, 40, 'x'), mark(25, 0, 20, 40, 'y')],
+      line(40, 40),
+    );
     expect(pairs).toHaveLength(0);
   });
 
   it('小数点太小，不是角标', () => {
-    const pairs = detectScripts([box(0, 0, 20, 40), box(25, 34, 4, 4)], ['1', '.'], 40);
+    const pairs = detectScripts(
+      [mark(0, 0, 20, 40, '1'), mark(25, 34, 4, 4, '.')],
+      line(40, 40),
+    );
+    expect(pairs).toHaveLength(0);
+  });
+
+  it('等号不是下标', () => {
+    // 等号是两条横线：宽而矮，尺寸上落进角标区间，
+    // 但它是运算符 —— 两条横线堆在一起，不是一个小字
+    const pairs = detectScripts(
+      [
+        mark(0, 0, 10, 100, '1'),
+        mark(20, 40, 30, 16, '=', [
+          stroke('eq-top', 20, 40, 50, 40),
+          stroke('eq-bottom', 20, 56, 50, 56),
+        ]),
+      ],
+      line(100, 100),
+    );
+    expect(pairs).toHaveLength(0);
+  });
+
+  it('减号不是上标', () => {
+    const pairs = detectScripts(
+      [
+        mark(0, 0, 10, 100, '1'),
+        mark(20, 45, 30, 0, '-', [stroke('minus', 20, 45, 50, 45)]),
+      ],
+      line(100, 100),
+    );
     expect(pairs).toHaveLength(0);
   });
 
   it('基座往前吞掉紧挨着的数位', () => {
-    // "12³"：基座是 1 与 2 两个数位，不是只有一个 2
+    // "12³"：基座是 1 与 2 两个数位，不是只有��� 2
     const pairs = detectScripts(
-      [box(0, 0, 10, 40), box(12, 0, 10, 40), box(28, 0, 10, 20)],
-      ['1', '2', '3'],
-      40,
+      [
+        mark(0, 0, 10, 40, '1'),
+        mark(12, 0, 10, 40, '2'),
+        mark(28, 0, 10, 20, '3'),
+      ],
+      line(40, 40),
     );
     expect(pairs).toHaveLength(1);
     expect(pairs[0]!.base).toEqual([0, 1]);

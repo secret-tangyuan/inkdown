@@ -1,4 +1,6 @@
 import { pointsBox, type Box, type Stroke } from '@inkdown/ink';
+import { isFlatMark, isHorizontalLine } from './lines.js';
+import type { RowMetrics } from './metrics.js';
 
 /**
  * 结构判定：认出笔迹在纸面上的形状。
@@ -56,8 +58,12 @@ const HOOK_ABOVE_RATIO = 0.15;
 /** 上下标的角标大小区间（相对字高）。 */
 const SCRIPT_MIN_RATIO = 0.3;
 const SCRIPT_MAX_RATIO = 0.65;
-/** 角标要比基座高出或低下这个距离（相对字高），才算上下标。 */
-const SCRIPT_OFFSET_RATIO = 0.12;
+/** 下标：角标的下沿要低于基线这个数（相对字高）。 */
+const SCRIPT_DROP_RATIO = 0.08;
+/** 上标：角标的上沿要高出基线这个数（相对字高）。 */
+const SCRIPT_RISE_RATIO = 0.55;
+/** 上标：角标的下沿也要高出基线这个数（相对字高）。 */
+const SCRIPT_CLEAR_RATIO = 0.12;
 /** 角标与基座之间的最大横向距离（相对字高）。 */
 const SCRIPT_GAP_RATIO = 0.6;
 /** 基座往前吞数位时，允许的最大断裂（相对字高）。 */
@@ -232,7 +238,23 @@ function findRadical(
  * 角标比正文小一截，并且偏上或偏下。
  * 小数点也小，但它坐在基线上、而且比角标小得多 ——
  * 大小区间与偏移这两道把它挡住。
+ *
+ * 位置拿**基线**比，不拿基座的中心比：
+ * 基座的中心会随字形变（"1" 的中心偏上，"x" 的居中），
+ * 拿它当基准，同一个大小的块一会儿像上标一会儿像下标。
+ * 基线是整行共同的，稳。
  */
+
+/** 一个待判上下标的块。 */
+export interface MarkInfo {
+  /** 这一块的范围 */
+  box: Box;
+  /** 分类器给的标签 */
+  label: string;
+  /** 这一块的笔画 */
+  strokes: readonly Stroke[];
+}
+
 export interface ScriptPair {
   /** 基座是哪些段 */
   base: number[];
@@ -242,39 +264,32 @@ export interface ScriptPair {
 }
 
 export function detectScripts(
-  boxes: readonly Box[],
-  labels: readonly string[],
-  charHeight: number,
+  marks: readonly MarkInfo[],
+  metrics: RowMetrics,
 ): ScriptPair[] {
-  if (charHeight <= 0 || boxes.length < 2) return [];
+  const { charHeight, baseline } = metrics;
+  if (charHeight <= 0 || marks.length < 2) return [];
   const pairs: ScriptPair[] = [];
   let i = 0;
 
-  while (i < boxes.length) {
-    if (!isScriptSize(boxes[i]!, charHeight)) {
+  while (i < marks.length) {
+    if (!isScriptMark(marks[i]!, charHeight)) {
       i++;
       continue;
     }
     // 连续的角标算一个：x²ⁿ 里的两个小字是一个上标
     let j = i;
-    while (j < boxes.length && isScriptSize(boxes[j]!, charHeight)) j++;
-    const run = boxes.slice(i, j);
+    while (j < marks.length && isScriptMark(marks[j]!, charHeight)) j++;
+    const run = marks.slice(i, j);
     const baseIndex = i - 1;
-    const base = baseIndex >= 0 ? boxes[baseIndex]! : undefined;
+    const base = baseIndex >= 0 ? marks[baseIndex]! : undefined;
 
-    if (base && !isScriptSize(base, charHeight)) {
-      const gap = run[0]!.x - (base.x + base.w);
-      const offset = charHeight * SCRIPT_OFFSET_RATIO;
-      const runCentre = run.reduce((sum, b) => sum + b.y + b.h / 2, 0) / run.length;
-      const baseCentre = base.y + base.h / 2;
-      const position = runCentre < baseCentre - offset
-        ? 'sup'
-        : runCentre > baseCentre + offset
-          ? 'sub'
-          : null;
+    if (base && !isScriptSize(base.box, charHeight)) {
+      const gap = run[0]!.box.x - (base.box.x + base.box.w);
+      const position = scriptPosition(run, baseline, charHeight);
       if (position && gap >= -charHeight * 0.1 && gap <= charHeight * SCRIPT_GAP_RATIO) {
         pairs.push({
-          base: extendBase(boxes, labels, baseIndex, charHeight),
+          base: extendBase(marks, baseIndex, charHeight),
           mark: Array.from({ length: j - i }, (_, k) => i + k),
           position,
         });
@@ -287,22 +302,52 @@ export function detectScripts(
 }
 
 /**
+ * 这一块是不是角标。
+ *
+ * 尺寸要对，还要不是"几条横线堆在一起" ——
+ * 等号是两条横线，减号是一条，它们都偏宽偏矮，
+ * 尺寸上常常落进角标区间，但它们是运算符，不是角标。
+ */
+function isScriptMark(mark: MarkInfo, charHeight: number): boolean {
+  if (!isScriptSize(mark.box, charHeight)) return false;
+  return !isFlatMark(mark.strokes, charHeight);
+}
+
+/**
+ * 角标的位置：相对基线。
+ *
+ * 下标挂在基线下面；上标整个高在上半区。
+ * 夹在中间的（等号、减号、写在正常高度的小块）不是角标。
+ */
+function scriptPosition(
+  run: readonly MarkInfo[],
+  baseline: number,
+  charHeight: number,
+): 'sup' | 'sub' | null {
+  const top = Math.min(...run.map((m) => m.box.y));
+  const bottom = Math.max(...run.map((m) => m.box.y + m.box.h));
+  if (bottom > baseline + charHeight * SCRIPT_DROP_RATIO) return 'sub';
+  if (top < baseline - charHeight * SCRIPT_RISE_RATIO
+    && bottom < baseline - charHeight * SCRIPT_CLEAR_RATIO) return 'sup';
+  return null;
+}
+
+/**
  * 基座往前吞掉紧挨着的数位。
  *
  * "12²" 的基座是 "12" 两个字，不是一个 "2" ——
  * 只取最近的一个符号会把 12³ 算成 1×2³。
  */
 function extendBase(
-  boxes: readonly Box[],
-  labels: readonly string[],
+  marks: readonly MarkInfo[],
   baseIndex: number,
   charHeight: number,
 ): number[] {
   const base = [baseIndex];
-  if (!isNumberLabel(labels[baseIndex] ?? '')) return base;
+  if (!isNumberLabel(marks[baseIndex]!.label)) return base;
   let k = baseIndex - 1;
-  while (k >= 0 && isNumberLabel(labels[k] ?? '')) {
-    const gap = boxes[baseIndex]!.x - (boxes[k]!.x + boxes[k]!.w);
+  while (k >= 0 && isNumberLabel(marks[k]!.label)) {
+    const gap = marks[baseIndex]!.box.x - (marks[k]!.box.x + marks[k]!.box.w);
     if (gap > charHeight * NUMBER_GAP_RATIO) break;
     base.unshift(k);
     k--;
@@ -339,6 +384,9 @@ function findBarGroups(
     if (b.h > charHeight * BAR_THIN_RATIO) continue;
     if (b.w < charHeight * BAR_MIN_RATIO) continue;
     if (b.w < b.h * 2) continue;
+    // 真的像一根线才当横杠：手抖一笔的横线高度会超，
+    // 但它还是横线 —— 拟合一次就知道点几乎在一条直线上
+    if (!isHorizontalLine(strokes[i]!, charHeight)) continue;
     candidates.push(i);
   }
   if (candidates.length === 0) return [];
@@ -350,7 +398,8 @@ function findBarGroups(
     for (const g of groups) {
       const gb = unionBoxes(g.map((k) => boxes[k]!));
       const sameLine = Math.abs((bi.y + bi.h / 2) - (gb.y + gb.h / 2)) <= charHeight * BAR_MERGE_RATIO;
-      const gap = Math.max(bi.x, gb.x + gb.w) - Math.min(bi.x + bi.w, gb.x);
+      // 两段之间的空隙：重叠时是负的，量的是"隔开多远"
+      const gap = Math.max(bi.x, gb.x) - Math.min(bi.x + bi.w, gb.x + gb.w);
       if (sameLine && gap <= charHeight * BAR_GAP_RATIO) {
         g.push(i);
         merged = true;
