@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { toInternalSymbol } from '../src/symbols.js';
-import { interpreterTools, readAnswer, tokenize } from '../src/vlm/backend.js';
+import { interpreterTools, readAnswer, rowRaster, tokenize } from '../src/vlm/backend.js';
 
 const texts = (raw: string) => tokenize(raw).map((t) => t.text);
 
@@ -115,5 +115,51 @@ describe('模型挑解释器', () => {
     expect(tools.map((t) => t.function.name).sort()).toEqual(
       ['assignment', 'equation', 'evaluate', 'identity', 'inequality', 'solution-set'],
     );
+  });
+});
+
+describe('行图的坐标系', () => {
+  const stroke = (id: string, points: { x: number; y: number }[]) => ({
+    id,
+    source: 'pen' as const,
+    points: points.map((p, i) => ({ ...p, p: 0.5, t: i })),
+  });
+
+  it('默认与训练图一致：y 是翻转的', () => {
+    // 现在这份权重是在倒着的图上训的，两边必须一致。
+    // 要改成正的：重新渲染训练图 + 重新微调 + 把 LEGACY_FLIP_Y 改成 false，
+    // 三处一起改（见 vlm/backend.ts 的说明）。
+    const raster = rowRaster(
+      [stroke('a', [{ x: 0, y: 0 }, { x: 10, y: 0 }]), stroke('b', [{ x: 0, y: 100 }, { x: 10, y: 100 }])],
+      128,
+      1024,
+    );
+    expect(raster.toPixel(0, 100).y).toBeLessThan(raster.toPixel(0, 0).y);
+  });
+
+  it('不翻时纸面坐标就是图上坐标：y 向下', () => {
+    const raster = rowRaster(
+      [stroke('a', [{ x: 0, y: 0 }, { x: 10, y: 0 }]), stroke('b', [{ x: 0, y: 100 }, { x: 10, y: 100 }])],
+      128,
+      1024,
+      false,
+    );
+    const top = raster.toPixel(0, 0);
+    const bottom = raster.toPixel(0, 100);
+    expect(top.y).toBeLessThan(bottom.y);
+    // 上下颠倒的话这里就反了
+    expect(top.y).toBeGreaterThan(0);
+    expect(bottom.y).toBeLessThan(raster.height);
+  });
+
+  it('整行铺满高度，左右留白对称', () => {
+    const raster = rowRaster([stroke('a', [{ x: 0, y: 0 }, { x: 40, y: 100 }])], 128, 1024, false);
+    const top = raster.toPixel(0, 0);
+    const bottom = raster.toPixel(40, 100);
+    expect(top.y).toBeLessThan(bottom.y);
+    // 上边距与下边距一致（留白是 height 的 5%）
+    const pad = Math.max(1, Math.round(128 * 0.05));
+    expect(top.y).toBeCloseTo(pad, 5);
+    expect(raster.height - bottom.y).toBeCloseTo(pad, 5);
   });
 });

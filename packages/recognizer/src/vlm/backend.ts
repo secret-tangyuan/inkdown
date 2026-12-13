@@ -256,6 +256,67 @@ async function askEndpoint(
 }
 
 /**
+ * 训练图是倒的：这份权重是在上下颠倒的手写图上微调出来的。
+ *
+ * 语料是 InkML，本身是屏幕坐标（y 向下）；
+ * 训练用的渲染器 `tools/inkml_dataset.py` 又翻转了一次 y，
+ * 于是 `data/expr/` 里那 9500 张图全是倒的。
+ * 这里跟着翻一次，两边才对得上 —— 现在这份权重只认倒着的字。
+ *
+ * **要改的话得三处一起改**：重新渲染训练图（不翻）、
+ * 重新微调（要 GPU）、这里改成不翻。只改一处会让多模态彻底读不出字。
+ * 见计划文件里的「坐标系归一」一节。
+ */
+const LEGACY_FLIP_Y = true;
+
+export interface RowRaster {
+  /** 行图宽高（像素） */
+  width: number;
+  height: number;
+  /** 纸面坐标 → 行图的缩放倍数 */
+  scale: number;
+  /** 纸面坐标 → 行图像素 */
+  toPixel(x: number, y: number): { x: number; y: number };
+}
+
+/** 算一行笔迹的行图坐标系。 */
+export function rowRaster(
+  strokes: readonly Stroke[],
+  height: number,
+  maxWidth: number,
+  flipY: boolean = LEGACY_FLIP_Y,
+): RowRaster {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of strokes) {
+    for (const p of s.points) {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+    }
+  }
+  // 退化行（所有笔画在同一点，或只有一个点）没有有效包围盒，
+  // 直接按最小尺寸出图，否则缩放系数会趋于无穷大
+  const w = Math.max(maxX - minX, 1);
+  const h = Math.max(maxY - minY, 1);
+
+  const pad = Math.max(1, Math.round(height * 0.05));
+  const scale = (height - 2 * pad) / h;
+  const width = Math.max(16, Math.min(maxWidth, Math.round(w * scale) + 2 * pad));
+
+  return {
+    width,
+    height,
+    scale,
+    toPixel(x: number, y: number): { x: number; y: number } {
+      return {
+        x: pad + (x - minX) * ((width - 2 * pad) / w),
+        // 纸面坐标是屏幕坐标（y 向下）：不翻时纸面上越靠下，图里越靠下
+        y: flipY ? height - pad - (y - minY) * scale : pad + (y - minY) * scale,
+      };
+    },
+  };
+}
+
+/**
  * 把一行笔迹渲染成白底黑字的 PNG。
  *
  * 这里的画法必须与训练时完全一致（同样的留白、线宽、按包围盒归一化），
@@ -271,30 +332,17 @@ export function renderRow(
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
 
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const s of strokes) {
-    for (const p of s.points) {
-      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-    }
-  }
-  // 退化行（所有笔画在同一点，或只有一个点）没有有效包围盒，
-  // 直接按最小尺寸出图，否则缩放系数会趋于无穷大
-  const w = Math.max(maxX - minX, 1);
-  const h = Math.max(maxY - minY, 1);
-
-  const pad = Math.max(1, Math.round(height * 0.05));
-  const scale = (height - 2 * pad) / h;
+  const raster = rowRaster(strokes, height, maxWidth);
+  const scale = raster.scale;
   // 参考字高取笔画高度的上界，与画布渲染用同一套口径
   const reference = referenceHeight(strokes);
-  const width = Math.max(16, Math.min(maxWidth, Math.round(w * scale) + 2 * pad));
   // 行图是原笔迹的缩放版，笔宽要跟着缩放，否则粗细关系就丢了
   const fallbackWidth = strokeWidth ?? Math.max(1.6, height * 0.028);
 
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = raster.width;
+  canvas.height = raster.height;
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, raster.width, raster.height);
   ctx.strokeStyle = '#000000';
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -307,15 +355,12 @@ export function renderRow(
     ctx.lineWidth = lineWidth;
     ctx.beginPath();
     s.points.forEach((p, i) => {
-      const x = pad + (p.x - minX) * ((width - 2 * pad) / w);
-      const y = height - pad - (p.y - minY) * scale;
+      const { x, y } = raster.toPixel(p.x, p.y);
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
     if (s.points.length === 1) {
-      const p = s.points[0]!;
-      const x = pad + (p.x - minX) * ((width - 2 * pad) / w);
-      const y = height - pad - (p.y - minY) * scale;
+      const { x, y } = raster.toPixel(s.points[0]!.x, s.points[0]!.y);
       ctx.arc(x, y, lineWidth / 2, 0, Math.PI * 2);
       ctx.fillStyle = '#000000';
       ctx.fill();
