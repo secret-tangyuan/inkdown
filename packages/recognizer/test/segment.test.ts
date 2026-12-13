@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupStrokesByRows, groupStrokesByX } from '../src/index.js';
+import { analyzePage, groupStrokesByX } from '../src/index.js';
 import type { Stroke } from '@inkdown/ink';
 
 const stroke = (id: string, x0: number, y0: number, x1: number, y1: number): Stroke => ({
@@ -130,7 +130,7 @@ describe('按 x 投影切符号', () => {
 
 describe('按纵向位置分行', () => {
   it('上下分开的笔画是不同行', () => {
-    const rows = groupStrokesByRows([
+    const rows = analyzePage([
       stroke('a', 0, 0, 20, 40),
       stroke('b', 0, 200, 20, 240),
     ]);
@@ -138,51 +138,51 @@ describe('按纵向位置分行', () => {
   });
 
   it('同一行的笔画合并', () => {
-    const rows = groupStrokesByRows([
+    const rows = analyzePage([
       stroke('a', 0, 0, 20, 40),
       stroke('b', 80, 5, 100, 45),
     ]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveLength(2);
+    expect(rows[0]!.strokes).toHaveLength(2);
   });
 
   it('等号的两条横线与相邻数字在同一行', () => {
     // 真实算式里等号总与数字同写，字高由数字给出，
     // 等号的两横线虽然在垂直上分开，仍属同一行
-    const rows = groupStrokesByRows([
+    const rows = analyzePage([
       stroke('one', 0, 0, 8, 100),
       stroke('eqTop', 30, 40, 70, 40),
       stroke('eqBottom', 30, 56, 70, 56),
       stroke('two', 100, 0, 120, 100),
     ]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveLength(4);
+    expect(rows[0]!.strokes).toHaveLength(4);
   });
 
   it('减号与它左右的数字在同一行', () => {
     // 减号落在数字的字高中线处，垂直上有间隙但仍属同一行
-    const rows = groupStrokesByRows([
+    const rows = analyzePage([
       stroke('left', 0, 0, 10, 100),
       stroke('minus', 30, 45, 70, 47),
       stroke('right', 90, 0, 100, 100),
     ]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveLength(3);
+    expect(rows[0]!.strokes).toHaveLength(3);
   });
 
   it('空笔画列表返回空', () => {
-    expect(groupStrokesByRows([])).toEqual([]);
+    expect(analyzePage([])).toEqual([]);
   });
 
   it('单条笔画返回一行', () => {
-    const rows = groupStrokesByRows([stroke('a', 0, 0, 20, 40)]);
+    const rows = analyzePage([stroke('a', 0, 0, 20, 40)]);
     expect(rows).toHaveLength(1);
   });
 
   it('一根高个子笔画不会把整页的行合并放宽', () => {
     // 根号钩子这类笔画高是字高的两倍，拿它当基准会把行合并的门槛抬高一倍，
     // 上下两行数字之间的正常间隙也会被当成同一行
-    const rows = groupStrokesByRows([
+    const rows = analyzePage([
       stroke('a', 0, 0, 20, 60),
       stroke('b', 0, 85, 20, 145),
       stroke('tall', 500, 200, 520, 320),

@@ -4,7 +4,7 @@
  * 单独做一个页面是为了不在业务代码里留测试钩子，
  * 而且它只存在于开发服务器，生产构建不会包含。
  */
-import { groupStrokesByRows, groupStrokesByX, createRegistry } from '@inkdown/recognizer';
+import { analyzePage, groupStrokesByX, createRegistry } from '@inkdown/recognizer';
 import type { Stroke } from '@inkdown/ink';
 
 interface Sample {
@@ -105,7 +105,7 @@ window.runAudit = async (split: string, backendId = 'symbols-onnx') => {
     sim += 1 - levenshtein(norm(got), norm(truth)) / Math.max(norm(got).length, norm(truth).length, 1);
     if (lines.reduce((acc, l) => acc + l.tokens.length, 0) === s.groups.length) countOk++;
     // 切分质量单独看：几何切出的段是否与真值分组完全一致
-    const geoSegs = groupStrokesByRows(strokes).flatMap((row) => groupStrokesByX(row));
+    const geoSegs = analyzePage(strokes).flatMap((row) => groupStrokesByX(row.strokes));
     if (samePartition(geoSegs, s.spans)) partOk++;
     if (norm(got) !== norm(truth) && failures.length < 20) {
       failures.push({ truth, got });

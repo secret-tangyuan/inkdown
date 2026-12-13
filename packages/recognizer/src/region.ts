@@ -86,6 +86,24 @@ export function detectColumn(lines: readonly RecognizedLine[]): ColumnProblem | 
   return { op, top, bottom, result };
 }
 
+/**
+ * 给竖式的几行挂上竖式信息。
+ *
+ * 竖式是跨行的构造：几行右对齐的数才是一道题。
+ * 逐行读的时候看不出来 —— 得等所有行都读完了，
+ * 才知道哪几行凑成一道竖式。所以这一步放在读完所有行之后。
+ */
+export function attachColumns(lines: readonly RecognizedLine[]): void {
+  for (const problem of partitionProblems(lines)) {
+    const column = detectColumn(problem.lines);
+    if (!column) continue;
+    const last = problem.lines[problem.lines.length - 1];
+    for (const line of problem.lines) {
+      line.column = { ...column, last: line === last };
+    }
+  }
+}
+
 /** 竖式算出来的东西。 */
 export interface ColumnProblem {
   op: '+' | '-';

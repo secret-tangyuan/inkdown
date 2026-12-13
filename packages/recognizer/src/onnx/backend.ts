@@ -3,11 +3,12 @@ import { columnCompute, lex, parse, scanSymbols, type LayoutNode } from '@inkdow
 import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
-import { groupStrokesByRows, groupStrokesByX } from '../segment.js';
+import { groupStrokesByX } from '../segment.js';
+import { analyzePage, type Row } from '../page.js';
 import { rowMetrics, type RowMetrics } from '../metrics.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
 import { detectColumnLayout, type ColumnLayout } from '../column.js';
-import { detectColumn, partitionProblems } from '../region.js';
+import { attachColumns } from '../region.js';
 import { refineSegments, type Segment, type SymbolClassifier, type SyntaxInfo } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
 import { toInternalSymbol } from '../symbols.js';
@@ -80,38 +81,36 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
     return { ...guess, label: toInternalSymbol(guess.label) };
   };
 
+  const readRow = async (row: Row): Promise<RecognizedLine> => {
+    const metrics = rowMetrics(row.strokes);
+
+    // 先认形状，再认符号：
+    // 分式的分子分母上下叠着，x 投影切不开，
+    // 等切完再认形状就晚了 —— 它们已经被并成一块墨迹。
+    const built = await buildLayout(row.strokes, metrics, classify, options.refineSegmentation === false);
+
+    return {
+      id: row.id,
+      tokens: built.tokens,
+      bbox: row.box,
+      layout: built.node,
+      ...(built.column ? { column: built.column } : {}),
+    };
+  };
+
   return {
+    read: readRow,
     async recognize(strokes: readonly Stroke[]): Promise<{ lines: RecognizedLine[] }> {
       const lines: RecognizedLine[] = [];
-      const rows = groupStrokesByRows(strokes);
 
-      for (const rowStrokes of rows) {
-        if (rowStrokes.length === 0) continue;
-        const metrics = rowMetrics(rowStrokes);
-
-        // 先认形状，再认符号：
-        // 分式的分子分母上下叠着，x 投影切不开，
-        // 等切完再认形状就晚了 —— 它们已经被并成一块墨迹。
-        const built = await buildLayout(rowStrokes, metrics, classify, options.refineSegmentation === false);
-
-        if (built.tokens.length === 0) continue;
-        lines.push({
-          id: `row-${lines.length}`,
-          tokens: built.tokens,
-          bbox: bboxOf(rowStrokes.map((s) => s.points)),
-          layout: built.node,
-          ...(built.column ? { column: built.column } : {}),
-        });
+      for (const row of analyzePage(strokes)) {
+        if (row.strokes.length === 0) continue;
+        const line = await readRow(row);
+        if (line.tokens.length === 0) continue;
+        lines.push(line);
       }
       // 竖式是跨行的构造：几行右对齐的数才是一道题
-      for (const problem of partitionProblems(lines)) {
-        const column = detectColumn(problem.lines);
-        if (!column) continue;
-        const last = problem.lines[problem.lines.length - 1];
-        for (const line of problem.lines) {
-          line.column = { ...column, last: line === last };
-        }
-      }
+      attachColumns(lines);
 
       return { lines };
     },

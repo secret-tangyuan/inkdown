@@ -1,4 +1,6 @@
 export * from './types.js';
+export * from './page.js';
+export * from './reading.js';
 export * from './segment.js';
 export * from './symbols.js';
 export * from './backends/index.js';

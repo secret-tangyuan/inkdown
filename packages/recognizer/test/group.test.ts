@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { groupStrokesByRows, groupStrokesByX } from '../src/segment.js';
+import { groupStrokesByX } from '../src/segment.js';
+import { analyzePage } from '../src/page.js';
 import type { Stroke } from '@inkdown/ink';
 
 const stroke = (id: string, x0: number, y0: number, x1: number, y1: number): Stroke => ({
@@ -51,13 +52,13 @@ describe('按 x 投影切符号', () => {
 
 describe('按纵向位置分组笔画', () => {
   it('上下分开的笔画分成不同行', () => {
-    const rows = groupStrokesByRows([stroke('a', 10, 10, 40, 40), stroke('b', 10, 200, 40, 230)]);
+    const rows = analyzePage([stroke('a', 10, 10, 40, 40), stroke('b', 10, 200, 40, 230)]);
     expect(rows).toHaveLength(2);
   });
 
   it('同一行的笔画归到一行', () => {
-    const rows = groupStrokesByRows([stroke('a', 10, 10, 40, 40), stroke('b', 80, 12, 120, 42)]);
+    const rows = analyzePage([stroke('a', 10, 10, 40, 40), stroke('b', 80, 12, 120, 42)]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveLength(2);
+    expect(rows[0]!.strokes).toHaveLength(2);
   });
 });

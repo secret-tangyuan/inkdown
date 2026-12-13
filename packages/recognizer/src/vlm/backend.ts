@@ -1,5 +1,5 @@
 import { referenceHeight, type Stroke } from '@inkdown/ink';
-import { groupStrokesByRows } from '../segment.js';
+import { analyzePage, type Row } from '../page.js';
 import { LATEX_SYMBOLS } from '../symbols.js';
 import { interpreters, type InterpreterId } from '@inkdown/core';
 import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
@@ -175,24 +175,29 @@ export async function createVlmRecognizer(options: VlmBackendOptions): Promise<R
   const maxWidth = options.maxRenderWidth ?? 1024;
   const tools = useTools ? interpreterTools() : undefined;
 
+  const readRow = async (row: Row): Promise<RecognizedLine> => {
+    const image = renderRow(row.strokes, height, maxWidth, options.strokeWidth);
+    const answer = await askModel(options, prompt, image, tools);
+    const tokens = tokenize(answer.latex ?? answer.content);
+    return {
+      id: row.id,
+      tokens,
+      bbox: row.box,
+      // 模型挑的解释器：挑错也没关系，core 会按自己的顺序兜底
+      ...(answer.kind ? { kind: answer.kind } : {}),
+    };
+  };
+
   return {
+    read: readRow,
     async recognize(strokes: readonly Stroke[]): Promise<{ lines: RecognizedLine[] }> {
-      const rows = groupStrokesByRows(strokes);
       const lines: RecognizedLine[] = [];
 
-      for (const rowStrokes of rows) {
-        if (rowStrokes.length === 0) continue;
-        const image = renderRow(rowStrokes, height, maxWidth, options.strokeWidth);
-        const answer = await askModel(options, prompt, image, tools);
-        const tokens = tokenize(answer.latex ?? answer.content);
-        if (tokens.length === 0) continue;
-        lines.push({
-          id: `row-${lines.length}`,
-          tokens,
-          bbox: bboxOf(rowStrokes),
-          // 模型挑的解释器：挑错也没关系，core 会按自己的顺序兜底
-          ...(answer.kind ? { kind: answer.kind } : {}),
-        });
+      for (const row of analyzePage(strokes)) {
+        if (row.strokes.length === 0) continue;
+        const line = await readRow(row);
+        if (line.tokens.length === 0) continue;
+        lines.push(line);
       }
       return { lines };
     },
@@ -425,15 +430,4 @@ function toSymbol(part: string): string {
   if ('+-×/=()'.includes(part) && part.length === 1) return part;
   if (/^[a-zA-Z]$/.test(part)) return part;
   return '';
-}
-
-function bboxOf(strokes: readonly Stroke[]): { x: number; y: number; w: number; h: number } {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const s of strokes) {
-    for (const p of s.points) {
-      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-    }
-  }
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }

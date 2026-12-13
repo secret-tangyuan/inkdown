@@ -1,6 +1,7 @@
 import type { Stroke } from '@inkdown/ink';
 import type { Box } from '@inkdown/ink';
 import type { InterpreterId, LayoutNode } from '@inkdown/core';
+import type { Row } from './page.js';
 
 export interface RecognizedToken {
   text: string;
@@ -16,6 +17,12 @@ export interface RecognizedToken {
 }
 
 export interface RecognizedLine {
+  /**
+   * 这一行的标识。
+   *
+   * 行的签名就是这一行笔画的 id 串（`page.ts` 的 `signatureOf`）——
+   * 界面按它把识别结果对回纸面上的那一行，不用再靠包围盒重叠去猜。
+   */
   id: string;
   tokens: RecognizedToken[];
   bbox: Box;
@@ -40,6 +47,13 @@ export interface RecognizedLine {
    * 数值一律由 core 算。挑错或没挑时，core 按自己的顺序来。
    */
   kind?: InterpreterId;
+  /**
+   * 这一行上的说明。
+   *
+   * 按行复核时，复核没跑成只影响这一行 —— 说明也只挂在这一行上，
+   * 不再是整页一句"复核未生效"。
+   */
+  note?: string;
 }
 
 /** 竖式：几行右对齐的数。 */
@@ -68,5 +82,14 @@ export interface RecognitionResult {
 }
 
 export interface Recognizer {
+  /**
+   * 读一整页：先分行，再逐行读。
+   *
+   * 这是薄封装 —— 真正干活的是 `read`。
+   * 级联按行复核时走的是 `read`：只有没被接受的行才送备用后端，
+   * 别的行根本不碰慢的那条路。
+   */
   recognize(strokes: readonly Stroke[]): Promise<RecognitionResult>;
+  /** 读一行。 */
+  read(row: Row): Promise<RecognizedLine>;
 }

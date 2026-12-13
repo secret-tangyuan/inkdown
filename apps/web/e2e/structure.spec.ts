@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitRecognized, withoutGuide, withoutVlm } from './support';
+import { useTool, waitRecognized, withoutGuide, withoutVlm } from './support';
 
 test.beforeEach(async ({ page }) => {
   await withoutVlm(page);
@@ -14,6 +14,12 @@ async function write(page: Page, strokes: [number, number][][]): Promise<void> {
     for (const [x, y] of points.slice(1)) await page.mouse.move(x, y, { steps: 4 });
     await page.mouse.up();
   }
+}
+
+/** 用点选工具点一下纸面上的某个位置。 */
+async function tapWithSelect(page: Page, x: number, y: number): Promise<void> {
+  await page.mouse.click(x, y);
+  await expect(page.locator('#edit-pop')).toBeVisible();
 }
 
 /** 数字 3：两段弧。 */
@@ -56,4 +62,27 @@ test('根号：钩加顶盖，被开方式在底下', async ({ page }) => {
   await page.click('#btn-settings');
   const detail = page.locator('#settings-panel .detail-body');
   await expect(detail).toContainText('= 2');
+});
+
+test('分式里的符号也改得动：改分子，答案跟着变', async ({ page }) => {
+  await page.goto('/');
+  //   3
+  // ───
+  //   4
+  await write(page, [
+    ...three(150, 120),
+    [[140, 166], [190, 166]],
+    ...four(150, 172),
+  ]);
+  await waitRecognized(page);
+
+  // 点分子上的那个 3，把它改成 1
+  await useTool(page, 'select');
+  await tapWithSelect(page, 162, 135);
+  await page.click('#edit-pop .edit-key[data-symbol="1"]');
+  await expect(page.locator('#edit-pop')).toBeHidden();
+
+  await page.click('#btn-settings');
+  const detail = page.locator('#settings-panel .detail-body');
+  await expect(detail).toContainText('1/4 = 0.25');
 });

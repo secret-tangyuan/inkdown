@@ -26,8 +26,8 @@ import {
   readBinding,
   type LayoutNode,
 } from '@inkdown/core';
-import { clusterStrokesByRows, createRegistry } from '@inkdown/recognizer';
-import type { RecognizedLine, Recognizer } from '@inkdown/recognizer';
+import { analyzePage, applyEdits, createRegistry, insertAt, removeAt, replaceAt, slotsOf, textsOf } from '@inkdown/recognizer';
+import type { RecognizedLine, Recognizer, TokenEdits } from '@inkdown/recognizer';
 import {
   BLOCKS,
   BLOCK_LABELS,
@@ -72,7 +72,6 @@ import {
   updateCheck,
   updateInstall,
 } from './host';
-import { applyEdits, insertAt, removeAt, replaceAt, slotsOf, textsOf, type TokenEdits } from './edit';
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
 import { describePhase as describeInferencePhase } from './inference-state';
@@ -391,33 +390,19 @@ export function mount(root: HTMLElement): void {
   // ---------- 行划分 ----------
 
   function computeRows(): RowView[] {
-    const boxes = clusterStrokesByRows(strokes);
-    if (boxes.length === 0) {
+    // 分行用识别层那一份（`analyzePage`）：界面与后端看到的是同一批行，
+    // 结果按行签名对回纸面，不再靠包围盒重叠去猜是哪一行。
+    const rows = analyzePage(strokes);
+    if (rows.length === 0) {
       return [{ bbox: strokesBox(), strokes: strokes.slice(), signature: signatureOf(strokes), outcome: outcomeCache.get(signatureOf(strokes)) }];
     }
-    const rows: RowView[] = boxes.map((bbox) => ({ bbox, strokes: [], signature: '', outcome: undefined }));
-    for (const s of strokes) {
-      const b = strokeBounds(s);
-      // 归属按中心点的纵向位置算：完全水平或垂直的笔画面积为零，
-      // 用面积重叠判定会让它们整条消失
-      const centreY = b.y + b.h / 2;
-      let best = -1;
-      let bestDist = Infinity;
-      rows.forEach((row, i) => {
-        const top = row.bbox.y;
-        const bottom = row.bbox.y + row.bbox.h;
-        const dist = centreY < top ? top - centreY : centreY > bottom ? centreY - bottom : 0;
-        if (dist < bestDist) { bestDist = dist; best = i; }
-      });
-      if (best >= 0) rows[best]!.strokes.push(s);
-    }
-    for (const row of rows) {
-      row.signature = signatureOf(row.strokes);
-      const cached = outcomeCache.get(row.signature);
-      if (cached && active && overlap(strokeBounds(active), row.bbox) > 0.05) continue;
-      row.outcome = cached;
-    }
-    return rows;
+    return rows.map((row) => {
+      const view: RowView = { bbox: row.box, strokes: row.strokes, signature: row.id, outcome: undefined };
+      const cached = outcomeCache.get(row.id);
+      if (cached && active && overlap(strokeBounds(active), row.box) > 0.05) return view;
+      view.outcome = cached;
+      return view;
+    });
   }
 
   function signatureOf(list: readonly Stroke[]): string {
@@ -1070,6 +1055,9 @@ export function mount(root: HTMLElement): void {
 
   /** 找一行对应的识别结果。 */
   function findLine(row: RowView): RecognizedLine | undefined {
+    // 行签名就是识别结果的 id —— 对不上再退回按包围盒重叠找
+    const byId = lastResult?.lines.find((l) => l.id === row.signature);
+    if (byId) return byId;
     return lastResult?.lines.find((l) => overlap(l.bbox, row.bbox) > 0.25);
   }
 
@@ -1282,9 +1270,18 @@ export function mount(root: HTMLElement): void {
     showAnswer: boolean,
   ): LineOutcome {
     const edits = tokenEdits.get(signature);
-    const applied = applyEdits(source.tokens, edits);
+    // 修改同时套到记号流与结构树上：
+    // 有结构的行（分式、根号、上下标）走的是结构树，
+    // 只换记号流的话用户点一下改个符号，纸面上纹丝不动。
+    const applied = applyEdits(source.layout, source.tokens, edits);
     if (edits && !applied.edited) tokenEdits.delete(signature);
-    const outcome = evaluateLine({ ...source, tokens: applied.tokens }, source, applied.edited, vars, showAnswer);
+    const outcome = evaluateLine(
+      { ...source, tokens: applied.tokens, layout: applied.layout },
+      source,
+      applied.edited,
+      vars,
+      showAnswer,
+    );
     measureOutcome(outcome, row);
     return outcome;
   }

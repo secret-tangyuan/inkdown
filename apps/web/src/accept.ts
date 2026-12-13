@@ -10,15 +10,23 @@ export function isParsable(texts: readonly string[]): boolean {
 }
 
 /**
- * 判断首选后端的结果是否可用。
+ * 判断首选后端这一行的结果是否可用。
  *
  * 条件是整行都能解析成算式。
  * 端侧符号模型在潦草手写上会把几个符号切成一坨，
  * 这时解析会失败，交给多模态模型复核。
+ *
+ * **按行判**：一页十行里只有一行切错了，就只有那一行去复核。
  */
+export function isAcceptableLine(line: RecognizedLine): boolean {
+  if (line.tokens.length === 0) return false;
+  return isParsable(line.tokens.map((t) => t.text));
+}
+
+/** 整页都可用的判据（级联之外的地方用）。 */
 export function isAcceptableResult(lines: readonly RecognizedLine[]): boolean {
   if (lines.length === 0) return false;
-  return lines.every((line) => isParsable(line.tokens.map((t) => t.text)));
+  return lines.every((line) => isAcceptableLine(line));
 }
 
 export interface BackendChoice {
@@ -48,7 +56,7 @@ export async function buildRecognizer(
   const cascade = createCascadeRecognizer({
     primary,
     fallback,
-    isAcceptable: isAcceptableResult,
+    isAcceptable: isAcceptableLine,
   });
   return { recognizer: cascade, note: `${preferred.label} / ${verify.label}` };
 }

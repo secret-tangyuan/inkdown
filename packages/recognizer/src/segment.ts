@@ -1,15 +1,11 @@
 import { pointsBox, type Box, type Point, type Stroke } from '@inkdown/ink';
+import { toStandardScale } from './page.js';
 
 /**
  * 符号切分与分行。
  *
- * 分行按"垂直间隙是否接近一个整字高"判断：
- * 等号的上横线与下横线上下分开，但间隙远小于字高，属于同一行；
- * 减号落在数字的字高中线处，与数字有几十像素间隙，同样属于同一行；
- * 真正的换行，垂直间隙接近一个整字高。
- *
- * 字高只能取有高度的笔画：等号的两条横线高度都是零，
- * 把它们算进字高会得到零，任何间隙都会把行拆开。
+ * 分行不在这里了 —— 它搬到 `page.ts` 的 `analyzePage`，
+ * 全项目只有那一处分行，界面与识别后端用的是同一批行。
  *
  * 切符号分三步：
  *   1. 按"折线真实相交"聚成连通块；
@@ -24,34 +20,6 @@ const SEPARATOR_MIN_RATIO = 0.4;
 const SEPARATOR_THIN_RATIO = 0.15;
 /** 分隔线与上下内容的最小重叠（相对分隔线长度）。 */
 const SEPARATOR_OVERLAP_RATIO = 0.3;
-
-/** 标准字高：几何判据都在这个尺度上算。 */
-const STANDARD_CHAR_HEIGHT = 100;
-
-/**
- * 把笔画缩放到标准字高。
- *
- * 几何判据里的阈值带着像素单位：切分间隙至少四个像素、
- * 两笔相交的容差两个像素。而墨迹落在纸上多大是没有规律的 ——
- * 一行只有七个单位宽的时候，"间隙至少四个像素"会把整行粘成一个符号，
- * 相交容差会把所有笔画都算成相交的（实测评测语料里四分之一的样本如此）。
- *
- * 所以先归一化再判，判完再把坐标还回去。
- */
-function toStandardScale(strokes: readonly Stroke[]): Stroke[] {
-  const heights = strokes
-    .map((s) => pointsBox(s.points).h)
-    .filter((h) => h > 0)
-    .sort((a, b) => a - b);
-  const median = heights[Math.floor(heights.length / 2)] ?? 0;
-  if (median <= 0) return strokes.slice();
-  const scale = STANDARD_CHAR_HEIGHT / median;
-  if (scale > 0.99 && scale < 1.01) return strokes.slice();
-  return strokes.map((s) => ({
-    ...s,
-    points: s.points.map((p) => ({ ...p, x: p.x * scale, y: p.y * scale })),
-  }));
-}
 
 /** 一个连通块切出来的组：主体笔画、附属笔画与它的几何信息。 */
 interface ClusterGroup {
@@ -280,99 +248,7 @@ export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): 
   return groupStrokesByX(strokes, gapRatio).map((g) => pointsBox(g.flatMap((s) => s.points)));
 }
 
-/**
- * 按纵向位置把笔画聚成行。
- *
- * 间隙小于一个字高的一半即视为同一行。
- */
-export function clusterStrokesByRows(strokes: readonly Stroke[], toleranceRatio = 0.35): Box[] {
-  if (strokes.length === 0) return [];
-  const work = toStandardScale(strokes);
-  const boxes = work.map((s) => pointsBox(s.points));
-  const tolerance = Math.max(6, charHeightOf(boxes) * toleranceRatio);
-
-  const bands = clusterByVerticalGap(boxes, tolerance);
-
-  // 行框给的是原纸面上的坐标 —— 调用方拿它跟原始笔迹对位置
-  const original = strokes.map((s) => pointsBox(s.points));
-  const rows: Box[] = bands.map((band) => {
-    const left = Math.min(...band.map((i) => original[i]!.x));
-    const right = Math.max(...band.map((i) => original[i]!.x + original[i]!.w));
-    const top = Math.min(...band.map((i) => original[i]!.y));
-    const bottom = Math.max(...band.map((i) => original[i]!.y + original[i]!.h));
-    return { x: left, y: top, w: right - left, h: bottom - top };
-  });
-  rows.sort((a, b) => a.y - b.y);
-  return rows;
-}
-
-/**
- * 字高：取有高度的笔画里最高的一个。
- *
- * 等号的两条横线高度为零，不能参与字高估计，
- * 否则算出来的字高是零，任何间隙都会把行拆开。
- */
-function charHeightOf(boxes: readonly Box[]): number {
-  const heights = boxes.map((b) => b.h).filter((h) => h > 0).sort((a, b) => a - b);
-  return heights.length ? heights[heights.length >> 1]! : 0;
-}
-
-/** 把垂直方向相接的笔画并成一条带。 */
-function clusterByVerticalGap(boxes: readonly Box[], tolerance: number): number[][] {
-  const n = boxes.length;
-  const parent: number[] = Array.from({ length: n }, (_, i) => i);
-
-  const find = (start: number): number => {
-    let root = start;
-    while (parent[root] !== root) root = parent[root]!;
-    let cur = start;
-    while (parent[cur] !== root) {
-      const next = parent[cur]!;
-      parent[cur] = root;
-      cur = next;
-    }
-    return root;
-  };
-
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const a = boxes[i]!;
-      const b = boxes[j]!;
-      const gap = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
-      if (gap > tolerance) continue;
-      const ra = find(i);
-      const rb = find(j);
-      if (ra !== rb) parent[rb] = ra;
-    }
-  }
-
-  const buckets = new Map<number, number[]>();
-  for (let i = 0; i < n; i++) {
-    const root = find(i);
-    const list = buckets.get(root) ?? [];
-    list.push(i);
-    buckets.set(root, list);
-  }
-  return [...buckets.values()];
-}
-
-/** 把笔画分配到行，返回每行的笔画。 */
-export function groupStrokesByRows(strokes: readonly Stroke[], toleranceRatio = 0.35): Stroke[][] {
-  if (strokes.length === 0) return [];
-  // 分行的间隙阈值按标准字高算，坐标最后还回去
-  const work = toStandardScale(strokes);
-  const boxes = work.map((s) => pointsBox(s.points));
-  const tolerance = Math.max(6, charHeightOf(boxes) * toleranceRatio);
-
-  const bands = clusterByVerticalGap(boxes, tolerance);
-
-  // 行之间按纵向位置排序，保证输出顺序与书写顺序一致
-  const order = bands
-    .map((band, i) => ({ i, top: Math.min(...band.map((k) => boxes[k]!.y)) }))
-    .sort((a, b) => a.top - b.top);
-  return order.map((o) => bands[o.i]!.map((k) => strokes[k]!));
-}
-
+/** 一组数的中位数。 */
 export function median(values: readonly number[]): number {
   if (values.length === 0) return 0;
   const sorted = values.slice().sort((a, b) => a - b);
