@@ -11,6 +11,13 @@ export interface LexemeGroup {
   lexemes: Lexeme[];
   text: string;
   confidence: number;
+  /**
+   * 这一组第一个来源词素的下标。
+   *
+   * 解析报错的 span 指回来源词素，界面才能指出**哪一个**符号看不懂，
+   * 而不是整行作废。
+   */
+  start: number;
 }
 
 const OPERATORS = '+-×*/^';
@@ -68,6 +75,7 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
       const consumed: Lexeme[] = [];
       let num = '';
       let dots = 0;
+      let start = -1;
 
       while (i < lexemes.length) {
         const lexeme = lexemes[i]!;
@@ -81,6 +89,7 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
           break;
         }
         if (!took) break;
+        if (start < 0) start = i;
         consumed.push(lexeme);
         i++;
       }
@@ -96,6 +105,7 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
         lexemes: consumed,
         text: num,
         confidence: Math.min(...consumed.map((l) => l.confidence)),
+        start: start < 0 ? i : start,
       });
       continue;
     }
@@ -105,6 +115,7 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
     if (/^[a-zA-Z]$/.test(text)) {
       const consumed: Lexeme[] = [];
       let name = '';
+      const start = i;
       while (i < lexemes.length) {
         const t = normalizeLexeme(lexemes[i]!.text);
         if (!/^[a-zA-Z]$/.test(t)) break;
@@ -116,11 +127,12 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
         lexemes: consumed,
         text: name,
         confidence: Math.min(...consumed.map((l) => l.confidence)),
+        start,
       });
       continue;
     }
 
-    out.push({ lexemes: [raw], text, confidence: raw.confidence });
+    out.push({ lexemes: [raw], text, confidence: raw.confidence, start: i });
     i++;
   }
   return ok(out);

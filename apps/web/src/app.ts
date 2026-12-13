@@ -173,6 +173,13 @@ interface LineOutcome {
   result: string;
   unknown: boolean;
   error?: string;
+  /**
+   * 出错的那个符号在 token 序列里的下标。
+   *
+   * 解析不出来时整行不该作废：只有这一个符号看不懂，
+   * 其余照常显示，把这一个标出来就够了。
+   */
+  errorAt?: number;
   /** 拿不到置信度时是空的 */
   minConfidence?: number;
   /** 用户手动改过这一行 */
@@ -553,15 +560,33 @@ export function mount(root: HTMLElement): void {
   }
 
   /** 把字形的墨迹框画进目标框：平移到目标框左上角，再横纵缩放。 */
-  function drawInk(text: string, m: InkMetrics, box: Box, sx: number, sy: number): void {
+  function drawInk(text: string, m: InkMetrics, box: Box, sx: number, sy: number, color = PRINT_COLOR): void {
     ctx.save();
     ctx.translate(box.x, box.y);
     ctx.scale(sx, sy);
     ctx.font = typesetFont(REF_SIZE);
-    ctx.fillStyle = PRINT_COLOR;
+    ctx.fillStyle = color;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.fillText(text, m.left, m.ascent);
+    ctx.restore();
+  }
+
+  /**
+   * 出错的那个符号下面画一道红线。
+   *
+   * 整行作废没有意义 —— 只有一个符号看不懂，把它标出来就够了。
+   */
+  function drawBadMark(rect: Box): void {
+    const y = rect.y + rect.h + Math.max(2, rect.h * 0.08);
+    ctx.save();
+    ctx.strokeStyle = DANGER_COLOR;
+    ctx.lineWidth = Math.max(1.5, rect.h * 0.06);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(rect.x, y);
+    ctx.lineTo(rect.x + rect.w, y);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -727,7 +752,10 @@ export function mount(root: HTMLElement): void {
           w: width,
           h: height,
         };
-        drawInk(text, m, rect, sx, sy);
+        // 看不懂的那一个符号标红：其余照常显示，整行不作废
+        const bad = o.errorAt === i;
+        drawInk(text, m, rect, sx, sy, bad ? DANGER_COLOR : PRINT_COLOR);
+        if (bad) drawBadMark(rect);
         right = Math.max(right, rect.x + rect.w);
         placements.push({ signature: row.signature, index: i, rect, text });
       });
@@ -790,8 +818,15 @@ export function mount(root: HTMLElement): void {
     o.line.tokens.forEach((token, i) => {
       const text = displayText(tokenText(token, o));
       if (!text) return;
-      const width = drawTypeset(ctx, text, x, y, size, { color: PRINT_COLOR, baseline: 'top' });
-      placements.push({ signature: row.signature, index: i, rect: { x, y, w: Math.max(1, width), h: size }, text });
+      // 看不懂的那一个符号标红：其余照常显示，整行不作废
+      const bad = o.errorAt === i;
+      const width = drawTypeset(ctx, text, x, y, size, {
+        color: bad ? DANGER_COLOR : PRINT_COLOR,
+        baseline: 'top',
+      });
+      const rect: Box = { x, y, w: Math.max(1, width), h: size };
+      placements.push({ signature: row.signature, index: i, rect, text });
+      if (bad) drawBadMark(rect);
       x += width;
       const next = o.line.tokens[i + 1];
       if (next && !(isNumberPart(token.text) && isNumberPart(next.text))) x += space;
@@ -1234,7 +1269,18 @@ export function mount(root: HTMLElement): void {
 
     const parsed = structured ? parseLayout(line.layout!) : parse(lexemes);
     if (!parsed.ok) {
-      return { ...base, result: '', unknown: false, error: parsed.error.message };
+      // 出错的位置指回来源词素：只有这一个符号看不懂，整行别作废
+      const span = parsed.error.span;
+      const at = span
+        ? Math.min(Math.max(span[0], 0), Math.max(0, line.tokens.length - 1))
+        : undefined;
+      return {
+        ...base,
+        result: '',
+        unknown: false,
+        error: parsed.error.message,
+        ...(at !== undefined && line.tokens.length ? { errorAt: at } : {}),
+      };
     }
     // 怎么读这一行，由 core 的解释器说了算：
     // 是算式、是赋值、是方程还是不等式，规则都在 core 里一处。
@@ -1329,9 +1375,12 @@ export function mount(root: HTMLElement): void {
 
       const title = document.createElement('div');
       title.className = 'detail-title';
+      // 看不懂的是哪一个符号：说清楚位置，其余照常显示
+      const bad = o.errorAt !== undefined ? o.line.tokens[o.errorAt] : undefined;
+      const where = bad ? `（第 ${o.errorAt! + 1} 个符号「${displayText(bad.text)}」）` : '';
       // 题里的其他行不出答案：只写式子，不写 "= "
       title.textContent = o.error
-        ? `无法求值：${o.error}`
+        ? `无法求值：${o.error}${where}`
         : o.noAnswer
           ? o.expression
           : `${o.expression} = ${o.unknown ? '?' : o.result}`;
@@ -1346,15 +1395,17 @@ export function mount(root: HTMLElement): void {
 
       const tokens = document.createElement('div');
       tokens.className = 'detail-tokens';
-      for (const t of o.line.tokens) {
+      o.line.tokens.forEach((t, i) => {
         const chip = document.createElement('span');
         const low = t.confidence !== undefined && t.confidence < LOW_CONFIDENCE;
-        chip.className = low ? 'detail-token low' : 'detail-token';
+        // 看不懂的那一个符号单独标出来：其余照常，整行不作废
+        const bad = o.errorAt === i;
+        chip.className = bad ? 'detail-token bad' : low ? 'detail-token low' : 'detail-token';
         chip.textContent = t.confidence === undefined
           ? displayText(t.text)
           : `${displayText(t.text)} ${Math.round(t.confidence * 100)}%`;
         tokens.append(chip);
-      }
+      });
       item.appendChild(tokens);
 
       const timing = document.createElement('div');

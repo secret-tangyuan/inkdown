@@ -115,6 +115,17 @@ class Parser {
     return this.items[this.pos];
   }
 
+  /**
+   * 缺内容时的位置：指着上一个符号。
+   *
+   * "1+1=" 少的是右边那个数，指着等号才说得清；
+   * 没有上一个符号时就没有位置可指。
+   */
+  private missingSpan(): [number, number] | undefined {
+    if (this.pos <= 0) return undefined;
+    return [this.pos - 1, this.pos];
+  }
+
   private expression(): Result<Expr> {
     const first = this.term();
     if (!first.ok) return first;
@@ -170,7 +181,7 @@ class Parser {
 
   private unary(): Result<Expr> {
     const g = this.peek();
-    if (!g) return err({ code: 'empty', message: '算式不完整' });
+    if (!g) return err({ code: 'empty', message: '算式不完整', span: this.missingSpan() });
     const t = textOf(g);
     if (t === '-' || t === '+') {
       this.pos++;
@@ -195,7 +206,7 @@ class Parser {
 
   private primary(): Result<Expr> {
     const g = this.peek();
-    if (!g) return err({ code: 'empty', message: '算式不完整' });
+    if (!g) return err({ code: 'empty', message: '算式不完整', span: this.missingSpan() });
 
     // 结构树里的嵌套构造：形状已经认出来了，直接收下
     if (g.kind === 'expr') {
@@ -287,7 +298,22 @@ export function parseGroups(groups: readonly LexemeGroup[]): Result<Expr> {
     text: g.text,
     confidence: g.confidence,
   }));
-  return new Parser(items).parse();
+  const out = new Parser(items).parse();
+  if (out.ok) return out;
+  return err({ ...out.error, span: sourceSpan(groups, out.error.span) });
+}
+
+/**
+ * 把错误的位置从"第几个词素组"换算成"第几个来源词素"。
+ *
+ * 解析器看到的是归一化后的组（"12" 是一组），界面看到的是一个个符号 ——
+ * 换算不过去，界面就指不出是哪一个符号看不懂，只能整行作废。
+ */
+function sourceSpan(groups: readonly LexemeGroup[], span?: [number, number]): [number, number] | undefined {
+  if (!span) return undefined;
+  const group = groups[Math.min(Math.max(span[0], 0), groups.length - 1)];
+  if (!group) return span;
+  return [group.start, group.start + group.lexemes.length];
 }
 
 /**

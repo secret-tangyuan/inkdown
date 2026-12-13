@@ -889,6 +889,13 @@ body {
 
 .detail-token.low { background: rgba(194, 116, 10, 0.14); color: var(--warn); }
 
+/* 看不懂的那一个符号：其余照常，只有它标出来 */
+.detail-token.bad {
+  background: rgba(192, 57, 43, 0.14);
+  color: var(--danger, #c0392b);
+  box-shadow: inset 0 -2px 0 rgba(192, 57, 43, 0.55);
+}
+
 .detail-conf {
   margin-top: 5px;
   height: 3px;
