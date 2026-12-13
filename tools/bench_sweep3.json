@@ -1,0 +1,1 @@
+[ { "name": "atoms4", "env": { "BENCH_MAXATOMS": "4" } }, { "name": "atoms6", "env": { "BENCH_MAXATOMS": "6" } }, { "name": "atoms8", "env": { "BENCH_MAXATOMS": "8" } }, { "name": "beam16", "env": { "BENCH_BEAM": "16" } } ]
