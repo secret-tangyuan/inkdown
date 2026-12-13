@@ -1676,37 +1676,23 @@ export function mount(root: HTMLElement): void {
   }
 
   function penRatioField(): HTMLElement {
-    const field = document.createElement('div');
-    field.className = 'field';
-
-    const head = document.createElement('div');
-    head.className = 'field-head';
-    const label = document.createElement('span');
-    label.className = 'field-label';
-    label.textContent = '粗细';
-    const value = document.createElement('span');
-    value.className = 'field-value';
-    value.textContent = penRatioLabel(settings.penRatio);
-    head.append(label, value);
-
-    const slider = document.createElement('input');
-    slider.type = 'range';
-    slider.className = 'slider';
-    slider.min = String(PEN_RATIO_MIN);
-    slider.max = String(PEN_RATIO_MAX);
-    slider.step = String(PEN_RATIO_STEP);
-    slider.value = String(settings.penRatio);
-    slider.setAttribute('aria-label', '笔迹粗细');
-    slider.addEventListener('input', () => {
-      settings.penRatio = clampPenRatio(Number(slider.value));
-      value.textContent = penRatioLabel(settings.penRatio);
-      saveSettings(settings);
-      restampStrokeWidths();
-      draw();
+    return sliderField({
+      label: '粗细',
+      value: settings.penRatio,
+      min: PEN_RATIO_MIN,
+      max: PEN_RATIO_MAX,
+      step: PEN_RATIO_STEP,
+      ariaLabel: '笔迹粗细',
+      format: penRatioLabel,
+      onInput: (v) => {
+        settings.penRatio = clampPenRatio(v);
+        restampStrokeWidths();
+        draw();
+      },
+      onDone: () => {
+        saveSettings(settings);
+      },
     });
-
-    field.append(head, slider);
-    return field;
   }
 
   function paletteButton(): HTMLElement {
