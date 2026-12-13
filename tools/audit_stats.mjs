@@ -19,7 +19,9 @@ const corpus = (() => {
 
 // 求值层要用来判断"这一行解析成算式了吗"：
 // 解析不了的行会触发多模态兜底，是性能开销的大头。
-// 拿不到 core（没装 tsx 之类）就跳过这一项。
+// core 是 TypeScript 源码，Node 直接 import 不了（源码里的 import 写的是 .js，
+// 指的却是 .ts 文件），所以全口径的判据由 audit_dump 在页面里算好带过来。
+// 拿不到就跳过这一项。
 const core = await import('../packages/core/src/index.ts').catch(() => null);
 
 /**
@@ -46,6 +48,22 @@ function sameOutcome(a, b) {
   if (a.kind !== b.kind) return false;
   if (a.kind !== 'read') return true;
   return a.key === b.key;
+}
+
+/**
+ * 一条样本的结果对不对。
+ *
+ * dump 里有页面算好的 key（truthKey / onnxKey）就用它 ——
+ * 那是同一套 core、同一个口径算出来的。
+ * 没有 key 的旧 dump 才退回本地算。
+ */
+function rowOutcome(row) {
+  if (row.truthKey !== undefined || row.onnxKey !== undefined) {
+    const truth = row.truthKey === null ? { kind: 'parsefail' } : { kind: 'read', key: row.truthKey };
+    const got = row.onnxKey === null ? { kind: 'parsefail' } : { kind: 'read', key: row.onnxKey };
+    return sameOutcome(truth, got);
+  }
+  return sameOutcome(outcomeOf(row.truth ?? []), outcomeOf(row.onnx ?? []));
 }
 
 /** 最长公共子序列的长度：真值与识别结果对上了几个符号。 */
@@ -117,10 +135,8 @@ for (const [index, row] of rows.entries()) {
   if (row.truthValue === null) truthNull++;
 
   // 全口径：不管真值能不能求值，都比"结果"
-  const truthOutcome = outcomeOf(truth);
-  const gotOutcome = outcomeOf(got);
   outcomeTotal++;
-  if (sameOutcome(truthOutcome, gotOutcome)) outcomeCorrect++;
+  if (rowOutcome(row)) outcomeCorrect++;
 
   const matched = lcsLength(truth, got);
   const missed = truth.length - matched;
