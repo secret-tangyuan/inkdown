@@ -36,6 +36,7 @@ describe('上下标的判据', () => {
   const line = (charHeight: number, baseline: number) => ({
     charHeight,
     baseline,
+    medianHeight: charHeight,
     xHeight: charHeight,
     top: baseline - charHeight,
     bottom: baseline,

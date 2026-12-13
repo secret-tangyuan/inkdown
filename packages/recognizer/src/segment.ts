@@ -25,10 +25,38 @@ const SEPARATOR_THIN_RATIO = 0.15;
 /** 分隔线与上下内容的最小重叠（相对分隔线长度）。 */
 const SEPARATOR_OVERLAP_RATIO = 0.3;
 
+/** 标准字高：几何判据都在这个尺度上算。 */
+const STANDARD_CHAR_HEIGHT = 100;
+
+/**
+ * 把笔画缩放到标准字高。
+ *
+ * 几何判据里的阈值带着像素单位：切分间隙至少四个像素、
+ * 两笔相交的容差两个像素。而墨迹落在纸上多大是没有规律的 ——
+ * 一行只有七个单位宽的时候，"间隙至少四个像素"会把整行粘成一个符号，
+ * 相交容差会把所有笔画都算成相交的（实测评测语料里四分之一的样本如此）。
+ *
+ * 所以先归一化再判，判完再把坐标还回去。
+ */
+function toStandardScale(strokes: readonly Stroke[]): Stroke[] {
+  const heights = strokes
+    .map((s) => pointsBox(s.points).h)
+    .filter((h) => h > 0)
+    .sort((a, b) => a - b);
+  const median = heights[Math.floor(heights.length / 2)] ?? 0;
+  if (median <= 0) return strokes.slice();
+  const scale = STANDARD_CHAR_HEIGHT / median;
+  if (scale > 0.99 && scale < 1.01) return strokes.slice();
+  return strokes.map((s) => ({
+    ...s,
+    points: s.points.map((p) => ({ ...p, x: p.x * scale, y: p.y * scale })),
+  }));
+}
+
 /** 一个连通块切出来的组：主体笔画、附属笔画与它的几何信息。 */
 interface ClusterGroup {
-  main: Stroke[];
-  extra: Stroke[];
+  main: number[];
+  extra: number[];
   box: Box;
   left: number;
   right: number;
@@ -39,12 +67,14 @@ interface ClusterGroup {
 export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): Stroke[][] {
   if (strokes.length === 0) return [];
 
-  const boxes = strokes.map((s) => pointsBox(s.points));
+  // 判据在标准字高上算，坐标最后还回去
+  const work = toStandardScale(strokes);
+  const boxes = work.map((s) => pointsBox(s.points));
   const heights = boxes.map((b) => b.h).sort((a, b) => a - b);
   const medianHeight = heights[heights.length >> 1] ?? 0;
   const minGap = Math.max(4, medianHeight * gapRatio);
 
-  const clusters = clusterByIntersection(strokes, boxes);
+  const clusters = clusterByIntersection(work, boxes);
 
   // 每个连通块里，窄笔画是主体，宽笔画是附属（例如加号的横）
   const groups: ClusterGroup[] = [];
@@ -57,9 +87,9 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
     const main = narrow.length ? narrow : cluster;
     const mainBoxes = main.map((i) => boxes[i]!);
     groups.push({
-      main: main.map((i) => strokes[i]!),
-      extra: wide.map((i) => strokes[i]!),
-      box: unionBox(cluster.map((i) => strokes[i]!)),
+      main,
+      extra: wide,
+      box: unionBoxes(cboxes),
       left: Math.min(...mainBoxes.map((b) => b.x)),
       right: Math.max(...mainBoxes.map((b) => b.x + b.w)),
       centre: mainBoxes.reduce((sum, b) => sum + b.x + b.w / 2, 0) / mainBoxes.length,
@@ -74,7 +104,7 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
     else others.push(g);
   }
 
-  const result: { strokes: Stroke[]; x: number }[] = [];
+  const result: { indices: number[]; x: number }[] = [];
 
   // 其余笔画：按 x 投影找间隙切开
   if (others.length > 0) {
@@ -101,7 +131,7 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
     }
     if (runStart >= 0 && width - runStart >= minGap) cuts.push(runStart);
 
-    const buckets: Stroke[][] = [];
+    const buckets: number[][] = [];
     for (const g of others) {
       const centre = (g.left + g.right) / 2 - minX;
       let seg = 0;
@@ -110,17 +140,17 @@ export function groupStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): St
     }
     for (const bucket of buckets) {
       if (!bucket || bucket.length === 0) continue;
-      result.push({ strokes: bucket, x: Math.min(...bucket.map((st) => pointsBox(st.points).x)) });
+      result.push({ indices: bucket, x: Math.min(...bucket.map((i) => boxes[i]!.x)) });
     }
   }
 
   // 横笔：单独成符号，按中心定位
   for (const g of bars) {
-    result.push({ strokes: [...g.main, ...g.extra], x: g.centre });
+    result.push({ indices: [...g.main, ...g.extra], x: g.centre });
   }
 
   result.sort((a, b) => a.x - b.x);
-  return result.map((r) => r.strokes);
+  return result.map((r) => r.indices.map((i) => strokes[i]!));
 }
 
 /**
@@ -151,10 +181,9 @@ function isSeparator(group: ClusterGroup, groups: readonly ClusterGroup[], charH
   return above && below;
 }
 
-function unionBox(strokes: readonly Stroke[]): Box {
+function unionBoxes(boxes: readonly Box[]): Box {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const st of strokes) {
-    const b = pointsBox(st.points);
+  for (const b of boxes) {
     minX = Math.min(minX, b.x);
     minY = Math.min(minY, b.y);
     maxX = Math.max(maxX, b.x + b.w);
@@ -240,8 +269,9 @@ function segmentsIntersect(p1: Point, p2: Point, p3: Point, p4: Point): boolean 
  */
 export function clusterStrokesByConnectivity(strokes: readonly Stroke[]): Stroke[][] {
   if (strokes.length === 0) return [];
-  const boxes = strokes.map((s) => pointsBox(s.points));
-  const clusters = clusterByIntersection(strokes, boxes);
+  const work = toStandardScale(strokes);
+  const boxes = work.map((s) => pointsBox(s.points));
+  const clusters = clusterByIntersection(work, boxes);
   return clusters.map((c) => c.map((i) => strokes[i]!));
 }
 
@@ -257,16 +287,19 @@ export function clusterStrokesByX(strokes: readonly Stroke[], gapRatio = 0.10): 
  */
 export function clusterStrokesByRows(strokes: readonly Stroke[], toleranceRatio = 0.35): Box[] {
   if (strokes.length === 0) return [];
-  const boxes = strokes.map((s) => pointsBox(s.points));
+  const work = toStandardScale(strokes);
+  const boxes = work.map((s) => pointsBox(s.points));
   const tolerance = Math.max(6, charHeightOf(boxes) * toleranceRatio);
 
   const bands = clusterByVerticalGap(boxes, tolerance);
 
+  // 行框给的是原纸面上的坐标 —— 调用方拿它跟原始笔迹对位置
+  const original = strokes.map((s) => pointsBox(s.points));
   const rows: Box[] = bands.map((band) => {
-    const left = Math.min(...band.map((i) => boxes[i]!.x));
-    const right = Math.max(...band.map((i) => boxes[i]!.x + boxes[i]!.w));
-    const top = Math.min(...band.map((i) => boxes[i]!.y));
-    const bottom = Math.max(...band.map((i) => boxes[i]!.y + boxes[i]!.h));
+    const left = Math.min(...band.map((i) => original[i]!.x));
+    const right = Math.max(...band.map((i) => original[i]!.x + original[i]!.w));
+    const top = Math.min(...band.map((i) => original[i]!.y));
+    const bottom = Math.max(...band.map((i) => original[i]!.y + original[i]!.h));
     return { x: left, y: top, w: right - left, h: bottom - top };
   });
   rows.sort((a, b) => a.y - b.y);
@@ -326,17 +359,18 @@ function clusterByVerticalGap(boxes: readonly Box[], tolerance: number): number[
 /** 把笔画分配到行，返回每行的笔画。 */
 export function groupStrokesByRows(strokes: readonly Stroke[], toleranceRatio = 0.35): Stroke[][] {
   if (strokes.length === 0) return [];
-  const boxes = strokes.map((s) => pointsBox(s.points));
+  // 分行的间隙阈值按标准字高算，坐标最后还回去
+  const work = toStandardScale(strokes);
+  const boxes = work.map((s) => pointsBox(s.points));
   const tolerance = Math.max(6, charHeightOf(boxes) * toleranceRatio);
 
   const bands = clusterByVerticalGap(boxes, tolerance);
-  const groups: Stroke[][] = bands.map((band) => band.map((i) => strokes[i]!));
 
   // 行之间按纵向位置排序，保证输出顺序与书写顺序一致
   const order = bands
     .map((band, i) => ({ i, top: Math.min(...band.map((k) => boxes[k]!.y)) }))
     .sort((a, b) => a.top - b.top);
-  return order.map((o) => groups[o.i]!);
+  return order.map((o) => bands[o.i]!.map((k) => strokes[k]!));
 }
 
 export function median(values: readonly number[]): number {

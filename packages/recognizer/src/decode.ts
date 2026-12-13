@@ -1,5 +1,6 @@
 import type { Stroke } from '@inkdown/ink';
 import { pointsBox, type Box } from '@inkdown/ink';
+import type { RowMetrics } from './metrics.js';
 
 /**
  * 分类器辅助的切分修正。
@@ -54,19 +55,19 @@ const MAX_SPLIT_ROUNDS = 8;
  * @param segments 几何切分给出的基础结果
  * @param classify 符号分类器
  * @param isValid 语法合法性检查
- * @param charHeight 同行正文字高，用来判定小数点这类极小的笔画
+ * @param metrics 同行度量：字高判间隙，中位高度判"这一小块有多小"
  */
 export async function refineSegments(
   segments: Segment[],
   classify: SymbolClassifier,
   isValid: SyntaxCheck,
-  charHeight: number,
+  metrics: RowMetrics,
 ): Promise<{ segment: Segment; guess: SegmentGuess }[]> {
   if (segments.length === 0) return [];
 
   const guessOf = async (seg: Segment): Promise<SegmentGuess> => {
     const g = await classify(seg.strokes);
-    return { ...g, label: overrideByShape(seg, g.label, charHeight) };
+    return { ...g, label: overrideByShape(seg, g.label, metrics.medianHeight) };
   };
 
   const guesses = await Promise.all(segments.map(guessOf));
@@ -76,7 +77,7 @@ export async function refineSegments(
   if (isValid(current.map((c) => c.guess.label))) return current;
 
   // 尝试修正：先拆粘连的段，再合被切开的段
-  const split = await trySplit(current, guessOf, charHeight, isValid);
+  const split = await trySplit(current, guessOf, metrics.charHeight, isValid);
   const merged = await tryMerge(split, guessOf, isValid);
   return merged;
 }

@@ -99,6 +99,33 @@ describe('按 x 投影切符号', () => {
       ['two'],
     ]);
   });
+
+  it('切分与纸面多大无关', () => {
+    // 同一行墨迹放大一千倍，切法必须一样。
+    // 判据里的阈值带着像素单位，小尺度的输入会被整行粘成一个符号 ——
+    // 实测评测语料里四分之一的样本是这种尺度。
+    const ink = [
+      stroke('one', 0, 0, 10, 60),
+      stroke('two', 90, 0, 100, 60),
+      stroke('three', 180, 0, 190, 60),
+    ];
+    const scaled = ink.map((s) => ({
+      ...s,
+      points: s.points.map((p) => ({ ...p, x: p.x * 0.001, y: p.y * 0.001 })),
+    }));
+    expect(groupStrokesByX(scaled).map((g) => g.map((s) => s.id))).toEqual(
+      groupStrokesByX(ink).map((g) => g.map((s) => s.id)),
+    );
+    expect(groupStrokesByX(scaled)).toHaveLength(3);
+  });
+
+  it('小尺度的行也切得开', () => {
+    // 整行只有七个单位宽，十六个符号挤在里面
+    const ink = Array.from({ length: 16 }, (_, i) =>
+      stroke(`s${i}`, i * 0.44, 0, i * 0.44 + 0.3, 0.4),
+    );
+    expect(groupStrokesByX(ink).length).toBeGreaterThan(8);
+  });
 });
 
 describe('按纵向位置分行', () => {

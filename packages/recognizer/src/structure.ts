@@ -55,6 +55,8 @@ const HOOK_WIDTH_RATIO = 0.05;
 const HOOK_HEIGHT_RATIO = 1.3;
 /** 钩的上端不能高出顶盖太多（相对字高）：钩是挂在顶盖上的，不是从上面伸下来的。 */
 const HOOK_ABOVE_RATIO = 0.15;
+/** 角标相对基座的偏移（相对字高）：不到这个距离不算偏上或偏下。 */
+const SCRIPT_OFFSET_RATIO = 0.12;
 /** 上下标的角标大小区间（相对字高）。 */
 const SCRIPT_MIN_RATIO = 0.3;
 const SCRIPT_MAX_RATIO = 0.65;
@@ -267,7 +269,7 @@ export function detectScripts(
   marks: readonly MarkInfo[],
   metrics: RowMetrics,
 ): ScriptPair[] {
-  const { charHeight, baseline } = metrics;
+  const { charHeight } = metrics;
   if (charHeight <= 0 || marks.length < 2) return [];
   const pairs: ScriptPair[] = [];
   let i = 0;
@@ -286,7 +288,7 @@ export function detectScripts(
 
     if (base && !isScriptSize(base.box, charHeight)) {
       const gap = run[0]!.box.x - (base.box.x + base.box.w);
-      const position = scriptPosition(run, baseline, charHeight);
+      const position = scriptPosition(run, base, metrics);
       if (position && gap >= -charHeight * 0.1 && gap <= charHeight * SCRIPT_GAP_RATIO) {
         pairs.push({
           base: extendBase(marks, baseIndex, charHeight),
@@ -314,21 +316,39 @@ function isScriptMark(mark: MarkInfo, charHeight: number): boolean {
 }
 
 /**
- * 角标的位置：相对基线。
+ * 角标的位置：相对基座，也相对基线。
  *
- * 下标挂在基线下面；上标整个高在上半区。
- * 夹在中间的（等号、减号、写在正常高度的小块）不是角标。
+ * 只看基线不够：加号画在数学轴上（比基线高出小半个字高），
+ * 照基线看它就是个上标。可加号与基座是齐平的 ——
+ * 相对基座看才对。
+ *
+ * 只看基座也不够：基座的中心随字形变（"1" 的中心偏上，"x" 的居中），
+ * 同一个大小的块一会儿像上标一会儿像下标。基线是整行共同的，稳。
+ *
+ * 两条都满足才算角标。
  */
 function scriptPosition(
   run: readonly MarkInfo[],
-  baseline: number,
-  charHeight: number,
+  base: MarkInfo,
+  metrics: RowMetrics,
 ): 'sup' | 'sub' | null {
+  const { charHeight, baseline } = metrics;
+  const offset = charHeight * SCRIPT_OFFSET_RATIO;
+  const runCentre = run.reduce((sum, m) => sum + m.box.y + m.box.h / 2, 0) / run.length;
+  const baseCentre = base.box.y + base.box.h / 2;
   const top = Math.min(...run.map((m) => m.box.y));
   const bottom = Math.max(...run.map((m) => m.box.y + m.box.h));
-  if (bottom > baseline + charHeight * SCRIPT_DROP_RATIO) return 'sub';
-  if (top < baseline - charHeight * SCRIPT_RISE_RATIO
-    && bottom < baseline - charHeight * SCRIPT_CLEAR_RATIO) return 'sup';
+
+  if (runCentre < baseCentre - offset) {
+    // 整个角标都在上半区
+    if (top < baseline - charHeight * SCRIPT_RISE_RATIO
+      && bottom < baseline - charHeight * SCRIPT_CLEAR_RATIO) return 'sup';
+    return null;
+  }
+  if (runCentre > baseCentre + offset) {
+    if (bottom > baseline + charHeight * SCRIPT_DROP_RATIO) return 'sub';
+    return null;
+  }
   return null;
 }
 

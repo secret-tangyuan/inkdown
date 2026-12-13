@@ -236,13 +236,12 @@ async function classifyGroup(
   classify: SymbolClassifier,
   skipRefine: boolean,
 ): Promise<{ nodes: LayoutNode[]; tokens: RecognizedToken[] }> {
-  const charHeight = metrics.charHeight;
   const base = geometricSegments(group.strokes);
   if (base.length === 0) return { nodes: [], tokens: [] };
 
   const results = skipRefine
     ? await Promise.all(base.map(async (segment) => ({ segment, guess: await classify(segment.strokes) })))
-    : await refineSegments(base, classify, isValidExpression, charHeight);
+    : await refineSegments(base, classify, isValidExpression, metrics);
 
   const leafOf = (i: number): LayoutNode => {
     const { segment, guess } = results[i]!;
