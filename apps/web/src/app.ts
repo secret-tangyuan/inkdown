@@ -242,6 +242,9 @@ interface BlockDef {
 }
 
 export function mount(root: HTMLElement): void {
+  // 笔迹数与"识别到第几批笔迹"：E2E 靠它判断结果是不是当前的
+  root.dataset.strokes = '0';
+  root.dataset.recognized = '0';
   const sheet = root.querySelector<HTMLElement>('.sheet')!;
   const canvas = root.querySelector<HTMLCanvasElement>('#ink')!;
   const hint = root.querySelector<HTMLElement>('#hint')!;
@@ -366,6 +369,8 @@ export function mount(root: HTMLElement): void {
       strokes = next;
       active = null;
       hint.hidden = next.length > 0;
+      // 笔迹变了，之前的结果就过期了：E2E 靠这两个数判断"结果是不是当前的"
+      root.dataset.strokes = String(next.length);
       updateButtons();
       draw();
       scheduleRecognize();
@@ -1162,6 +1167,7 @@ export function mount(root: HTMLElement): void {
       closeEditor();
       renderDetails([]);
       setStatus(null);
+      root.dataset.recognized = '0';
       draw();
       return;
     }
@@ -1184,10 +1190,13 @@ export function mount(root: HTMLElement): void {
       draw();
       renderDetails(computeRows());
       setStatus(`识别完成 · ${formatElapsed(elapsed)}`, result.note ? 'warn' : 'done');
+      // 这一批笔迹的结果出来了：E2E 靠它判断结果是不是当前的
+      root.dataset.recognized = String(strokes.length);
     } catch (error) {
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
       setStatus(`识别失败 · ${formatElapsed(elapsed)}`, 'error');
+      root.dataset.recognized = String(strokes.length);
       console.error('识别失败', error);
     } finally {
       recognizing = false;

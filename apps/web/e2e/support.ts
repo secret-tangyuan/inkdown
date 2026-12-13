@@ -57,16 +57,22 @@ export async function waitRecognizing(page: Page): Promise<void> {
 }
 
 /**
- * 等识别跑完：状态从"识别中"变成完成、失败或带说明的完成。
+ * 等识别跑完：这一批笔迹的结果出来了。
  *
- * 固定等几秒不可靠：整套用例连跑时端侧模型加载要几秒，
- * 等短了会在识别完成前就去点纸面，那时还没有规整结果。
+ * 只看状态条会踩空：识别还没开始时状态条还是"完成"，等它"不是识别中"等于没等，
+ * 下一步就踩在还没算完的结果上（题区用例就是这么时过时挂的）。
+ * 应用把"当前笔迹数"与"识别到第几批笔迹"记在 #app 的 data 属性上，
+ * 两个数一样就说明结果是最新的。
  */
 export async function waitRecognized(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
+      const app = document.querySelector<HTMLElement>('#app');
+      if (!app) return false;
+      const strokes = Number(app.dataset.strokes ?? 0);
+      const recognized = Number(app.dataset.recognized ?? 0);
       const state = document.querySelector<HTMLElement>('#status')?.dataset.state;
-      return !!state && state !== 'busy';
+      return state !== 'busy' && recognized === strokes;
     },
     undefined,
     // 端侧模型几十兆，用例并发跑时加载要等更久
