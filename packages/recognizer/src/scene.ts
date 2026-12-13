@@ -35,7 +35,6 @@ export interface Boundary {
   /** 间隙（相对字高） */
   gap: number;
   /** 是不是必须切开的固定切点 */
-  fixed: boolean;
 }
 
 export interface Scene {
@@ -45,12 +44,6 @@ export interface Scene {
   /** 相邻原子之间的边界，长度是 atoms.length - 1 */
   boundaries: Boundary[];
 }
-
-/** 固定切点的门槛：间隙到这个比例以上，两个原子一定不是同一个符号。 */
-export const FIXED_CUT_GAP = 0.3;
-
-/** 决策点的门槛：间隙小于这个比例的地方，切开还是合上由求解器定。 */
-export const DECISION_GAP = 0.3;
 
 /**
  * 把一行笔画切成原子。
@@ -72,7 +65,7 @@ export function buildScene(row: Row): Scene {
     const cur = atoms[i]!;
     // 间隙：前一个原子的右缘到当前原子的左缘（负数就是重叠）
     const gap = (cur.box.x - (prev.box.x + prev.box.w)) / scale;
-    boundaries.push({ gap, fixed: gap >= FIXED_CUT_GAP });
+    boundaries.push({ gap });
   }
 
   return { row, metrics, atoms, boundaries };
@@ -82,10 +75,4 @@ export function buildScene(row: Row): Scene {
 export function gapAt(scene: Scene, index: number): number {
   const boundary = scene.boundaries[index - 1];
   return boundary ? boundary.gap : Infinity;
-}
-
-/** 这个位置是不是必须切开。 */
-export function isFixedCut(scene: Scene, index: number): boolean {
-  const boundary = scene.boundaries[index - 1];
-  return boundary ? boundary.fixed : true;
 }
