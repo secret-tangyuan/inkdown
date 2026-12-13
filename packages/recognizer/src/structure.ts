@@ -56,7 +56,9 @@ const HOOK_HEIGHT_RATIO = 1.3;
 /** 钩的上端不能高出顶盖太多（相对字高）：钩是挂在顶盖上的，不是从上面伸下来的。 */
 const HOOK_ABOVE_RATIO = 0.15;
 /** 角标相对基座的偏移（相对字高）：不到这个距离不算偏上或偏下。 */
-const SCRIPT_OFFSET_RATIO = 0.12;
+const SCRIPT_OFFSET_RATIO = 0.2;
+/** 基座最小多大（相对字高）：小数点那么小的东西当不了基座。 */
+const BASE_MIN_RATIO = 0.45;
 /** 上下标的角标大小区间（相对字高）。 */
 const SCRIPT_MIN_RATIO = 0.3;
 const SCRIPT_MAX_RATIO = 0.65;
@@ -286,7 +288,7 @@ export function detectScripts(
     const baseIndex = i - 1;
     const base = baseIndex >= 0 ? marks[baseIndex]! : undefined;
 
-    if (base && !isScriptSize(base.box, charHeight)) {
+    if (base && isBaseSize(base.box, charHeight)) {
       const gap = run[0]!.box.x - (base.box.x + base.box.w);
       const position = scriptPosition(run, base, metrics);
       if (position && gap >= -charHeight * 0.1 && gap <= charHeight * SCRIPT_GAP_RATIO) {
@@ -301,6 +303,17 @@ export function detectScripts(
   }
 
   return pairs;
+}
+
+/**
+ * 这一块能不能当角标的基座。
+ *
+ * 基座得是个正经字形。小数点那么小的东西当不了基座 ——
+ * "0.3" 里的点要是被当成基座，后面的数字就成了它的上标。
+ */
+function isBaseSize(box: Box, charHeight: number): boolean {
+  const size = Math.max(box.w, box.h);
+  return size >= charHeight * BASE_MIN_RATIO;
 }
 
 /**

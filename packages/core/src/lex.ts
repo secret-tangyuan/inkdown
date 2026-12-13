@@ -32,6 +32,14 @@ export function normalizeLexeme(text: string): string {
   if (text === '\\times' || text === '\\cdot' || text === '\\cdotp' || text === '\\ast') return '×';
   if (text === '÷' || text === ':' || text === '\\div') return '/';
   if (text === '−' || text === '—') return '-';
+  // 函数名：词表里是 LaTeX 写法，求值层认的是裸名字。
+  // 不归一的话，"sin(x)" 会被判成看不懂的符号，整行作废。
+  if (text === '\\sqrt') return 'sqrt';
+  if (text === '\\sin') return 'sin';
+  if (text === '\\cos') return 'cos';
+  if (text === '\\tan') return 'tan';
+  if (text === '\\log') return 'log';
+  if (text === '\\ln') return 'ln';
   // 不等号：写法有五六种，都归到同一个记号上
   if (text === '!=' || text === '\\neq' || text === '\\ne') return '≠';
   if (text === '\\le' || text === '\\leq' || text === '<=') return '≤';
