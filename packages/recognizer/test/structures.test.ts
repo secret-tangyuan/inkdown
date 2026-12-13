@@ -78,6 +78,36 @@ describe('结构候选', () => {
     expect(detectStructures(sceneOf(strokes))).toHaveLength(0);
   });
 
+  it('不等号不是分式', () => {
+    // "≠"：两根横杠加一根斜杠。斜杠穿过去，容易被当成上下各有内容。
+    const strokes = [
+      stroke('top', 90, 90, 130, 90),
+      stroke('bottom', 90, 110, 130, 110),
+      stroke('slash', 95, 120, 125, 80),
+    ];
+    expect(detectStructures(sceneOf(strokes))).toHaveLength(0);
+  });
+
+  it('正负号不是分式', () => {
+    // "±"：上面一个十字，下面一根横杠 ——
+    // 横杠上下"有内容"的形状跟分式像，靠大小与位置分开。
+    const strokes = [
+      stroke('h', 90, 90, 130, 90),
+      stroke('v', 110, 70, 110, 110),
+      stroke('low', 90, 130, 130, 130),
+    ];
+    expect(detectStructures(sceneOf(strokes))).toHaveLength(0);
+  });
+
+  it('冒号不是分式', () => {
+    // ":"：两个点，没有横杠。
+    const strokes = [
+      stroke('top', 105, 80, 110, 84),
+      stroke('bottom', 105, 116, 110, 120),
+    ];
+    expect(detectStructures(sceneOf(strokes))).toHaveLength(0);
+  });
+
   it('加号不是分式', () => {
     const strokes = [
       stroke('h', 90, 100, 130, 100),
