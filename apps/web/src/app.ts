@@ -53,8 +53,11 @@ import {
   computeProblems as computeProblemsIn,
   contextVars as contextVarsOf,
   firstValues,
+  mergeScope,
+  mergeVars,
   IN_REGION_THRESHOLD,
   type ProblemView,
+  type RegionNode,
 } from './problems';
 import {
   canHostInference,
@@ -202,6 +205,13 @@ interface LineOutcome {
    * 用户才知道那个 1 是哪来的。
    */
   bindings?: Record<string, number[]>;
+  /**
+   * 这一行定下来的变量值。
+   *
+   * "x = 3" 定下 x = 3；解出来的方程也定下变量的值 ——
+   * 小题区算出来的结果要能往上回流给大题区用。
+   */
+  defines?: Record<string, number[]>;
 }
 
 /** 规整后画在纸面上的一个符号，及其命中区（世界坐标） */
@@ -1080,8 +1090,35 @@ export function mount(root: HTMLElement): void {
       outcomeCache.set(row.signature, buildOutcome(line, row.signature, row.bbox, vars, showAnswer));
     };
 
-    for (const problem of problems) {
-      const vars = contextVars(problem.context);
+    // 每道题自己上下文里给定的值（赋值）
+    const own = new Map<ProblemView<RowView>, Record<string, number[]>>();
+    for (const problem of problems) own.set(problem, contextVars(problem.context));
+    const byRegion = new Map<RegionNode, ProblemView<RowView>>();
+    for (const problem of problems) if (problem.region) byRegion.set(problem.region, problem);
+
+    // 大题区给定的值往下传：从外到内，外层说了算
+    const inherited = new Map<RegionNode, Record<string, number[]>>();
+    const depthOf = (p: ProblemView<RowView>): number => p.region?.depth ?? 0;
+    for (const problem of [...problems].sort((a, b) => depthOf(a) - depthOf(b))) {
+      if (!problem.region) continue;
+      const merged: Record<string, number[]> = {};
+      for (const ancestor of problem.path) {
+        mergeVars(merged, inherited.get(ancestor) ?? {});
+        const above = byRegion.get(ancestor);
+        if (above) mergeVars(merged, own.get(above) ?? {});
+      }
+      inherited.set(problem.region, merged);
+    }
+
+    // 小题区先算：算出来的结果往上回流
+    const results = new Map<RegionNode, Record<string, number[]>>();
+    for (const problem of [...problems].sort((a, b) => depthOf(b) - depthOf(a))) {
+      const outer = problem.region ? inherited.get(problem.region) ?? {} : {};
+      const inner: Record<string, number[]> = {};
+      if (problem.region) {
+        for (const child of problem.region.children) mergeVars(inner, results.get(child) ?? {});
+      }
+      const vars = mergeScope(outer, own.get(problem) ?? {}, inner);
       build(problem.expression, vars, true);
       rowVars.set(problem.expression.signature, vars);
       rowShows.set(problem.expression.signature, true);
@@ -1091,6 +1128,14 @@ export function mount(root: HTMLElement): void {
         build(row, vars, false);
         rowVars.set(row.signature, vars);
         rowShows.set(row.signature, false);
+      }
+      // 这一层定下来的变量往上回流
+      if (problem.region) {
+        const defined: Record<string, number[]> = {};
+        for (const row of problem.rows) {
+          mergeVars(defined, outcomeCache.get(row.signature)?.defines ?? {});
+        }
+        results.set(problem.region, defined);
       }
     }
 
@@ -1300,6 +1345,7 @@ export function mount(root: HTMLElement): void {
       // 这一行是题的一部分（框里但不是最后一行），不单独出答案
       ...(out.answer && showAnswer ? {} : { noAnswer: true }),
       ...(Object.keys(out.uses).length ? { bindings: out.uses } : {}),
+      ...(Object.keys(out.defines).length ? { defines: out.defines } : {}),
     };
   }
 
