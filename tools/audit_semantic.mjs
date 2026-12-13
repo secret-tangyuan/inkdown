@@ -22,14 +22,23 @@ const out = await page.evaluate(async ([f, want, root]) => {
   const vlm = await registry.get('vlm-local').create();
   const cascade = reg.createCascadeRecognizer({ primary: onnx, fallback: vlm, isAcceptable: accept.isAcceptableResult });
 
-  const evalTokens = (tokens) => {
+  // 一串记号读出来的结果。
+  //
+  // 只比数值是不够的：语料里三分之一样本是方程，
+  // `x = 3`、`1 + 1 = 2` 求不出值，却完全可以判对错 ——
+  // 解释器把它们读成"x=3"、"两边相等"，这些就是它们的结果。
+  const outcomeOf = (tokens) => {
+    if (!tokens || tokens.length === 0) return { kind: 'empty' };
     const lexed = core.lex(tokens.map((t) => ({ text: t, confidence: 1 })));
-    if (!lexed.ok) return null;
+    if (!lexed.ok) return { kind: 'lexfail' };
     const parsed = core.parse(lexed.value);
-    if (!parsed.ok) return null;
-    const ev = core.evaluate(parsed.value);
-    return ev.ok ? ev.value : null;
+    if (!parsed.ok) return { kind: 'parsefail' };
+    const read = core.interpret(parsed.value, { vars: {}, fns: {} });
+    if (!read.ok) return { kind: 'readfail' };
+    return { kind: 'read', key: read.value.key };
   };
+  const sameOutcome = (a, b) => a.kind === b.kind && (a.kind !== 'read' || a.key === b.key);
+  const failedOutcome = (o) => o.kind !== 'read';
 
   const run = async (recognizer) => {
     const res = [];
@@ -42,14 +51,16 @@ const out = await page.evaluate(async ([f, want, root]) => {
         const r = await recognizer.recognize(strokes);
         got = r.lines.map((l) => l.tokens.map((t) => t.text));
       } catch { failed = true; }
-      const t = evalTokens(s.groups);
-      const g = evalTokens(got.flat());
+      const t = outcomeOf(s.groups);
+      const g = outcomeOf(got.flat());
       res.push({
-      correct: t !== null && g !== null && Math.abs(t - g) < 1e-9,
-      evalFailed: t !== null && g === null,
-      skipped: t === null,
-      failed,
-    });
+        correct: sameOutcome(t, g),
+        // 真值本身读不出结果（不是算式、含未知变量）：单独记，
+        // 不混进"识别错了"里
+        evalFailed: !failedOutcome(t) && failedOutcome(g),
+        skipped: failedOutcome(t),
+        failed,
+      });
     }
     return { res, ms: performance.now() - started };
   };

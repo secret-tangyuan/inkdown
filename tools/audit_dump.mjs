@@ -47,6 +47,13 @@ const rows = await page.evaluate(async ([f, root]) => {
       onnxValue: evalTokens(flat(onnxLines)),
       vlm: flat(vlmLines),
       vlmValue: evalTokens(flat(vlmLines)),
+      // 逐行的结构树：切分错在哪，只有结构树能看出来
+      // （扁平 token 看着都对，形状错了就无从查起）
+      onnxLines: onnxLines.map((l) => ({
+        tokens: l.tokens.map((t) => t.text),
+        conf: l.tokens.map((t) => t.confidence ?? null),
+        layout: l.layout ?? null,
+      })),
     });
   }
   return out;
