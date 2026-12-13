@@ -125,9 +125,9 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
 
         // 边界项：这个字形之前的那一刀切在哪、之前合过哪些间隙
         let boundary = 0;
-        if (from > 0) boundary += cutCost(gapAt(scene, from)) * weights.boundary;
+        if (from > 0) boundary += cutCost(gapAt(scene, from), weights.cutMid, weights.cutSlope) * weights.boundary;
         for (let i = from + 1; i < to; i++) {
-          boundary += mergeCost(gapAt(scene, i)) * weights.boundary;
+          boundary += mergeCost(gapAt(scene, i), weights.cutMid, weights.cutSlope) * weights.boundary;
         }
 
         const box = unionBox(scene.atoms.slice(from, to).map((a) => a.box));
@@ -145,9 +145,13 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
           // 文法与边界都是罚分（越大越不该），所以要减掉。
           const score = state.score
             + labelCost(
-              { label: candidate.label, prob: adjustByShape(candidate.prob, candidate.label, shape) },
+              {
+                label: candidate.label,
+                prob: adjustByShape(candidate.prob, candidate.label, shape, weights),
+              },
               floor,
               weights.temperature,
+              weights.baseline,
             )
             - step.cost * weights.grammar
             - boundary;

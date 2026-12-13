@@ -322,8 +322,16 @@ export function grammarCost(state: GrammarState, symbol: string): GrammarStep {
     // 隐式相乘：2x。求值层不认 "2xy"，写法也少见
     return { state: next, cost: GRAMMAR_SUSPICIOUS };
   }
-  if ((sym === '+' || sym === '-') && state.expect === 'operand') {
-    // 一元正负号：合法的，但整行以它开头多半是没写完
+  // 一元正负号：合法的，但整行以它开头多半是没写完。
+  //
+  // 判据是"这一步是不是被当成一元号吃的"（文法里 unary 标记只在一元时置位），
+  // 不是"走这步之前在等什么"：
+  // 前头是变量时（"x + 1"），标识符还没收完，
+  // 那时的 expect 仍是 operand —— 拿它当一元号的判据，
+  // 二元加号也会被当成"整行没写完"扣分，
+  // 求解器就会宁可读成 "x ≠ 1" 也不读成 "x + 1"。
+  const top = next.levels[next.levels.length - 1]!;
+  if ((sym === '+' || sym === '-') && top.unary) {
     return { state: next, cost: GRAMMAR_SUSPICIOUS * 0.5 };
   }
   return { state: next, cost: 0 };

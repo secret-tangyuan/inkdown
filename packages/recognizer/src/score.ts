@@ -19,29 +19,63 @@ import type { Candidate } from './classify.js';
  * 在 dev 集上调，test 集只报不算。
  */
 
+/** 形状像点时，点这个候选的概率至少抬到这么高。 */
+export const DOT_PRIOR = 0.85;
+/** 形状像点时，别的候选的概率压到原来的这个比例。 */
+export const DOT_SUPPRESS = 0.15;
+/** 形状像减号时，减号这个候选的概率至少抬到这么高。 */
+export const DASH_PRIOR = 0.6;
+
 /** 权重。 */
 export interface ScoreWeights {
   /** 分类项的温度：越大越平滑 */
   temperature: number;
+  /**
+   * 分类项的基准概率。
+   *
+   * **这是修长度偏置用的。**
+   * 分类项是 log P(标签)，每个字形都带一项 —— 一个字形就是一项负数，
+   * 于是"少几个字形"天然占便宜，求解器会一路往合并上走
+   * （实测合并倾向让符号准确率掉了 7 个点）。
+   *
+   * 减掉一个基准就是把这个便宜抹掉：
+   * 一个"正常"符号的概率（约 0.9）记 0 分，
+   * 比它差才算亏，比它好算赚。
+   * 这样"切几个符号"由几何与文法说了算，不由项数说了算。
+   */
+  baseline: number;
   /** 文法项的权重 */
   grammar: number;
   /** 边界项的权重 */
   boundary: number;
-  /** 跨过固定切点的罚（很大：跨过去几乎不可能对） */
-  fixedMerge: number;
   /** 收尾项：整行没写完的罚 */
   unfinished: number;
   /** 收尾项：整行走偏了的罚 */
   invalid: number;
+  /** 切分先验的中点：间隙到这个比例（相对字高）时，切开与合上一样可能 */
+  cutMid: number;
+  /** 切分先验的陡度：越小越接近 0/1 */
+  cutSlope: number;
+  /** 形状像点时，点这个候选的概率至少抬到这么高 */
+  dotPrior: number;
+  /** 形状像点时，别的候选的概率压到原来的这个比例 */
+  dotSuppress: number;
+  /** 形状像减号时，减号这个候选的概率至少抬到这么高 */
+  dashPrior: number;
 }
 
 export const DEFAULT_WEIGHTS: ScoreWeights = {
   temperature: 1,
+  baseline: 0.9,
   grammar: 1,
   boundary: 1,
-  fixedMerge: 20,
   unfinished: 1.5,
   invalid: 12,
+  cutMid: 0.08,
+  cutSlope: 0.045,
+  dotPrior: DOT_PRIOR,
+  dotSuppress: DOT_SUPPRESS,
+  dashPrior: DASH_PRIOR,
 };
 
 /**
@@ -51,28 +85,44 @@ export const DEFAULT_WEIGHTS: ScoreWeights = {
  * 两个挨得很近的符号照样是两个符号。
  * 用一个 sigmoid 描述"切开"的可能性。
  */
-export function cutProbability(gap: number): number {
-  const mid = 0.08;
-  const slope = 0.045;
+export function cutProbability(gap: number, mid = DEFAULT_WEIGHTS.cutMid, slope = DEFAULT_WEIGHTS.cutSlope): number {
   return 1 / (1 + Math.exp(-(gap - mid) / slope));
 }
 
 /** 切开的代价：间隙越小，切开越可疑。 */
-export function cutCost(gap: number): number {
-  const p = Math.min(0.999999, Math.max(1e-6, cutProbability(gap)));
+export function cutCost(
+  gap: number,
+  mid = DEFAULT_WEIGHTS.cutMid,
+  slope = DEFAULT_WEIGHTS.cutSlope,
+): number {
+  const p = Math.min(0.999999, Math.max(1e-6, cutProbability(gap, mid, slope)));
   return -Math.log(p);
 }
 
 /** 合上的代价：间隙越大，合上越可疑。 */
-export function mergeCost(gap: number): number {
-  const p = Math.min(0.999999, Math.max(1e-6, cutProbability(gap)));
+export function mergeCost(
+  gap: number,
+  mid = DEFAULT_WEIGHTS.cutMid,
+  slope = DEFAULT_WEIGHTS.cutSlope,
+): number {
+  const p = Math.min(0.999999, Math.max(1e-6, cutProbability(gap, mid, slope)));
   return -Math.log(1 - p);
 }
 
-/** 分类项：候选标签的概率取对数。 */
-export function labelCost(candidate: Candidate, floor: number, temperature: number): number {
+/**
+ * 分类项：候选标签的概率取对数，再减掉基准。
+ *
+ * 减基准是去长度偏置（见 `ScoreWeights.baseline`）：
+ * 一个概率正好等于基准的字形记 0 分。
+ */
+export function labelCost(
+  candidate: Candidate,
+  floor: number,
+  temperature: number,
+  baseline = 0.9,
+): number {
   const prob = Math.max(floor, candidate.prob);
-  return Math.log(prob) / Math.max(0.05, temperature);
+  return Math.log(prob) / Math.max(0.05, temperature) - Math.log(Math.min(0.999, Math.max(1e-3, baseline)));
 }
 
 /**
@@ -96,13 +146,6 @@ export function labelCost(candidate: Candidate, floor: number, temperature: numb
  * （实测宽 17 高 6 像素），光看形状跟减号一模一样，
  * 靠"比行底高多少"才分得开。
  */
-
-/** 形状像点时，点这个候选的概率至少抬到这么高。 */
-export const DOT_PRIOR = 0.85;
-/** 形状像点时，别的候选的概率压到原来的这个比例。 */
-export const DOT_SUPPRESS = 0.15;
-/** 形状像减号时，减号这个候选的概率至少抬到这么高。 */
-export const DASH_PRIOR = 0.6;
 
 /** 小于这个比例（相对字高）算"小"。 */
 const SMALL_RATIO = 0.35;
@@ -144,12 +187,20 @@ export function shapeOf(
  * 几何给的是先验，不是判决：分类器与文法仍然可以推翻它
  * （抬到 0.85 而不是 1，翻盘还是可能的）。
  */
-export function adjustByShape(prob: number, label: string, shape: GlyphShape): number {
+export function adjustByShape(
+  prob: number,
+  label: string,
+  shape: GlyphShape,
+  priors: { dotPrior?: number; dotSuppress?: number; dashPrior?: number } = {},
+): number {
+  const dotPrior = priors.dotPrior ?? DOT_PRIOR;
+  const dotSuppress = priors.dotSuppress ?? DOT_SUPPRESS;
+  const dashPrior = priors.dashPrior ?? DASH_PRIOR;
   if (shape === 'dot') {
-    return label === '.' ? Math.max(prob, DOT_PRIOR) : prob * DOT_SUPPRESS;
+    return label === '.' ? Math.max(prob, dotPrior) : prob * dotSuppress;
   }
   if (shape === 'dash') {
-    return label === '-' ? Math.max(prob, DASH_PRIOR) : prob * (1 - DASH_PRIOR * 0.5);
+    return label === '-' ? Math.max(prob, dashPrior) : prob * (1 - dashPrior * 0.5);
   }
   return prob;
 }

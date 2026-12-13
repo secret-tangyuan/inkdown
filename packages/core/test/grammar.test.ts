@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lex, parse, scanSymbols } from '../src/index.js';
+import { grammarCost, initialGrammar, lex, parse, scanSymbols } from '../src/index.js';
 
 /** 一串符号能不能求值层解析成算式。 */
 function parses(symbols: readonly string[]): boolean {
@@ -78,5 +78,38 @@ describe('符号文法', () => {
     // 这条是几何层的判据，这里只管语法：加号两边都得有操作数
     expect(scanSymbols(['1', '+', '1']).state).toBe('ok');
     expect(scanSymbols(['+', '1']).state).toBe('ok');
+  });
+});
+
+/**
+ * 文法代价：软约束的分。
+ *
+ * 代价只该在"这一步虽然走得通、但走法勉强"的时候给。
+ * 给多了，求解器就会为躲罚分而选一条更离谱的读法。
+ */
+describe('文法代价', () => {
+  const costAfter = (symbols: readonly string[], next: string): number => {
+    let state = initialGrammar();
+    for (const symbol of symbols) {
+      const step = grammarCost(state, symbol);
+      state = step.state;
+    }
+    return grammarCost(state, next).cost;
+  };
+
+  it('二元加号不按一元号扣分', () => {
+    // "x + 1" 里的加号是二元号。
+    // 前头是变量时标识符还没收完，那时的"在等操作数"是旧状态 ——
+    // 拿它当一元号的判据，二元加号也会被扣分，
+    // 求解器就会宁可读成 "x ≠ 1"。
+    expect(costAfter(['x'], '+')).toBe(0);
+    expect(costAfter(['1'], '+')).toBe(0);
+    // 行首的一元加号才是"多半没写完"
+    expect(costAfter([], '+')).toBeGreaterThan(0);
+  });
+
+  it('接不上的符号代价很大', () => {
+    expect(costAfter(['1'], ')')).toBeGreaterThan(1);
+    expect(costAfter(['1'], '+')).toBe(0);
   });
 });

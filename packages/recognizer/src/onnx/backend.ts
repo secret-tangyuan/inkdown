@@ -7,6 +7,7 @@ import { groupStrokesByX } from '../segment.js';
 import { analyzePage, type Row } from '../page.js';
 import { topK, type Classify } from '../classify.js';
 import { buildScene } from '../scene.js';
+import type { ScoreWeights } from '../score.js';
 import { resolveScene } from '../resolve.js';
 import { rowMetrics, type RowMetrics } from '../metrics.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
@@ -42,6 +43,20 @@ export interface OnnxBackendOptions {
   topK?: number;
   /** 分类项的温度 */
   temperature?: number;
+  /**
+   * 上下标也交给求解器。
+   *
+   * 求解器还不会认角标（结构候选是阶段 3 的事），
+   * 所以默认关着：带角标的行走老路。
+   * 打开只是量一下"求解器读角标会读成什么样"，不是产品开关。
+   */
+  solverScripts?: boolean;
+  /**
+   * 打分权重（求解器用）。
+   *
+   * 调参用：dev 集上定，test 集只报不算。
+   */
+  weights?: Partial<ScoreWeights>;
 }
 
 interface Vocab {
@@ -114,10 +129,20 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
 
     // 纯横排的行走求解器：切分与标签一起解。
     // 有上下结构的行还走老路（结构检测与求解器的合并留到下一阶段）。
+    //
+    // 上下标也算结构：求解器还不会认角标（阶段 3 才接进去），
+    // 让它把 "x²" 平铺成 "x2" 就把结构读法弄丢了。
     const structured = shapes.some((s) => s.kind !== 'symbols');
-    if (!structured && options.solver !== false) {
+    const scripted = structured || (options.solverScripts !== true && hasScript(row.strokes, metrics));
+    // 竖式也是结构：几行右对齐、上下叠着，x 投影切不开。
+    // 求解器是横排的行 —— 竖式走老路（列检测器认得出骨架）。
+    const column = scripted ? null : detectColumnLayout(row.strokes, metrics.charHeight);
+    if (!scripted && !column && options.solver !== false) {
       const scene = buildScene(row);
-      const resolved = await resolveScene(scene, { classify: classifyCandidates });
+      const resolved = await resolveScene(scene, {
+        classify: classifyCandidates,
+        weights: options.weights,
+      });
       if (resolved.glyphs.length) {
         const tokens = resolved.glyphs.map((g) => ({
           text: g.text,
@@ -128,6 +153,7 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
           id: row.id,
           tokens,
           bbox: row.box,
+          score: resolved.score,
           layout: {
             kind: 'row',
             box: row.box,
@@ -395,6 +421,22 @@ function geometricSegments(rowStrokes: readonly Stroke[]): Segment[] {
     strokes,
     box: bboxOf(strokes.map((s) => s.points)),
   }));
+}
+
+/**
+ * 这一行里有没有上下标。
+ *
+ * 角标比正文小一截，又偏上或偏下 —— 判据只看尺寸与笔画，
+ * 不看标签，所以不必先分类一遍。
+ *
+ * 切分用的是几何的那几段（老路的底稿）：角标多半是单独一段，
+ * 用它来分流够用；求解器自己认角标是阶段 3 的事。
+ */
+function hasScript(strokes: readonly Stroke[], metrics: RowMetrics): boolean {
+  const segments = geometricSegments(strokes);
+  if (segments.length < 2) return false;
+  const marks = segments.map((s) => ({ box: s.box, label: '', strokes: s.strokes }));
+  return detectScripts(marks, metrics).length > 0;
 }
 
 function pickLabel(logits: number[], labels: string[]): { label: string; confidence: number } {
