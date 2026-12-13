@@ -180,6 +180,13 @@ async function solveRange(
   ctx: Context,
   atoms: readonly number[],
   structures: readonly StructureCandidate[],
+  /**
+   * 是不是在解一个结构的槽。
+   *
+   * 槽里不再找结构，也不再找角标 ——
+   * 否则会一层套一层地递归下去（槽里再套一个槽……）。
+   */
+  nested = false,
 ): Promise<ResolvedRow> {
   const { scene, weights, beamWidth, maxAtoms } = ctx;
   const n = atoms.length;
@@ -206,7 +213,7 @@ async function solveRange(
     if (!current.length) continue;
 
     // 结构：这一段不是几个符号，是一个构造
-    for (const candidate of structuresAt.get(from) ?? []) {
+    for (const candidate of nested ? [] : structuresAt.get(from) ?? []) {
       // 结构候选的下标是全局原子下标（顶层时与位置一致）
       if (candidate.from !== from) continue;
       const to = candidate.to + 1;
@@ -218,7 +225,7 @@ async function solveRange(
       const slots: StructureSlotResult[] = [];
       let slotScore = 0;
       for (const slot of candidate.slots) {
-        const solved = await solveRange(ctx, slot.atoms, []);
+        const solved = await solveRange(ctx, slot.atoms, [], true);
         slotScore += solved.score;
         slots.push({ role: slot.role, glyphs: solved.glyphs });
       }
@@ -257,50 +264,68 @@ async function solveRange(
     }
 
     // 角标：前面那个字形带一个小字（"x²"）
-    for (const state of current) {
-      const base = scriptBase(state, scene.metrics.charHeight);
-      if (!base) continue;
-      for (let len = 1; len <= maxAtoms; len++) {
-        const to = from + len;
-        if (to > n) break;
-        const markAtoms = atoms.slice(from, to);
-        const markStrokes: Stroke[] = [];
-        for (const i of markAtoms) markStrokes.push(...scene.atoms[i]!.strokes);
-        const markBox = unionBox(markAtoms.map((i) => scene.atoms[i]!.box));
-        const mark: MarkInfo = { box: markBox, label: '', strokes: markStrokes };
-        // 大小要对，还不能是"几条横线堆在一起"（等号、减号）
-        if (!isScriptMark(mark, scene.metrics.charHeight)) continue;
-        const position = scriptPosition([mark], base.info, scene.metrics);
+    //
+    // 角标的原子范围只跟位置有关，跟状态无关 ——
+    // 所以"解这个角标"这一步在外面做一次，
+    // 别在每个状态里重解一遍（分类有缓存，搜索没有）。
+    const scriptMarks: {
+      to: number;
+      markAtoms: number[];
+      markBox: Box;
+      solved: ResolvedRow;
+    }[] = [];
+    for (let len = 1; len <= maxAtoms; len++) {
+      if (nested) break;
+      const to = from + len;
+      if (to > n) break;
+      const markAtoms = atoms.slice(from, to);
+      const markStrokes: Stroke[] = [];
+      for (const i of markAtoms) markStrokes.push(...scene.atoms[i]!.strokes);
+      const markBox = unionBox(markAtoms.map((i) => scene.atoms[i]!.box));
+      const mark: MarkInfo = { box: markBox, label: '', strokes: markStrokes };
+      // 大小要对，还不能是"几条横线堆在一起"（等号、减号）
+      if (!isScriptMark(mark, scene.metrics.charHeight)) continue;
+      const solved = await solveRange(ctx, markAtoms, [], true);
+      if (!solved.glyphs.length) continue;
+      scriptMarks.push({ to, markAtoms, markBox, solved });
+    }
+
+    for (const mark of scriptMarks) {
+      for (const state of current) {
+        const base = scriptBase(state, scene.metrics.charHeight);
+        if (!base) continue;
+        const position = scriptPosition(
+          [{ box: mark.markBox, label: '', strokes: [] }],
+          base.info,
+          scene.metrics,
+        );
         if (!position) continue;
         // 角标要紧挨着基座
-        const gap = (markBox.x - (base.box.x + base.box.w)) / scene.metrics.charHeight;
+        const gap = (mark.markBox.x - (base.box.x + base.box.w)) / scene.metrics.charHeight;
         if (gap < -0.1 || gap > SCRIPT_GAP_RATIO) continue;
-
-        const solved = await solveRange(ctx, markAtoms, []);
-        if (!solved.glyphs.length) continue;
 
         // 角标在文法里跟基座是**一个操作数**（"x²" 是一个 x），
         // 所以文法状态照旧 —— 基座那一步已经算过了。
         const token = position === 'sup' ? '\\sup' : '\\sub';
-        layers[to]!.push({
-          atom: to,
+        layers[mark.to]!.push({
+          atom: mark.to,
           grammar: state.grammar,
           glyphs: [
             ...state.glyphs.slice(0, base.start),
             {
               text: token,
-              bbox: unionBox([base.box, markBox]),
-              atoms: [...base.glyphs.flatMap((g) => g.atoms), ...markAtoms],
+              bbox: unionBox([base.box, mark.markBox]),
+              atoms: [...base.glyphs.flatMap((g) => g.atoms), ...mark.markAtoms],
               slots: [
                 { role: 'base', glyphs: base.glyphs },
-                { role: 'mark', glyphs: solved.glyphs },
+                { role: 'mark', glyphs: mark.solved.glyphs },
               ],
             },
           ],
           labels: [...state.labels.slice(0, base.start), token],
           score: state.score
-            + solved.score
-            - scriptOffsetPenalty(position, markBox, base.box, scene.metrics.charHeight)
+            + mark.solved.score
+            - scriptOffsetPenalty(position, mark.markBox, base.box, scene.metrics.charHeight)
               * weights.structure,
         });
       }
