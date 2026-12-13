@@ -1,0 +1,1 @@
+[ { "name": "base", "env": {} }, { "name": "fixed40", "env": { "BENCH_FIXEDCUT": "0.4" } }, { "name": "fixed60", "env": { "BENCH_FIXEDCUT": "0.6" } }, { "name": "base95", "env": { "BENCH_BASELINE": "0.95" } }, { "name": "cutmid15", "env": { "BENCH_CUTMID": "0.15" } }, { "name": "boundary50", "env": { "BENCH_BOUNDARY": "0.5" } } ]

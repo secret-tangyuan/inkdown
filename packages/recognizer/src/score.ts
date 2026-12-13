@@ -64,6 +64,14 @@ export interface ScoreWeights {
   dashPrior: number;
   /** 结构候选的几何分（分式、根号）的权重 */
   structure: number;
+  /**
+   * 固定切点的门槛（相对字高）。
+   *
+   * 间隙到这个比例以上，两个原子一定不是同一个符号 ——
+   * 这是一条**硬约束**（求解器不许跨过去），
+   * 门槛定得太小会把一个符号劈成两半（符号准确率掉得最狠的就是这个）。
+   */
+  fixedCut: number;
 }
 
 export const DEFAULT_WEIGHTS: ScoreWeights = {
@@ -73,12 +81,13 @@ export const DEFAULT_WEIGHTS: ScoreWeights = {
   boundary: 1,
   unfinished: 1.5,
   invalid: 12,
-  cutMid: 0.08,
+  cutMid: 0.05,
   cutSlope: 0.045,
   dotPrior: DOT_PRIOR,
   dotSuppress: DOT_SUPPRESS,
   dashPrior: DASH_PRIOR,
   structure: 1,
+  fixedCut: 0.3,
 };
 
 /**

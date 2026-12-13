@@ -121,6 +121,22 @@ test('设置面板点外面立刻消失', async ({ page }) => {
   await expect(page.locator('#settings-panel')).toBeHidden();
 });
 
+test('识别（高级）里只给三个旋钮，改了会记住', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#btn-settings');
+  const block = page.locator('#settings-panel .block', { hasText: '识别（高级）' });
+  await expect(block).toBeVisible();
+  // 三个旋钮：切分松紧、候选数、复核门槛（两个滑块 + 一排候选数）
+  await expect(block.locator('.slider')).toHaveCount(2);
+  await expect(block.locator('.segmented button')).toHaveCount(3);
+
+  await block.locator('.segmented button', { hasText: '12' }).click();
+  await page.reload();
+  await page.click('#btn-settings');
+  const again = page.locator('#settings-panel .block', { hasText: '识别（高级）' });
+  await expect(again.locator('.segmented button[aria-pressed="true"]')).toHaveText('12');
+});
+
 test('粗细滑块改了立刻生效，不用关面板', async ({ page }) => {
   await page.goto('/');
   await openToolSettings(page, 'pen');

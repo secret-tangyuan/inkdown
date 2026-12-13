@@ -42,6 +42,23 @@ function lineParses(line: RecognizedLine): boolean {
 export const SCORE_FLOOR = -0.4;
 
 /**
+ * 当前的复核门槛。
+ *
+ * 默认是上面那个数（dev 集上定的 ✓）；界面的「高级」里可以调 ——
+ * 写得潦草、多复核几行更稳，就把门槛调低。
+ */
+let scoreFloor = SCORE_FLOOR;
+
+export function getScoreFloor(): number {
+  return scoreFloor;
+}
+
+export function setScoreFloor(value: number): void {
+  if (!Number.isFinite(value)) return;
+  scoreFloor = Math.min(0, Math.max(-2, value));
+}
+
+/**
  * 判断首选后端这一行的结果是否可用。
  *
  * 两条：
@@ -60,7 +77,7 @@ export function isAcceptableLine(line: RecognizedLine): boolean {
   if (line.tokens.length === 0) return false;
   if (!lineParses(line)) return false;
   if (line.score === undefined) return true;
-  return line.score / line.tokens.length >= SCORE_FLOOR;
+  return line.score / line.tokens.length >= scoreFloor;
 }
 
 /** 整页都可用的判据（级联之外的地方用）。 */

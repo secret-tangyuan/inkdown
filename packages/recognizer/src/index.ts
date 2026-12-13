@@ -5,6 +5,7 @@ export * from './classify.js';
 export * from './scene.js';
 export * from './structures.js';
 export * from './score.js';
+export * from './tuning.js';
 export * from './resolve.js';
 export * from './segment.js';
 export * from './symbols.js';

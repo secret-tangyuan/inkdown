@@ -9,6 +9,7 @@ import { topK, type Classify } from '../classify.js';
 import { buildScene } from '../scene.js';
 import type { ScoreWeights } from '../score.js';
 import { resolveScene, type Glyph } from '../resolve.js';
+import { getTuning } from '../tuning.js';
 import { rowMetrics, type RowMetrics } from '../metrics.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
 import { detectColumnLayout, type ColumnLayout } from '../column.js';
@@ -47,14 +48,6 @@ export interface OnnxBackendOptions {
   maxAtoms?: number;
   /** 求解器：每个位置留几条候选（默认 8） */
   beamWidth?: number;
-  /**
-   * 上下标也交给求解器。
-   *
-   * 求解器还不会认角标（结构候选是阶段 3 的事），
-   * 所以默认关着：带角标的行走老路。
-   * 打开只是量一下"求解器读角标会读成什么样"，不是产品开关。
-   */
-  solverScripts?: boolean;
   /**
    * 打分权重（求解器用）。
    *
@@ -117,9 +110,14 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
     return { ...guess, label: toInternalSymbol(guess.label) };
   };
 
-  // 求解器要的是候选，不是答案：前 k 个标签与概率
+  // 求解器要的是候选，不是答案：前 k 个标签与概率。
+  //
+  // 候选数与切分松紧来自集中设置（`tuning.ts`）——
+  // 界面上调一处，底下各处读同一份。
+  const tuning = getTuning();
+  const topKCount = options.topK ?? tuning.topK;
   const classifyCandidates: Classify = async (strokes) => {
-    const candidates = topK(await logitsOf(strokes), vocab.labels, options.topK ?? 8, options.temperature ?? 1);
+    const candidates = topK(await logitsOf(strokes), vocab.labels, topKCount, options.temperature ?? 1);
     return candidates.map((c) => ({ ...c, label: toInternalSymbol(c.label) }));
   };
 
@@ -133,11 +131,14 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
 
     // 纯横排的行走求解器：切分与标签一起解。
     //
-    // 上下标还算结构：求解器还不会认角标（下一阶段才接进去），
-    // 让它把 "x²" 平铺成 "x2" 就把结构读法弄丢了。
     // 分式与根号已经进求解器了（`structures.ts`）——
     // 它们是候选，与行内符号一起争总分，不是几何先定的结果。
-    const scripted = options.solverScripts !== true && hasScript(row.strokes, metrics);
+    //
+    // 角标（上下标）还留在老路：量过了（dev 集 300 条），
+    // 角标进求解器语义 +1.5 个点（全量）、script 层 +10 个点，
+    // 但符号 −1.0、结构签名 −2.9 —— 结构签名退步，划不来。
+    // 求解器自己也会认角标（几何没认出来的那种行），只是带角标的行不走它。
+    const scripted = hasScript(row.strokes, metrics);
     // 竖式也是结构：几行右对齐、上下叠着，x 投影切不开。
     // 求解器是横排的行 —— 竖式走老路（列检测器认得出骨架）。
     const column = scripted ? null : detectColumnLayout(row.strokes, metrics.charHeight);
@@ -145,7 +146,12 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
       const scene = buildScene(row);
       const resolved = await resolveScene(scene, {
         classify: classifyCandidates,
-        weights: options.weights,
+        weights: {
+          // 切分松紧：没显式给就听集中设置的
+          ...(options.weights ?? {}),
+          ...(options.weights?.cutMid === undefined ? { cutMid: tuning.cutMid } : {}),
+        },
+        structures: tuning.structures,
         ...(options.maxAtoms !== undefined ? { maxAtoms: options.maxAtoms } : {}),
         ...(options.beamWidth !== undefined ? { beamWidth: options.beamWidth } : {}),
       });

@@ -9,7 +9,7 @@
 //
 // 调参用的旋钮（不设就用产品里的默认值）：
 //   BENCH_BASELINE / BENCH_CUTMID / BENCH_CUTSLOPE / BENCH_GRAMMAR /
-//   BENCH_BOUNDARY / BENCH_TEMPERATURE / BENCH_TOPK / BENCH_SOLVER_SCRIPTS
+//   BENCH_BOUNDARY / BENCH_TEMPERATURE / BENCH_TOPK
 //
 // 判据都在页面里算：core 是 TypeScript 源码，Node 直接 import 不了。
 import { chromium } from 'playwright';
@@ -51,13 +51,14 @@ const dotSuppress = num('BENCH_DOTSUPPRESS');
 if (dotSuppress !== undefined) weights.dotSuppress = dotSuppress;
 const dashPrior = num('BENCH_DASHPRIOR');
 if (dashPrior !== undefined) weights.dashPrior = dashPrior;
+const fixedCut = num('BENCH_FIXEDCUT');
+if (fixedCut !== undefined) weights.fixedCut = fixedCut;
 const knobs = {
   weights: Object.keys(weights).length ? weights : undefined,
   temperature: num('BENCH_TEMPERATURE'),
   topK: num('BENCH_TOPK'),
   maxAtoms: num('BENCH_MAXATOMS'),
   beamWidth: num('BENCH_BEAM'),
-  solverScripts: process.env.BENCH_SOLVER_SCRIPTS === '1' ? true : undefined,
   // BENCH_SOLVER=0 走老路（几何切分 + 逐段分类），
   // 用来在同一份数据上对比两条路的取舍。
   solver: process.env.BENCH_SOLVER === '0' ? false : undefined,

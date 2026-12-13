@@ -26,16 +26,21 @@ import {
   readBinding,
   type LayoutNode,
 } from '@inkdown/core';
-import { analyzePage, applyEdits, createRegistry, insertAt, removeAt, replaceAt, slotsOf, textsOf } from '@inkdown/recognizer';
+import { analyzePage, applyEdits, createRegistry, insertAt, removeAt, replaceAt, setTuning, slotsOf, textsOf } from '@inkdown/recognizer';
 import type { RecognizedLine, Recognizer, TokenEdits } from '@inkdown/recognizer';
 import {
   BLOCKS,
   BLOCK_LABELS,
   BLOCK_ORDER,
   PEN_COLORS,
+  CUT_MID_MAX,
+  CUT_MID_MIN,
   PEN_RATIO_MAX,
   PEN_RATIO_MIN,
   PEN_RATIO_STEP,
+  SCORE_FLOOR_MAX,
+  SCORE_FLOOR_MIN,
+  TOP_K_CHOICES,
   clampPenRatio,
   loadSettings,
   loadUsage,
@@ -46,7 +51,7 @@ import {
   type RenderMode,
   type Usage,
 } from './settings';
-import { buildRecognizer } from './accept';
+import { buildRecognizer, setScoreFloor } from './accept';
 import { createGuide, guideSeen } from './guide';
 import { onSplashDone } from './splash';
 import {
@@ -298,6 +303,19 @@ export function mount(root: HTMLElement): void {
   let updateStatus: UpdateStatus | null = null;
   const registry = createRegistry({ vlmEndpoint: () => vlmEndpoint });
   const settings = loadSettings();
+
+  /**
+   * 把设置里与识别有关的那几个值推到识别层。
+   *
+   * 识别层的旋钮集中在 `recognizer` 的 `tuning.ts`（一处 ✓），
+   * 复核门槛是应用层的事（`accept.ts` ✓）。
+   * 改了要重建识别器：旋钮是在建后端时读进去的。
+   */
+  function applyRecognitionTuning(): void {
+    setTuning({ cutMid: settings.cutMid, topK: settings.topK });
+    setScoreFloor(settings.scoreFloor);
+  }
+  applyRecognitionTuning();
   const usage: Usage = loadUsage();
   const detailNote = document.createElement('p');
   detailNote.className = 'field-note';
@@ -1611,6 +1629,52 @@ export function mount(root: HTMLElement): void {
     map.set(id, set);
   }
 
+
+  /** 设置面板里的一个滑块字段。 */
+  function sliderField(options: {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    step: number;
+    ariaLabel: string;
+    format: (value: number) => string;
+    onInput: (value: number) => void;
+    onDone: () => void;
+  }): HTMLElement {
+    const field = document.createElement('div');
+    field.className = 'field';
+    const head = document.createElement('div');
+    head.className = 'field-head';
+    const label = document.createElement('span');
+    label.className = 'field-label';
+    label.textContent = options.label;
+    const value = document.createElement('span');
+    value.className = 'field-value';
+    value.textContent = options.format(options.value);
+    head.append(label, value);
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'slider';
+    slider.min = String(options.min);
+    slider.max = String(options.max);
+    slider.step = String(options.step);
+    slider.value = String(options.value);
+    slider.setAttribute('aria-label', options.ariaLabel);
+    slider.addEventListener('input', () => {
+      const v = Number(slider.value);
+      options.onInput(v);
+      value.textContent = options.format(v);
+    });
+    slider.addEventListener('change', () => {
+      options.onDone();
+    });
+
+    field.append(head, slider);
+    return field;
+  }
+
   function penRatioField(): HTMLElement {
     const field = document.createElement('div');
     field.className = 'field';
@@ -2260,6 +2324,99 @@ export function mount(root: HTMLElement): void {
 
     engineBlock.append(engineHead, engineBody);
     settingsBody.appendChild(engineBlock);
+
+    // 识别（高级）：识别层底层旋钮集中在这儿，只给三个
+    // —— 旋钮一多就成了参数的展台，用户要问"该调哪个"。
+    // 默认值都是量出来的，一般不用动；写得特别挤或特别散时才动。
+    const advBlock = document.createElement('div');
+    advBlock.className = 'block';
+    const advHead = document.createElement('header');
+    advHead.className = 'block-head';
+    const advIcon = document.createElement('span');
+    advIcon.className = 'block-icon';
+    advIcon.innerHTML = cpuIcon;
+    const advName = document.createElement('span');
+    advName.className = 'block-name';
+    advName.textContent = '识别（高级）';
+    advHead.append(advIcon, advName);
+    const advBody = document.createElement('div');
+    advBody.className = 'block-body';
+
+    advBody.appendChild(sliderField({
+      label: '切分松紧',
+      value: settings.cutMid,
+      min: CUT_MID_MIN,
+      max: CUT_MID_MAX,
+      step: 0.005,
+      ariaLabel: '切分松紧',
+      format: (v) => (v < 0.05 ? '紧（多切几刀）' : v > 0.08 ? '松（少切几刀）' : '标准'),
+      onInput: (v) => {
+        settings.cutMid = v;
+      },
+      onDone: () => {
+        applyRecognitionTuning();
+        saveSettings(settings);
+        recognizer = null;
+        outcomeCache.clear();
+        tokenEdits.clear();
+        void recognize();
+      },
+    }));
+
+    const topKField = document.createElement('div');
+    topKField.className = 'field';
+    const topKLabel = document.createElement('div');
+    topKLabel.className = 'field-label';
+    topKLabel.textContent = '候选数';
+    const topKSeg = document.createElement('div');
+    topKSeg.className = 'segmented';
+    for (const k of TOP_K_CHOICES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = String(k);
+      btn.setAttribute('aria-pressed', String(settings.topK === k));
+      btn.addEventListener('click', () => {
+        settings.topK = k;
+        applyRecognitionTuning();
+        saveSettings(settings);
+        recognizer = null;
+        outcomeCache.clear();
+        tokenEdits.clear();
+        renderSettingsPanel();
+        void recognize();
+      });
+      topKSeg.appendChild(btn);
+    }
+    topKField.append(topKLabel, topKSeg);
+    advBody.appendChild(topKField);
+
+    advBody.appendChild(sliderField({
+      label: '复核门槛',
+      value: settings.scoreFloor,
+      min: SCORE_FLOOR_MIN,
+      max: SCORE_FLOOR_MAX,
+      step: 0.1,
+      ariaLabel: '复核门槛',
+      format: (v) => (v <= -0.9 ? '多复核（更稳）' : v >= -0.1 ? '少复核（更快）' : '标准'),
+      onInput: (v) => {
+        settings.scoreFloor = v;
+      },
+      onDone: () => {
+        applyRecognitionTuning();
+        saveSettings(settings);
+        outcomeCache.clear();
+        void recognize();
+      },
+    }));
+
+    const advNote = document.createElement('p');
+    advNote.className = 'field-note';
+    advNote.textContent = '默认值是量出来的，一般不用动。写得特别挤就调紧切分，写得特别散就调松。';
+    advBody.appendChild(advNote);
+
+    advBlock.append(advHead, advBody);
+    settingsBody.appendChild(advBlock);
+
 
     // 模型资源：小安装包里没有模型，这里能看、能下载、能删
     if (canHostInference()) {

@@ -44,6 +44,17 @@ export interface Settings {
    * 换自己的服务器就改这个地址：那儿要有 resources.json 和清单里的文件。
    */
   resourceUrl: string;
+  /**
+   * 切分松紧：间隙到这个比例（相对字高）算"多半要切开"。
+   *
+   * 写得挤就调小（多切几刀），写得散就调大。
+   * 默认值是量出来的，一般不用动。
+   */
+  cutMid: number;
+  /** 分类器给几个候选：越多越慢，认错时回旋余地越大。 */
+  topK: number;
+  /** 复核门槛：这一行的平均分低于它就送复核。调低更稳（复核更多）。 */
+  scoreFloor: number;
 }
 
 const KEY = 'inkdown.settings.v1';
@@ -118,7 +129,19 @@ const DEFAULTS: Settings = {
   pinned: [...DEFAULT_PINNED],
   dockShowFrequent: false,
   resourceUrl: DEFAULT_RESOURCE_URL,
+  cutMid: 0.05,
+  topK: 8,
+  scoreFloor: -0.4,
 };
+
+/** 切分松紧的可调范围。 */
+export const CUT_MID_MIN = 0.03;
+export const CUT_MID_MAX = 0.16;
+/** 候选数的可选值。 */
+export const TOP_K_CHOICES = [4, 8, 12] as const;
+/** 复核门槛的可调范围。 */
+export const SCORE_FLOOR_MIN = -2;
+export const SCORE_FLOOR_MAX = 0;
 
 /** 旧版本的粗细档位，换算成比例 */
 const LEGACY_RATIO: Record<string, number> = { thin: 0.028, normal: 0.05, bold: 0.085 };
@@ -153,10 +176,21 @@ export function loadSettings(): Settings {
         typeof parsed.resourceUrl === 'string' && parsed.resourceUrl.trim()
           ? parsed.resourceUrl.trim()
           : DEFAULTS.resourceUrl,
+      cutMid: clampNumber(parsed.cutMid, DEFAULTS.cutMid, CUT_MID_MIN, CUT_MID_MAX),
+      topK: TOP_K_CHOICES.includes(parsed.topK as (typeof TOP_K_CHOICES)[number])
+        ? (parsed.topK as number)
+        : DEFAULTS.topK,
+      scoreFloor: clampNumber(parsed.scoreFloor, DEFAULTS.scoreFloor, SCORE_FLOOR_MIN, SCORE_FLOOR_MAX),
     };
   } catch {
     return { ...DEFAULTS };
   }
+}
+
+/** 夹在范围内的数（不是数就用默认）。 */
+function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
 }
 
 export function saveSettings(settings: Settings): void {

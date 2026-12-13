@@ -7,7 +7,7 @@ import {
 } from '@inkdown/core';
 import type { Box, Stroke } from '@inkdown/ink';
 import { candidateFloor, type Candidate, type Classify } from './classify.js';
-import { buildScene, FIXED_CUT_GAP, type Scene } from './scene.js';
+import { buildScene, type Scene } from './scene.js';
 import {
   adjustByShape,
   cutCost,
@@ -345,7 +345,7 @@ async function solveRange(
         const to = from + len;
         if (to > n) break;
         // 不能跨过固定切点：那里的间隙太大，不可能是同一个符号
-        if (len > 1 && gapBetween(scene, atoms[to - 2]!, atoms[to - 1]!) >= FIXED_CUT_GAP) break;
+        if (len > 1 && gapBetween(scene, atoms[to - 2]!, atoms[to - 1]!) >= weights.fixedCut) break;
 
         const range = atoms.slice(from, to);
         const candidates = await ctx.classifyRange(range);
