@@ -46,7 +46,8 @@ DEFAULT_JSONL_ROOT = 'data/corpus'
 DEFAULT_INKML_ROOT = 'data/raw/inkml'
 
 # 缓存文件的格式版本：布局一改就把它加一，旧缓存自然作废
-_CACHE_FORMAT = 4
+# 5 = inkml 解析改成按通道数读（三通道的时间戳不再被当成坐标）
+_CACHE_FORMAT = 5
 
 
 class Corpus:
