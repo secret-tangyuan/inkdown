@@ -56,6 +56,9 @@ const knobs = {
   temperature: num('BENCH_TEMPERATURE'),
   topK: num('BENCH_TOPK'),
   solverScripts: process.env.BENCH_SOLVER_SCRIPTS === '1' ? true : undefined,
+  // BENCH_SOLVER=0 走老路（几何切分 + 逐段分类），
+  // 用来在同一份数据上对比两条路的取舍。
+  solver: process.env.BENCH_SOLVER === '0' ? false : undefined,
 };
 if (Object.values(knobs).some((v) => v !== undefined)) {
   console.log('旋钮：', JSON.stringify(knobs));
