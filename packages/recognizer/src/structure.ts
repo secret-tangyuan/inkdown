@@ -1,5 +1,6 @@
 import { pointsBox, type Box, type Stroke } from '@inkdown/ink';
-import { isFlatMark, isHorizontalLine } from './lines.js';
+import { isFlatMark } from './lines.js';
+import { boxesOverlap, containedInBar, findBarGroups, findRadical, unionBoxes } from './structures.js';
 import type { RowMetrics } from './metrics.js';
 
 /**
@@ -31,30 +32,15 @@ export type Shape =
   | { kind: 'fraction'; numerator: Group; bar: Group; denominator: Group }
   | { kind: 'root'; sign: Group; body: Group };
 
-/** 分数线的最小长度（相对字高）。比这短的横笔是减号。 */
-const BAR_MIN_RATIO = 0.4;
-/** 分数线的厚度上限（相对字高）。 */
-const BAR_THIN_RATIO = 0.15;
+/**
+ * 分数线与角标的阈值都在 `structures.ts`（结构候选）与下面（角标判定）。
+ * 这一层是老路：几何先定了结构，分类器只能在框里认符号。
+ */
+
 /** 分数线与内容的错开容忍（相对字高）。 */
 const BAR_CLEAR_RATIO = 0.12;
-/** 内容允许超出横杠的范围（相对横杠长度）。 */
-const BAR_CONTENT_SLACK = 0.2;
 /** 内容要紧贴横杠：最近的那一笔离横杠不能太远（相对字高）。 */
 const BAR_NEAR_RATIO = 0.5;
-/** 两段同一条分数线的最大垂直错开（相对字高）。 */
-const BAR_MERGE_RATIO = 0.08;
-/** 同一条分数线上两段之间的最大断裂（相对字高）。 */
-const BAR_GAP_RATIO = 0.3;
-/** 根号的钩：右端要落在顶盖左端附近（相对字高）。 */
-const HOOK_END_RATIO = 0.2;
-/** 根号的钩要往下扎多深（相对字高）。 */
-const HOOK_DEPTH_RATIO = 0.12;
-/** 根号的钩至少这么宽（相对字高）：一根竖线不是钩。 */
-const HOOK_WIDTH_RATIO = 0.05;
-/** 根号的钩最高只能这么高（相对字高）：钩从顶盖的高度扎到底，就是一个整字高。 */
-const HOOK_HEIGHT_RATIO = 1.3;
-/** 钩的上端不能高出顶盖太多（相对字高）：钩是挂在顶盖上的，不是从上面伸下来的。 */
-const HOOK_ABOVE_RATIO = 0.15;
 /** 角标相对基座的偏移（相对字高）：不到这个距离不算偏上或偏下。 */
 const SCRIPT_OFFSET_RATIO = 0.2;
 /** 基座最小多大（相对字高）：小数点那么小的东西当不了基座。 */
@@ -165,75 +151,6 @@ export function buildShapes(strokes: readonly Stroke[], charHeight: number): Sha
 
   shapes.sort((a, b) => a.x - b.x);
   return shapes.map((s) => s.shape);
-}
-
-/**
- * 根号：顶盖左端挂着一个钩，钩下面是被开方式。
- *
- * 钩是判据的关键 —— 顶盖本身只是一根横线，
- * 光有横线认不出根号（分数线也是横线，减号也是横线）。
- */
-function findRadical(
-  strokes: readonly Stroke[],
-  boxes: readonly Box[],
-  bar: { indices: number[]; box: Box },
-  charHeight: number,
-  used: ReadonlySet<number>,
-): { sign: number[]; body: number[] } | null {
-  // 钩：顶盖左端挂着它，右端落在顶盖的左端，并且往下扎了一段。
-  // 钩的左端要在顶盖左边 —— 根号是甩出去的，
-  // 顶盖正下方竖着的那一笔是别的符号的一部分，不是钩。
-  let hookIndex = -1;
-  let best = Infinity;
-  for (let i = 0; i < strokes.length; i++) {
-    if (used.has(i)) continue;
-    if (bar.indices.includes(i)) continue;
-    const b = boxes[i]!;
-    if (b.x >= bar.box.x - charHeight * 0.02) continue;
-    if (b.w < charHeight * HOOK_WIDTH_RATIO) continue;
-    // 钩是个记号，不是正文：太高太长的笔画是数字，不是勾
-    if (b.h > charHeight * HOOK_HEIGHT_RATIO) continue;
-    // 钩挂在顶盖上：它的上端不会高出顶盖太多
-    if (b.y < bar.box.y - charHeight * HOOK_ABOVE_RATIO) continue;
-    const distance = Math.abs(b.x + b.w - bar.box.x);
-    if (distance > charHeight * HOOK_END_RATIO) continue;
-    if (b.y + b.h < bar.box.y + charHeight * HOOK_DEPTH_RATIO) continue;
-    if (distance >= best) continue;
-    best = distance;
-    hookIndex = i;
-  }
-  if (hookIndex < 0) return null;
-
-  // 根号这个记号由钩与顶盖组成：钩常是两笔，下去的那一笔与上来的那一笔在拐角处相交
-  const sign = [hookIndex, ...bar.indices];
-  const hookBox = boxes[hookIndex]!;
-  for (let i = 0; i < strokes.length; i++) {
-    if (used.has(i)) continue;
-    if (sign.includes(i)) continue;
-    if (bar.indices.includes(i)) continue;
-    if (boxesOverlap(boxes[i]!, hookBox)) sign.push(i);
-  }
-
-  // 被开方式：顶盖下面、落在顶盖范围内的内容。
-  // 内容不能与顶盖相接 —— 穿过顶盖的那一笔是加号的竖笔，不是被开方式。
-  const body: number[] = [];
-  for (let i = 0; i < strokes.length; i++) {
-    if (used.has(i)) continue;
-    if (sign.includes(i)) continue;
-    if (bar.indices.includes(i)) continue;
-    const b = boxes[i]!;
-    if (!containedInBar(b, bar.box)) continue;
-    if (boxesOverlap(b, bar.box)) continue;
-    if (b.y < bar.box.y + bar.box.h - charHeight * BAR_CLEAR_RATIO) continue;
-    body.push(i);
-  }
-  if (body.length === 0) return null;
-
-  // 内容要紧贴顶盖
-  const nearest = Math.min(...body.map((i) => boxes[i]!.y));
-  if (nearest > bar.box.y + bar.box.h + charHeight * BAR_NEAR_RATIO) return null;
-
-  return { sign, body };
 }
 
 /**
@@ -400,96 +317,7 @@ function isScriptSize(box: Box, charHeight: number): boolean {
   return size >= charHeight * SCRIPT_MIN_RATIO && size <= charHeight * SCRIPT_MAX_RATIO;
 }
 
-/**
- * 找分数线。
- *
- * 分数线是细长的横笔。有时人分两截画，
- * 所以要把同一水平线上的几截并成一根。
- */
-function findBarGroups(
-  strokes: readonly Stroke[],
-  boxes: readonly Box[],
-  charHeight: number,
-): { indices: number[]; box: Box }[] {
-  const candidates: number[] = [];
-  for (let i = 0; i < strokes.length; i++) {
-    const b = boxes[i]!;
-    if (b.h > charHeight * BAR_THIN_RATIO) continue;
-    if (b.w < charHeight * BAR_MIN_RATIO) continue;
-    if (b.w < b.h * 2) continue;
-    // 真的像一根线才当横杠：手抖一笔的横线高度会超，
-    // 但它还是横线 —— 拟合一次就知道点几乎在一条直线上
-    if (!isHorizontalLine(strokes[i]!, charHeight)) continue;
-    candidates.push(i);
-  }
-  if (candidates.length === 0) return [];
-
-  const groups: number[][] = [];
-  for (const i of candidates) {
-    const bi = boxes[i]!;
-    let merged = false;
-    for (const g of groups) {
-      const gb = unionBoxes(g.map((k) => boxes[k]!));
-      const sameLine = Math.abs((bi.y + bi.h / 2) - (gb.y + gb.h / 2)) <= charHeight * BAR_MERGE_RATIO;
-      // 两段之间的空隙：重叠时是负的，量的是"隔开多远"
-      const gap = Math.max(bi.x, gb.x) - Math.min(bi.x + bi.w, gb.x + gb.w);
-      if (sameLine && gap <= charHeight * BAR_GAP_RATIO) {
-        g.push(i);
-        merged = true;
-        break;
-      }
-    }
-    if (!merged) groups.push([i]);
-  }
-
-  return groups.map((g) => ({ indices: g, box: unionBoxes(g.map((k) => boxes[k]!)) }));
-}
-
-/**
- * 一块笔画是不是落在横杠的范围里。
- *
- * 用包含而不是重叠：完全竖直的笔画宽度为零，
- * 算重叠永远是零，会被误判成"不在横杠底下"。
- */
-function containedInBar(box: Box, bar: Box): boolean {
-  const slack = bar.w * BAR_CONTENT_SLACK;
-  if (box.x < bar.x - slack) return false;
-  if (box.x + box.w > bar.x + bar.w + slack) return false;
-  return true;
-}
-
-/**
- * 两块笔画是不是挨在一起。
- *
- * 比较时各往外放半像素：完全竖直的笔画宽度为零，
- * 不放这半像素就永远与任何东西不重叠 ——
- * 数字的底横会被当成分数线，上下的竖笔反倒成了"内容"。
- */
-const TOUCH_EPSILON = 0.5;
-function boxesOverlap(a: Box, b: Box): boolean {
-  const ax0 = a.x - TOUCH_EPSILON;
-  const ax1 = a.x + a.w + TOUCH_EPSILON;
-  const ay0 = a.y - TOUCH_EPSILON;
-  const ay1 = a.y + a.h + TOUCH_EPSILON;
-  const bx0 = b.x - TOUCH_EPSILON;
-  const bx1 = b.x + b.w + TOUCH_EPSILON;
-  const by0 = b.y - TOUCH_EPSILON;
-  const by1 = b.y + b.h + TOUCH_EPSILON;
-  return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
-}
-
 function groupOf(strokes: readonly Stroke[], boxes: readonly Box[], indices: readonly number[]): Group {
   const picked = indices.map((i) => strokes[i]!);
   return { strokes: picked, box: unionBoxes(indices.map((i) => boxes[i]!)) };
-}
-
-function unionBoxes(boxes: readonly Box[]): Box {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const b of boxes) {
-    if (b.x < minX) minX = b.x;
-    if (b.y < minY) minY = b.y;
-    if (b.x + b.w > maxX) maxX = b.x + b.w;
-    if (b.y + b.h > maxY) maxY = b.y + b.h;
-  }
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }

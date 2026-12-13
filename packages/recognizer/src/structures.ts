@@ -276,7 +276,7 @@ function rootCandidate(
  * 钩是判据的关键 —— 顶盖本身只是一根横线，
  * 光有横线认不出根号（分数线也是横线，减号也是横线）。
  */
-function findRadical(
+export function findRadical(
   strokes: readonly Stroke[],
   boxes: readonly Box[],
   bar: { indices: number[]; box: Box },
@@ -345,7 +345,7 @@ function findRadical(
  * 分数线是细长的横笔。有时人分两截画，
  * 所以要把同一水平线上的几截并成一根。
  */
-function findBarGroups(
+export function findBarGroups(
   strokes: readonly Stroke[],
   boxes: readonly Box[],
   charHeight: number,
@@ -390,7 +390,7 @@ function findBarGroups(
  * 用包含而不是重叠：完全竖直的笔画宽度为零，
  * 算重叠永远是零，会被误判成"不在横杠底下"。
  */
-function containedInBar(box: Box, bar: Box): boolean {
+export function containedInBar(box: Box, bar: Box): boolean {
   const slack = bar.w * BAR_CONTENT_SLACK;
   if (box.x < bar.x - slack) return false;
   if (box.x + box.w > bar.x + bar.w + slack) return false;
@@ -405,7 +405,7 @@ function containedInBar(box: Box, bar: Box): boolean {
  * 数字的底横会被当成分数线，上下的竖笔反倒成了"内容"。
  */
 const TOUCH_EPSILON = 0.5;
-function boxesOverlap(a: Box, b: Box): boolean {
+export function boxesOverlap(a: Box, b: Box): boolean {
   const ax0 = a.x - TOUCH_EPSILON;
   const ax1 = a.x + a.w + TOUCH_EPSILON;
   const ay0 = a.y - TOUCH_EPSILON;
@@ -417,7 +417,7 @@ function boxesOverlap(a: Box, b: Box): boolean {
   return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
 }
 
-function unionBoxes(boxes: readonly Box[]): Box {
+export function unionBoxes(boxes: readonly Box[]): Box {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const b of boxes) {
     if (b.x < minX) minX = b.x;
