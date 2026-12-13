@@ -377,6 +377,36 @@ node tools/trace_sample.mjs      # 参数：数据文件、样本序号 —— �
 bash tools/audit_model.sh 模型目录  # 换一个模型（models/out-exp/xxx）跑一遍端到端审计
 ```
 
+**同源分层基准**（新，`data/bench/` 不入库）：语料是 InkML 格式
+（`data/raw/inkml`，一万三千条标注），图与真值来自**同一遍解析**，
+所以图与标注不可能对不上。旧语料（`data/expr/`）的图与标注是两次解析做的，
+`data/expr/test.*` 的图片路径还全指向 train 目录（671/670 条）—— 量结构的基线不能用它。
+
+```bash
+python tools/build_benchmark.py       # 建基准：dev 八千多 / test 一千六百多，按结构分层
+MSYS_NO_PATHCONV=1 node tools/bench.mjs data/bench/test.json shots/bench_test.json
+node tools/bench_stats.mjs shots/bench_test.json
+```
+
+`bench_stats.mjs` 出的几个数：
+
+- **全口径语义正确率**（方程比解、恒等式比成立、其余比值），
+  分母是"真值本身能解析成算式"的样本（真值解析不了的不算错，也不进分母）。
+- **符号准确率**分两栏：全部真值符号，以及"可赢"的那部分 ——
+  词表只有 91 个类，竖线 `|` 并进了 `1`，大写 `X P S V C Y F` 并进了小写，
+  语料真值写的是原样，拿真值跟预测逐个比，这些永远比不上。
+  `tools/symbol_equiv.py` 从 `models/train_symbols.py` 里导出别名与合并规则
+  （不重抄一份），写成 `models/out/symbols.equiv.json`。
+- **结构签名一致率**：LaTeX 里的 `\frac`/`\sqrt`/`^`/`_` 个数，对比识别树里
+  `stack`/`enclose`/`script` 的个数。
+- **切分错 vs 认错**：按包围盒重叠把预测与真值配对，数差 ≥ 2 算切分错。
+
+**旧基准与新基准的数字不可直接比**：旧的 72.7%（`horiz_train`，484 条）
+是"只含数字的横排四则"（`horizontal()` 且 `is_arith()`），
+新基准含字母、函数、希腊字母，难得多。要跟旧数字比就取新基准的 `arith` 分层。
+另外旧工具 `tools/audit_stats.mjs` 把"真值与预测都解析不了"算作一致，
+白送 19 条（484 条里）—— 这一条已经改掉，别再拿那个口径的数字做基准。
+
 **Git Bash 下要带 `MSYS_NO_PATHCONV=1`**：`/data/horiz_train.json` 这种参数
 会被 MSYS 改写成 Windows 路径，页面里的 `fetch` 就找不到文件了
 （报 "Failed to fetch"，看着像服务没起）。`audit_model.sh` 里已经带了，
@@ -420,6 +450,17 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   渲染出来是实心色块。**这会同时污染训练集和评测集**，
   此前所有模型准确率都因此作废。解析统一走 `tools/inkml_parse.py`，
   它会按"包围盒是否明显收紧"判定重复周期。
+- **inkml 的通道数不都是两个**：约九成的文件每个 trace 是 (X, Y)，
+  剩下一千多个（占 9%）是 (X, Y, 时间戳)，时间戳在两百万上下、整条 trace 单调递增。
+  按两通道成对读，第三个数会被当成 Y 坐标 —— 笔画被撑到几千像素宽，
+  包围盒乱掉，**按横坐标排出来的阅读顺序也跟着乱**：
+  `x - 3 = 2` 的真值会变成 `3 x - = 2`。
+  解析按通道数读（`inkml_parse.py` 的 `_third_is_timestamp` 判第三通道，
+  文件里混着通道的按每条 trace 判 + 多数意见）。
+  改了解析要把 `tools/symbol_corpus.py` 的 `_CACHE_FORMAT` 加一 ——
+  缓存键只看源文件与格式版本，不加一就会读到旧笔画。
+  **这一条同时污染训练集**：语料里有一部分样本来自坏笔画，
+  重训前先把缓存清掉。
 - **形状完全相同的类要合并**：'1' 与 '|' 画法一模一样，
   孤立分类只能靠猜。算术域里竖线只能是 1，合并后准确率明显提升。
 - **渲染线宽必须固定像素值**：跟着源坐标缩放走，遇到坐标尺度异常的样本会涂满整张图。
@@ -955,10 +996,16 @@ MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文�
 方程与赋值样本算成"求不出值"，虚低十几个点 ——
 文档里记的 54% / 46% 是旧口径的数字，不能当基准。
 
-当前基准（2026-12，端侧符号模型）：全口径 `horiz_train` **72.7%**（352/484）、
-`audit-arith` **63.7%**（51/80），多模态兜底触发率 **18.2% / 22.5%**。
+当前基准（2026-12，端侧符号模型）：全口径 `horiz_train` **68.2%**（330/484）、
+`audit-arith` **60.0%**（48/80），多模态兜底触发率 **17.4% / 20.0%**。
 只量端侧时用 `SKIP_VLM=1 node tools/audit_dump.mjs`（每条样本都要问一次模型，
 慢十几倍）。
+
+**这组数字比早先记的低（72.7% / 63.7%），两处原因，别当成退步**：
+一是口径 —— 旧工具把"真值与预测都解析不了"算成一致，白送 484 条里的 19 条，
+`tools/audit_stats.mjs` 已经改掉；二是真值 —— inkml 的三通道文件
+（见「踩过的坑」）此前按两通道读，包围盒与阅读顺序都是错的，
+修好之后识别对上的条数自然少了几条。**旧数字不能拿来做基准。**
 
 ### 真机验真
 

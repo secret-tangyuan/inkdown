@@ -45,8 +45,10 @@ function outcomeOf(tokens) {
 
 /** 两个结果是不是同一个。 */
 function sameOutcome(a, b) {
-  if (a.kind !== b.kind) return false;
-  if (a.kind !== 'read') return true;
+  // 只有"两边都读出了结果"才谈得上一样。
+  // 两边都解析不了不算一致 —— 那是"都没读出来"，不是"读成了一样"。
+  // 旧版本把这种情况算成一致，白送 484 条里的 19 条。
+  if (a.kind !== 'read' || b.kind !== 'read') return false;
   return a.key === b.key;
 }
 
