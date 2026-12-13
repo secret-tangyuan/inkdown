@@ -375,6 +375,27 @@ audit-arith 上 0 比 1 条、horiz_train 上 8 比 13 条，McNemar 精确 p = 
 数字 0~9、'-'、'='、`\div`、括号全对，加号 70%；
 剩下的差就是"现模型还不认识这种画法"的那部分 —— 正是要补的那部分。
 
+**把端上语料加进去重训**（2026-12 定的流程）：
+
+```bash
+python tools/make_app_corpus.py --out data/raw/app-synth --per-symbol 1200 --seed 7
+python models/train_symbols.py --dataset all,jsonl=data/raw/app-synth \
+    --merge-case --radical-hook --balanced --balance-alpha 0.25 \
+    --workers 8 --out models/out-app
+```
+
+两处都要量，缺一不可：
+**端上语料**（`+` 那一格是重点）与**主语料**（不许退步）——
+```bash
+python models/eval_symbols.py --model models/out-app/symbols.pt --split test \
+    --dataset jsonl=data/raw/app-synth --merge-case --radical-hook --workers 8
+python models/eval_symbols.py --model models/out-app/symbols.pt --split test \
+    --dataset all --merge-case --radical-hook --workers 8
+```
+
+量过再决定换不换 `models/out/`。换了要重跑 E2E ——
+端上画的加号认对了，E2E 里那条括号用例才会过。
+
 两件语料教不了的事：
 
 - **小数点**：孤立地看，一个点就是一个实心圆，与一个极小的 "0" 分不开
