@@ -268,26 +268,35 @@ async function solveRange(
     // 角标的原子范围只跟位置有关，跟状态无关 ——
     // 所以"解这个角标"这一步在外面做一次，
     // 别在每个状态里重解一遍（分类有缓存，搜索没有）。
+    //
+    // 但要先确认这一行真有可能是角标：
+    // 没有基座的时候别去猜 —— 每猜一次就是几次模型调用，
+    // 而一行有十几个位置，猜全体就是几十次（实测慢五倍）。
+    const scriptBases = current
+      .map((state) => scriptBase(state, scene.metrics.charHeight))
+      .filter((base): base is NonNullable<typeof base> => base !== null);
     const scriptMarks: {
       to: number;
       markAtoms: number[];
       markBox: Box;
       solved: ResolvedRow;
     }[] = [];
-    for (let len = 1; len <= maxAtoms; len++) {
-      if (nested) break;
-      const to = from + len;
-      if (to > n) break;
-      const markAtoms = atoms.slice(from, to);
-      const markStrokes: Stroke[] = [];
-      for (const i of markAtoms) markStrokes.push(...scene.atoms[i]!.strokes);
-      const markBox = unionBox(markAtoms.map((i) => scene.atoms[i]!.box));
-      const mark: MarkInfo = { box: markBox, label: '', strokes: markStrokes };
-      // 大小要对，还不能是"几条横线堆在一起"（等号、减号）
-      if (!isScriptMark(mark, scene.metrics.charHeight)) continue;
-      const solved = await solveRange(ctx, markAtoms, [], true);
-      if (!solved.glyphs.length) continue;
-      scriptMarks.push({ to, markAtoms, markBox, solved });
+    if (scriptBases.length) {
+      for (let len = 1; len <= maxAtoms; len++) {
+        if (nested) break;
+        const to = from + len;
+        if (to > n) break;
+        const markAtoms = atoms.slice(from, to);
+        const markStrokes: Stroke[] = [];
+        for (const i of markAtoms) markStrokes.push(...scene.atoms[i]!.strokes);
+        const markBox = unionBox(markAtoms.map((i) => scene.atoms[i]!.box));
+        const mark: MarkInfo = { box: markBox, label: '', strokes: markStrokes };
+        // 大小要对，还不能是"几条横线堆在一起"（等号、减号）
+        if (!isScriptMark(mark, scene.metrics.charHeight)) continue;
+        const solved = await solveRange(ctx, markAtoms, [], true);
+        if (!solved.glyphs.length) continue;
+        scriptMarks.push({ to, markAtoms, markBox, solved });
+      }
     }
 
     for (const mark of scriptMarks) {
