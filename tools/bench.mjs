@@ -55,6 +55,8 @@ const knobs = {
   weights: Object.keys(weights).length ? weights : undefined,
   temperature: num('BENCH_TEMPERATURE'),
   topK: num('BENCH_TOPK'),
+  maxAtoms: num('BENCH_MAXATOMS'),
+  beamWidth: num('BENCH_BEAM'),
   solverScripts: process.env.BENCH_SOLVER_SCRIPTS === '1' ? true : undefined,
   // BENCH_SOLVER=0 走老路（几何切分 + 逐段分类），
   // 用来在同一份数据上对比两条路的取舍。

@@ -43,6 +43,10 @@ export interface OnnxBackendOptions {
   topK?: number;
   /** 分类项的温度 */
   temperature?: number;
+  /** 求解器：一个字形最多吃几个原子（默认 4） */
+  maxAtoms?: number;
+  /** 求解器：每个位置留几条候选（默认 8） */
+  beamWidth?: number;
   /**
    * 上下标也交给求解器。
    *
@@ -142,6 +146,8 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
       const resolved = await resolveScene(scene, {
         classify: classifyCandidates,
         weights: options.weights,
+        ...(options.maxAtoms !== undefined ? { maxAtoms: options.maxAtoms } : {}),
+        ...(options.beamWidth !== undefined ? { beamWidth: options.beamWidth } : {}),
       });
       if (resolved.glyphs.length) {
         const built = layoutOf(resolved.glyphs);

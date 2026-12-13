@@ -1,5 +1,5 @@
 import { pointsBox, type Box, type Stroke } from '@inkdown/ink';
-import { isFlatMark } from './lines.js';
+import { isBaseSize, isScriptMark, scriptPosition, type MarkInfo, type ScriptPair } from './structures.js';
 import { boxesOverlap, containedInBar, findBarGroups, findRadical, unionBoxes } from './structures.js';
 import type { RowMetrics } from './metrics.js';
 
@@ -41,19 +41,6 @@ export type Shape =
 const BAR_CLEAR_RATIO = 0.12;
 /** 内容要紧贴横杠：最近的那一笔离横杠不能太远（相对字高）。 */
 const BAR_NEAR_RATIO = 0.5;
-/** 角标相对基座的偏移（相对字高）：不到这个距离不算偏上或偏下。 */
-const SCRIPT_OFFSET_RATIO = 0.2;
-/** 基座最小多大（相对字高）：小数点那么小的东西当不了基座。 */
-const BASE_MIN_RATIO = 0.45;
-/** 上下标的角标大小区间（相对字高）。 */
-const SCRIPT_MIN_RATIO = 0.3;
-const SCRIPT_MAX_RATIO = 0.65;
-/** 下标：角标的下沿要低于基线这个数（相对字高）。 */
-const SCRIPT_DROP_RATIO = 0.08;
-/** 上标：角标的上沿要高出基线这个数（相对字高）。 */
-const SCRIPT_RISE_RATIO = 0.55;
-/** 上标：角标的下沿也要高出基线这个数（相对字高）。 */
-const SCRIPT_CLEAR_RATIO = 0.12;
 /** 角标与基座之间的最大横向距离（相对字高）。 */
 const SCRIPT_GAP_RATIO = 0.6;
 /** 基座往前吞数位时，允许的最大断裂（相对字高）。 */
@@ -166,24 +153,6 @@ export function buildShapes(strokes: readonly Stroke[], charHeight: number): Sha
  * 基线是整行共同的，稳。
  */
 
-/** 一个待判上下标的块。 */
-export interface MarkInfo {
-  /** 这一块的范围 */
-  box: Box;
-  /** 分类器给的标签 */
-  label: string;
-  /** 这一块的笔画 */
-  strokes: readonly Stroke[];
-}
-
-export interface ScriptPair {
-  /** 基座是哪些段 */
-  base: number[];
-  /** 角标是哪些段 */
-  mark: number[];
-  position: 'sup' | 'sub';
-}
-
 export function detectScripts(
   marks: readonly MarkInfo[],
   metrics: RowMetrics,
@@ -221,73 +190,6 @@ export function detectScripts(
 
   return pairs;
 }
-
-/**
- * 这一块能不能当角标的基座。
- *
- * 基座得是个正经字形。小数点那么小的东西当不了基座 ——
- * "0.3" 里的点要是被当成基座，后面的数字就成了它的上标。
- */
-function isBaseSize(box: Box, charHeight: number): boolean {
-  const size = Math.max(box.w, box.h);
-  return size >= charHeight * BASE_MIN_RATIO;
-}
-
-/**
- * 这一块是不是角标。
- *
- * 尺寸要对，还要不是"几条横线堆在一起" ——
- * 等号是两条横线，减号是一条，它们都偏宽偏矮，
- * 尺寸上常常落进角标区间，但它们是运算符，不是角标。
- */
-function isScriptMark(mark: MarkInfo, charHeight: number): boolean {
-  if (!isScriptSize(mark.box, charHeight)) return false;
-  return !isFlatMark(mark.strokes, charHeight);
-}
-
-/**
- * 角标的位置：相对基座，也相对基线。
- *
- * 只看基线不够：加号画在数学轴上（比基线高出小半个字高），
- * 照基线看它就是个上标。可加号与基座是齐平的 ——
- * 相对基座看才对。
- *
- * 只看基座也不够：基座的中心随字形变（"1" 的中心偏上，"x" 的居中），
- * 同一个大小的块一会儿像上标一会儿像下标。基线是整行共同的，稳。
- *
- * 两条都满足才算角标。
- */
-function scriptPosition(
-  run: readonly MarkInfo[],
-  base: MarkInfo,
-  metrics: RowMetrics,
-): 'sup' | 'sub' | null {
-  const { charHeight, baseline } = metrics;
-  const offset = charHeight * SCRIPT_OFFSET_RATIO;
-  const runCentre = run.reduce((sum, m) => sum + m.box.y + m.box.h / 2, 0) / run.length;
-  const baseCentre = base.box.y + base.box.h / 2;
-  const top = Math.min(...run.map((m) => m.box.y));
-  const bottom = Math.max(...run.map((m) => m.box.y + m.box.h));
-
-  if (runCentre < baseCentre - offset) {
-    // 整个角标都在上半区
-    if (top < baseline - charHeight * SCRIPT_RISE_RATIO
-      && bottom < baseline - charHeight * SCRIPT_CLEAR_RATIO) return 'sup';
-    return null;
-  }
-  if (runCentre > baseCentre + offset) {
-    if (bottom > baseline + charHeight * SCRIPT_DROP_RATIO) return 'sub';
-    return null;
-  }
-  return null;
-}
-
-/**
- * 基座往前吞掉紧挨着的数位。
- *
- * "12²" 的基座是 "12" 两个字，不是一个 "2" ——
- * 只取最近的一个符号会把 12³ 算成 1×2³。
- */
 function extendBase(
   marks: readonly MarkInfo[],
   baseIndex: number,
@@ -310,13 +212,6 @@ function isNumberLabel(text: string): boolean {
   const head = text[0] ?? '';
   return (head >= '0' && head <= '9') || head === '.';
 }
-
-/** 这一段的大小像不像角标。 */
-function isScriptSize(box: Box, charHeight: number): boolean {
-  const size = Math.max(box.w, box.h);
-  return size >= charHeight * SCRIPT_MIN_RATIO && size <= charHeight * SCRIPT_MAX_RATIO;
-}
-
 function groupOf(strokes: readonly Stroke[], boxes: readonly Box[], indices: readonly number[]): Group {
   const picked = indices.map((i) => strokes[i]!);
   return { strokes: picked, box: unionBoxes(indices.map((i) => boxes[i]!)) };
