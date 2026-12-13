@@ -14,25 +14,16 @@ import {
   type Stroke,
 } from '@inkdown/ink';
 import {
-  checkEquation,
-  checkInequality,
-  evaluate,
-  evaluateAll,
   explainSteps,
-  format,
   formatLayout,
   formatLexemes,
   formatNumber,
   hasStructure,
+  interpret,
   normalizeLexeme,
   parse,
   parseLayout,
-  readAssignment,
   readBinding,
-  solveEquation,
-  solveRelation,
-  substitute,
-  varsIn,
   type LayoutNode,
 } from '@inkdown/core';
 import { clusterStrokesByRows, createRegistry } from '@inkdown/recognizer';
@@ -1245,123 +1236,23 @@ export function mount(root: HTMLElement): void {
     if (!parsed.ok) {
       return { ...base, result: '', unknown: false, error: parsed.error.message };
     }
-    // 上下文里的变量：同一竖带里的等式（比如 x = 3）给这一行提供变量的值
-    const bindings = { vars };
-    const context = { vars: firstValues(vars), fns: {} };
-
-    // 解集：x = 2, 3 —— x 可以是 2，也可以是 3
-    if (parsed.value.kind === 'solutionSet') {
-      const values: number[] = [];
-      for (const candidate of parsed.value.candidates) {
-        const out = evaluate(candidate, context);
-        if (!out.ok) {
-          return { ...base, result: '', unknown: false, error: out.error.message };
-        }
-        values.push(out.value);
-      }
-      // 这一行说的是"可以是哪些"，不是一道要算的题：纸面写清楚就行
-      return {
-        ...base,
-        expression: `${parsed.value.variable} = ${values.map(formatNumber).join(' 或 ')}`,
-        result: '',
-        unknown: false,
-        noAnswer: true,
-      };
+    // 怎么读这一行，由 core 的解释器说了算：
+    // 是算式、是赋值、是方程还是不等式，规则都在 core 里一处。
+    // 界面上不再认识 equation / inequality 这些形态。
+    const read = interpret(parsed.value, { vars, fns: {} });
+    if (!read.ok) {
+      return { ...base, result: '', unknown: false, error: read.error.message };
     }
-
-    // 等式没有唯一的值：两边都是数时比相等，不相等就说明写错了
-    if (parsed.value.kind === 'equation') {
-      // 赋值：x = 3 是给变量定值，不是要解的方程
-      const assignment = readAssignment(parsed.value, context);
-      if (assignment.ok && assignment.value) {
-        return { ...base, result: '', unknown: false, noAnswer: true };
-      }
-      const checked = checkEquation(parsed.value, context);
-      if (checked.ok) {
-        return {
-          ...base,
-          result: checked.value ? '两边相等' : '',
-          unknown: false,
-          ...(checked.value ? {} : { error: '两边不相等' }),
-        };
-      }
-      // 两边算不出数：那是方程，解出来
-      const solved = solveEquation(parsed.value);
-      if (solved.ok) {
-        return {
-          ...base,
-          result: solved.value
-            .map((s, i) => `${s.variable}${i + 1}=${formatNumber(s.value)}`)
-            .join(','),
-          unknown: unsure,
-          ...(showAnswer ? {} : { noAnswer: true }),
-        };
-      }
-      return { ...base, result: '', unknown: false, error: solved.error.message };
-    }
-
-    // 不等式：先看它在已知取值下成不成立，不成立就解出范围
-    if (parsed.value.kind === 'inequality') {
-      const checked = checkInequality(parsed.value, context);
-      if (checked.ok) {
-        return {
-          ...base,
-          result: checked.value ? '成立' : '',
-          unknown: false,
-          ...(checked.value ? {} : { error: '不成立' }),
-        };
-      }
-      const solved = solveRelation(parsed.value);
-      if (solved.ok) {
-        const range = solved.value;
-        return {
-          ...base,
-          result: range.kind === 'range'
-            ? `${range.variable}${range.relation}${formatNumber(range.boundary)}`
-            : range.holds ? '恒成立' : '恒不成立',
-          unknown: unsure,
-          ...(showAnswer ? {} : { noAnswer: true }),
-        };
-      }
-      return { ...base, result: '', unknown: false, error: solved.error.message };
-    }
-
-    // 题区里有已知变量就代进去：a(a+1)+b 变成 1+1+2
-    // 只在式子真的用到那个变量时才代：别的行不该因为旁边有等式就被改样。
-    // 到这里已经是普通算式了：等式与不等式里的字母是未知量，不是上下文给定的值。
-    const used = varsIn(parsed.value).filter((name) => (vars[name]?.length ?? 0) > 0);
-    const bound = used.length > 0;
-    const shown = bound ? format(substitute(parsed.value, bindings)) : expression;
-    // 只留用到的那些：纸面上代值也只代这几个
-    base.bindings = Object.fromEntries(used.map((name) => [name, vars[name]!]));
-
-    // 变量有多个候选值时逐个组合算：x 可以是 2，也可以是 3
-    const multi = used.some((name) => (vars[name]?.length ?? 0) > 1);
-    if (multi) {
-      const all = evaluateAll(parsed.value, { vars, fns: {} });
-      if (!all.ok) {
-        return { ...base, expression: shown, result: '', unknown: false, error: all.error.message };
-      }
-      return {
-        ...base,
-        expression: shown,
-        result: all.value.map(formatNumber).join(' 或 '),
-        unknown: unsure,
-        ...(showAnswer ? {} : { noAnswer: true }),
-      };
-    }
-
-    const evaluated = evaluate(parsed.value, context);
-    if (!evaluated.ok) {
-      return { ...base, expression: shown, result: '', unknown: false, error: evaluated.error.message };
-    }
+    const out = read.value;
     return {
       ...base,
-      expression: shown,
-      result: formatNumber(evaluated.value),
-      unknown: unsure,
+      expression: out.expression ?? expression,
+      result: out.result,
+      unknown: out.unsure ? unsure : false,
+      ...(out.error ? { error: out.error } : {}),
       // 这一行是题的一部分（框里但不是最后一行），不单独出答案
-      ...(showAnswer ? {} : { noAnswer: true }),
+      ...(out.answer && showAnswer ? {} : { noAnswer: true }),
+      ...(Object.keys(out.uses).length ? { bindings: out.uses } : {}),
     };
   }
 
