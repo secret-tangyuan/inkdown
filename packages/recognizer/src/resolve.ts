@@ -141,14 +141,15 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
 
         for (const candidate of candidates) {
           const step = grammarCost(state.grammar, candidate.label);
+          // 形状先验改过的概率才是"这一块有多像这个符号"，
+          // 置信度也用它 —— 小数点被先验从 2% 抬到 85%，
+          // 报原始概率的话界面会把它标成"没把握"。
+          const prob = adjustByShape(candidate.prob, candidate.label, shape, weights);
           // 分数越大越好：分类项是 log 概率（越大越可能），
           // 文法与边界都是罚分（越大越不该），所以要减掉。
           const score = state.score
             + labelCost(
-              {
-                label: candidate.label,
-                prob: adjustByShape(candidate.prob, candidate.label, shape, weights),
-              },
+              { label: candidate.label, prob },
               floor,
               weights.temperature,
               weights.baseline,
@@ -160,7 +161,7 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
             grammar: step.state,
             glyphs: [...state.glyphs, {
               text: candidate.label,
-              confidence: candidate.prob,
+              confidence: prob,
               bbox: box,
               atoms: Array.from({ length: len }, (_, k) => from + k),
             }],
