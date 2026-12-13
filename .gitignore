@@ -23,6 +23,8 @@ apps/desktop/src-tauri/target/
 shots/
 data/expr/
 data/symbols/
+# 同源评测基准（tools/build_benchmark.py 生成）：图与语料，体积大不入库
+data/bench/
 apps/web/test-results/
 apps/web/public/ort/
 apps/web/public/models/

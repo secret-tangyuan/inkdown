@@ -11,7 +11,14 @@ from inkml_parse import parse_inkml  # noqa: E402  统一解析，避免各处�
 from symbol_corpus import inkml_root, inkml_files  # noqa: E402
 
 
-def render(strokes, height=64, pad=6, width_cap=1024):
+def render(strokes, height=64, pad=6, width_cap=1024, flip=True):
+    """把笔画渲染成灰度图。
+
+    **flip 是历史包袱**：InkML 语料本身是屏幕坐标（y 向下），
+    这里的翻转让 `data/expr/` 里那批训练图全是倒的 ——
+    多模态后端也跟着翻，两边才对得上（见 vlm/backend.ts 的 LEGACY_FLIP_Y）。
+    要改成正的：重新渲染训练图 + 重新微调 + 两处都不翻。
+    """
     pts = [p for s in strokes for p in s]
     if not pts:
         return None
@@ -29,7 +36,9 @@ def render(strokes, height=64, pad=6, width_cap=1024):
     lw = max(1.6, height * 0.028)
 
     def to_px(p):
-        return (pad + (p[0] - minx) * (img_w - 2 * pad) / w, img_h - pad - (p[1] - miny) * scale)
+        x = pad + (p[0] - minx) * (img_w - 2 * pad) / w
+        y = (img_h - pad - (p[1] - miny) * scale) if flip else (pad + (p[1] - miny) * scale)
+        return (x, y)
 
     for s in strokes:
         if len(s) == 1:
