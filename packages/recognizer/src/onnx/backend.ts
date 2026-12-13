@@ -5,6 +5,9 @@ import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
 import { groupStrokesByX } from '../segment.js';
 import { analyzePage, type Row } from '../page.js';
+import { topK, type Classify } from '../classify.js';
+import { buildScene } from '../scene.js';
+import { resolveScene } from '../resolve.js';
 import { rowMetrics, type RowMetrics } from '../metrics.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
 import { detectColumnLayout, type ColumnLayout } from '../column.js';
@@ -29,6 +32,16 @@ export interface OnnxBackendOptions {
    * 打开后由分类器在候选切分之间做选择，准确率明显更高。
    */
   refineSegmentation?: boolean;
+  /**
+   * 横排行是否走求解器。
+   *
+   * 关掉就退回老路（几何切分 + 束搜索修正），用来对比。
+   */
+  solver?: boolean;
+  /** 分类器给几个候选 */
+  topK?: number;
+  /** 分类项的温度 */
+  temperature?: number;
 }
 
 interface Vocab {
@@ -70,15 +83,25 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
   const vocab = await fetch(options.vocabUrl).then((r) => r.json() as Promise<Vocab>);
   const session = await ort.InferenceSession.create(options.modelUrl);
 
-  const classify: SymbolClassifier = async (strokes) => {
+  /** 跑一次模型，拿到 logits。 */
+  const logitsOf = async (strokes: readonly Stroke[]): Promise<number[]> => {
     const data = rasterizeStrokes(strokes.map((s) => s.points), { size: vocab.size, pad: vocab.pad });
     const tensor = new ort.Tensor('float32', data, [1, 1, vocab.size, vocab.size]);
     const out = await session.run({ input: tensor });
-    const logits = out.logits?.data ?? out[Object.keys(out)[0]!]!.data;
-    const guess = pickLabel(Array.from(logits), vocab.labels);
+    return Array.from(out.logits?.data ?? out[Object.keys(out)[0]!]!.data);
+  };
+
+  const classify: SymbolClassifier = async (strokes) => {
+    const guess = pickLabel(await logitsOf(strokes), vocab.labels);
     // 词表是 LaTeX 标签（方括号、\times、\div……），求值层不认：
     // 在分类器出口就对齐，切分修正的语法检查与最终输出才都拿得到合法算式
     return { ...guess, label: toInternalSymbol(guess.label) };
+  };
+
+  // 求解器要的是候选，不是答案：前 k 个标签与概率
+  const classifyCandidates: Classify = async (strokes) => {
+    const candidates = topK(await logitsOf(strokes), vocab.labels, options.topK ?? 8, options.temperature ?? 1);
+    return candidates.map((c) => ({ ...c, label: toInternalSymbol(c.label) }));
   };
 
   const readRow = async (row: Row): Promise<RecognizedLine> => {
@@ -87,6 +110,38 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
     // 先认形状，再认符号：
     // 分式的分子分母上下叠着，x 投影切不开，
     // 等切完再认形状就晚了 —— 它们已经被并成一块墨迹。
+    const shapes = buildShapes(row.strokes, metrics.charHeight);
+
+    // 纯横排的行走求解器：切分与标签一起解。
+    // 有上下结构的行还走老路（结构检测与求解器的合并留到下一阶段）。
+    const structured = shapes.some((s) => s.kind !== 'symbols');
+    if (!structured && options.solver !== false) {
+      const scene = buildScene(row);
+      const resolved = await resolveScene(scene, { classify: classifyCandidates });
+      if (resolved.glyphs.length) {
+        const tokens = resolved.glyphs.map((g) => ({
+          text: g.text,
+          confidence: g.confidence,
+          bbox: g.bbox,
+        }));
+        return {
+          id: row.id,
+          tokens,
+          bbox: row.box,
+          layout: {
+            kind: 'row',
+            box: row.box,
+            children: resolved.glyphs.map((g) => ({
+              kind: 'leaf' as const,
+              text: g.text,
+              confidence: g.confidence,
+              box: g.bbox,
+            })),
+          },
+        };
+      }
+    }
+
     const built = await buildLayout(row.strokes, metrics, classify, options.refineSegmentation === false);
 
     return {

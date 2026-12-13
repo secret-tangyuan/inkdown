@@ -280,6 +280,55 @@ function completeOperand(
   level.unary = false;
 }
 
+/**
+ * 文法的软代价。
+ *
+ * `stepGrammar` 只说"走不走得通"：走不通就整串作废。
+ * 切分搜索要的是"有多不该" —— 走不通的一步该罚多少，
+ * 走通了但可疑的一步该罚多少。
+ *
+ * 三档：
+ * - 合法：0；
+ * - 可疑（隐式相乘、一元正负号）：小罚；
+ * - 走不通：大罚，但状态照旧留着 —— 搜索还要往下走，
+ *   后面若能拐回来，总比整条路直接丢掉强。
+ */
+
+/** 合法但可疑的小罚。 */
+export const GRAMMAR_SUSPICIOUS = 0.4;
+/** 走不通的大罚。 */
+export const GRAMMAR_ILLEGAL = 8;
+
+/** 一步的结果：状态与代价。 */
+export interface GrammarStep {
+  state: GrammarState;
+  cost: number;
+}
+
+/**
+ * 吃进一个符号，返回新的状态与代价。
+ *
+ * 代价是相对这一行的：整行加起来才是这一条读法的文法分。
+ */
+export function grammarCost(state: GrammarState, symbol: string): GrammarStep {
+  const sym = normalizeLexeme(symbol);
+  const next = stepGrammar(state, symbol);
+  if (!next) {
+    return { state, cost: GRAMMAR_ILLEGAL };
+  }
+  // 可疑：这一步虽然走得通，但走法有点勉强
+  const isLetter = /^[a-zA-Z]$/.test(sym);
+  if (isLetter && state.expect === 'operator') {
+    // 隐式相乘：2x。求值层不认 "2xy"，写法也少见
+    return { state: next, cost: GRAMMAR_SUSPICIOUS };
+  }
+  if ((sym === '+' || sym === '-') && state.expect === 'operand') {
+    // 一元正负号：合法的，但整行以它开头多半是没写完
+    return { state: next, cost: GRAMMAR_SUSPICIOUS * 0.5 };
+  }
+  return { state: next, cost: 0 };
+}
+
 /** 扫一遍整串符号。 */
 export type SymbolScanState = 'ok' | 'open' | 'invalid';
 
