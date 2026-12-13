@@ -1,0 +1,429 @@
+import type { Box, Stroke } from '@inkdown/ink';
+import { pointsBox } from '@inkdown/ink';
+import { isHorizontalLine } from './lines.js';
+import { valuePenalty } from './score.js';
+import type { Scene } from './scene.js';
+
+/**
+ * 结构候选：这一行里"上下叠着"的那几块。
+ *
+ * 分式与根号不是符号，是**构造**：
+ * 分数线是横杠，根号是钩加顶盖 —— 词表里根本没有这些类别，
+ * 只有几何能说清（分类器是全局池化，对位置不敏感）。
+ *
+ * 与老路的区别：这里输出的是**带分数的候选**，不是判定的结果。
+ * "这根横杠是分数线"与"这根横杠是行内的减号"是同一个候选集里的两种选择，
+ * 由求解器按总分裁决 —— 老路是几何先定了结构，分类器只能在框里认符号。
+ *
+ * 阈值与老路一致（`structure.ts` 的那些常数），
+ * 变的只是输出：判据从布尔变成分数。
+ */
+
+/** 一个槽：结构里待求解的一块（分子、分母、被开方式）。 */
+export interface StructureSlot {
+  role: 'numerator' | 'denominator' | 'body';
+  /** 这一槽占的原子（全局下标） */
+  atoms: number[];
+  box: Box;
+}
+
+/** 一个结构候选。 */
+export interface StructureCandidate {
+  kind: 'fraction' | 'root';
+  /** 记号占的原子：分数线，或钩与顶盖 */
+  markAtoms: number[];
+  /** 记号的范围（分数线、钩与顶盖） */
+  markBox: Box;
+  slots: StructureSlot[];
+  /** 这个结构占的原子范围（全局下标，闭区间） */
+  from: number;
+  to: number;
+  /**
+   * 几何先验分：越大越像这个结构。
+   *
+   * 是罚分的相反数（0 是"不扣分"），量级与分类项可比 ——
+   * 分类项是 log 概率，几何项也该是同一个量纲。
+   */
+  score: number;
+  box: Box;
+}
+
+/** 分数线的最小长度（相对字高）。比这短的横笔是减号。 */
+const BAR_MIN_RATIO = 0.4;
+/** 分数线的厚度上限（相对字高）。 */
+const BAR_THIN_RATIO = 0.15;
+/** 分数线与内容的错开容忍（相对字高）。 */
+const BAR_CLEAR_RATIO = 0.12;
+/** 内容允许超出横杠的范围（相对横杠长度）。 */
+const BAR_CONTENT_SLACK = 0.2;
+/** 内容要紧贴横杠：最近的那一笔离横杠不能太远（相对字高）。 */
+const BAR_NEAR_RATIO = 0.5;
+/** 两段同一条分数线的最大垂直错开（相对字高）。 */
+const BAR_MERGE_RATIO = 0.08;
+/** 同一条分数线上两段之间的最大断裂（相对字高）。 */
+const BAR_GAP_RATIO = 0.3;
+/** 根号的钩：右端要落在顶盖左端附近（相对字高）。 */
+const HOOK_END_RATIO = 0.2;
+/** 根号的钩要往下扎多深（相对字高）。 */
+const HOOK_DEPTH_RATIO = 0.12;
+/** 根号的钩至少这么宽（相对字高）：一根竖线不是钩。 */
+const HOOK_WIDTH_RATIO = 0.05;
+/** 根号的钩最高只能这么高（相对字高）：钩从顶盖的高度扎到底，就是一个整字高。 */
+const HOOK_HEIGHT_RATIO = 1.3;
+/** 钩的上端不能高出顶盖太多（相对字高）：钩是挂在顶盖上的，不是从上面伸下来的。 */
+const HOOK_ABOVE_RATIO = 0.15;
+
+/** 分子分母的最小高度（相对字高）：比这还小的是点，不是内容。 */
+const CONTENT_MIN_RATIO = 0.3;
+
+/**
+ * 几何比值的容忍度（log 尺度的标准差）。
+ *
+ * 比值离 1 越远，扣分越多；这些是"多离谱还算正常"的经验值。
+ */
+const TOLERANCE = {
+  /** 分子离横杠的理想距离（相对字高） */
+  gap: { ideal: 0.08, tolerance: 0.25 },
+  /** 内容与横杠的中心偏移（相对横杠长度） */
+  centre: { ideal: 0, tolerance: 0.3 },
+  /** 钩扎下去的深度（相对字高） */
+  hookDepth: { ideal: 0.25, tolerance: 0.25 },
+  /** 被开方式盖住顶盖的比例 */
+  coverage: { ideal: 0.5, tolerance: 0.35 },
+};
+
+/**
+ * 找出一行里的结构候选。
+ *
+ * 候选之间可以重叠 —— 求解器自己去挑互不重叠的那几个。
+ */
+export function detectStructures(scene: Scene): StructureCandidate[] {
+  const strokes = scene.row.strokes;
+  if (strokes.length === 0) return [];
+  const charHeight = scene.metrics.charHeight;
+  if (charHeight <= 0) return [];
+
+  const boxes = strokes.map((s) => pointsBox(s.points));
+  // 原子与笔画的对应：一个原子就是一笔
+  const atomOf = new Map<Stroke, number>();
+  scene.atoms.forEach((atom, index) => {
+    const stroke = atom.strokes[0];
+    if (stroke) atomOf.set(stroke, index);
+  });
+
+  const out: StructureCandidate[] = [];
+  const used = new Set<number>();
+  const bars = findBarGroups(strokes, boxes, charHeight);
+
+  for (const bar of bars) {
+    // 分式：横杠上下都有内容
+    const numerator: number[] = [];
+    const denominator: number[] = [];
+
+    for (let i = 0; i < strokes.length; i++) {
+      if (used.has(i)) continue;
+      if (bar.indices.includes(i)) continue;
+      const b = boxes[i]!;
+      // 内容得落在横杠的范围里，且不与横杠相接：
+      // 相接说明这根横杠是某个符号的一部分（比如数字的底横），不是分数线
+      if (!containedInBar(b, bar.box)) continue;
+      if (boxesOverlap(b, bar.box)) continue;
+      if (b.y + b.h <= bar.box.y + charHeight * BAR_CLEAR_RATIO) numerator.push(i);
+      else if (b.y >= bar.box.y + bar.box.h - charHeight * BAR_CLEAR_RATIO) denominator.push(i);
+    }
+
+    // 内容要紧贴横杠：最近的那一笔离横杠太远，说明它们本来就不挨着，
+    // 这根横杠只是碰巧上下都有笔画而已
+    const nearAbove = numerator.length
+      ? Math.max(...numerator.map((i) => boxes[i]!.y + boxes[i]!.h)) >= bar.box.y - charHeight * BAR_NEAR_RATIO
+      : false;
+    const nearBelow = denominator.length
+      ? Math.min(...denominator.map((i) => boxes[i]!.y)) <= bar.box.y + bar.box.h + charHeight * BAR_NEAR_RATIO
+      : false;
+
+    if (numerator.length > 0 && denominator.length > 0 && nearAbove && nearBelow) {
+      numerator.forEach((i) => used.add(i));
+      denominator.forEach((i) => used.add(i));
+      bar.indices.forEach((i) => used.add(i));
+      const candidate = fractionCandidate(
+        strokes, atomOf, boxes, bar, numerator, denominator, charHeight,
+      );
+      if (candidate) out.push(candidate);
+      continue;
+    }
+
+    // 根式：顶盖的左端挂着钩，钩下面是被开方式
+    const radical = findRadical(strokes, boxes, bar, charHeight, used);
+    if (!radical) continue;
+    radical.sign.forEach((i) => used.add(i));
+    radical.body.forEach((i) => used.add(i));
+    const candidate = rootCandidate(strokes, atomOf, boxes, bar, radical, charHeight);
+    if (candidate) out.push(candidate);
+  }
+
+  return out;
+}
+
+/** 分式候选：分子、横杠、分母。 */
+function fractionCandidate(
+  strokes: readonly Stroke[],
+  atomOf: Map<Stroke, number>,
+  boxes: readonly Box[],
+  bar: { indices: number[]; box: Box },
+  numerator: number[],
+  denominator: number[],
+  charHeight: number,
+): StructureCandidate | null {
+  const numBox = unionBoxes(numerator.map((i) => boxes[i]!));
+  const denBox = unionBoxes(denominator.map((i) => boxes[i]!));
+  const content = unionBoxes([numBox, denBox]);
+
+  // 分子分母得是正经内容，不是两个小点 ——
+  // 除号 "÷" 就是"点、横杠、点"，按位置看跟分式一模一样。
+  // 靠大小分开：分式的分子是一个字高量级的东西，点只有十分之一。
+  const minContent = charHeight * CONTENT_MIN_RATIO;
+  if (numBox.h < minContent || denBox.h < minContent) return null;
+
+  // 横杠要比内容宽一点（或者一样宽）——
+  // 横杠比内容还短，多半是某个符号的一部分，不是分数线
+  const widthRatio = bar.box.w / Math.max(content.w, 1e-6);
+  if (widthRatio < 0.75) return null;
+
+  // 内容要紧贴横杠：离得越远越不像分式
+  const gapAbove = (bar.box.y - (numBox.y + numBox.h)) / charHeight;
+  const gapBelow = (denBox.y - (bar.box.y + bar.box.h)) / charHeight;
+  const gap = Math.max(gapAbove, gapBelow);
+  if (gap > BAR_NEAR_RATIO) return null;
+
+  // 内容大致在横杠中间
+  const centreOffset = Math.abs(
+    (content.x + content.w / 2) - (bar.box.x + bar.box.w / 2),
+  ) / Math.max(bar.box.w, 1e-6);
+
+  const score = -(
+    valuePenalty(gap, TOLERANCE.gap.ideal, TOLERANCE.gap.tolerance)
+    + valuePenalty(centreOffset, TOLERANCE.centre.ideal, TOLERANCE.centre.tolerance)
+    // 内容比横杠还宽，多半不是分式：横杠得托得住内容
+    + valuePenalty(Math.max(content.w / Math.max(bar.box.w, 1e-6), 1), 1, 0.3)
+  );
+
+  const mark = bar.indices.map((i) => atomOf.get(strokes[i]!)!).filter((a) => a !== undefined);
+  const numAtoms = numerator.map((i) => atomOf.get(strokes[i]!)!).filter((a) => a !== undefined);
+  const denAtoms = denominator.map((i) => atomOf.get(strokes[i]!)!).filter((a) => a !== undefined);
+  const all = [...mark, ...numAtoms, ...denAtoms];
+  if (!all.length) return null;
+
+  return {
+    kind: 'fraction',
+    markAtoms: mark,
+    markBox: bar.box,
+    slots: [
+      { role: 'numerator', atoms: numAtoms, box: numBox },
+      { role: 'denominator', atoms: denAtoms, box: denBox },
+    ],
+    from: Math.min(...all),
+    to: Math.max(...all),
+    score,
+    box: unionBoxes([bar.box, content]),
+  };
+}
+
+/** 根式候选：钩加顶盖是被开方式。 */
+function rootCandidate(
+  strokes: readonly Stroke[],
+  atomOf: Map<Stroke, number>,
+  boxes: readonly Box[],
+  bar: { indices: number[]; box: Box },
+  radical: { sign: number[]; body: number[] },
+  charHeight: number,
+): StructureCandidate | null {
+  const bodyBox = unionBoxes(radical.body.map((i) => boxes[i]!));
+  const hookBox = unionBoxes(radical.sign.map((i) => boxes[i]!));
+  // 钩要扎进顶盖以下：深度相对字高
+  const depth = (bar.box.y + bar.box.h - hookBox.y) / charHeight;
+  if (depth <= 0) return null;
+  // 被开方式要盖住顶盖的一段：太短就只是一根横线
+  const coverage = Math.min(
+    bodyBox.x + bodyBox.w, bar.box.x + bar.box.w,
+  ) - Math.max(bodyBox.x, bar.box.x);
+  const coverageRatio = coverage / Math.max(bar.box.w, 1e-6);
+  if (coverageRatio < 0.2) return null;
+
+  const score = -(
+    valuePenalty(depth, TOLERANCE.hookDepth.ideal, TOLERANCE.hookDepth.tolerance)
+    + valuePenalty(coverageRatio, TOLERANCE.coverage.ideal, TOLERANCE.coverage.tolerance)
+  );
+
+  const mark = radical.sign.map((i) => atomOf.get(strokes[i]!)!).filter((a) => a !== undefined);
+  const body = radical.body.map((i) => atomOf.get(strokes[i]!)!).filter((a) => a !== undefined);
+  const all = [...mark, ...body];
+  if (!all.length) return null;
+  return {
+    kind: 'root',
+    markAtoms: mark,
+    markBox: unionBoxes([bar.box, hookBox]),
+    slots: [{ role: 'body', atoms: body, box: bodyBox }],
+    from: Math.min(...all),
+    to: Math.max(...all),
+    score,
+    box: unionBoxes([bar.box, hookBox, bodyBox]),
+  };
+}
+
+/**
+ * 根号：顶盖左端挂着一个钩，钩下面是被开方式。
+ *
+ * 钩是判据的关键 —— 顶盖本身只是一根横线，
+ * 光有横线认不出根号（分数线也是横线，减号也是横线）。
+ */
+function findRadical(
+  strokes: readonly Stroke[],
+  boxes: readonly Box[],
+  bar: { indices: number[]; box: Box },
+  charHeight: number,
+  used: ReadonlySet<number>,
+): { sign: number[]; body: number[] } | null {
+  // 钩：顶盖左端挂着它，右端落在顶盖的左端，并且往下扎了一段。
+  // 钩的左端要在顶盖左边 —— 根号是甩出去的，
+  // 顶盖正下方竖着的那一笔是别的符号的一部分，不是钩。
+  let hookIndex = -1;
+  let best = Infinity;
+  for (let i = 0; i < strokes.length; i++) {
+    if (used.has(i)) continue;
+    if (bar.indices.includes(i)) continue;
+    const b = boxes[i]!;
+    if (b.x >= bar.box.x - charHeight * 0.02) continue;
+    if (b.w < charHeight * HOOK_WIDTH_RATIO) continue;
+    // 钩是个记号，不是正文：太高太长的笔画是数字，不是勾
+    if (b.h > charHeight * HOOK_HEIGHT_RATIO) continue;
+    // 钩挂在顶盖上：它的上端不会高出顶盖太多
+    if (b.y < bar.box.y - charHeight * HOOK_ABOVE_RATIO) continue;
+    const distance = Math.abs(b.x + b.w - bar.box.x);
+    if (distance > charHeight * HOOK_END_RATIO) continue;
+    if (b.y + b.h < bar.box.y + charHeight * HOOK_DEPTH_RATIO) continue;
+    if (distance >= best) continue;
+    best = distance;
+    hookIndex = i;
+  }
+  if (hookIndex < 0) return null;
+
+  // 根号这个记号由钩与顶盖组成：钩常是两笔，下去的那一笔与上来的那一笔在拐角处相交
+  const sign = [hookIndex, ...bar.indices];
+  const hookBox = boxes[hookIndex]!;
+  for (let i = 0; i < strokes.length; i++) {
+    if (used.has(i)) continue;
+    if (sign.includes(i)) continue;
+    if (bar.indices.includes(i)) continue;
+    if (boxesOverlap(boxes[i]!, hookBox)) sign.push(i);
+  }
+
+  // 被开方式：顶盖下面、落在顶盖范围内的内容。
+  // 内容不能与顶盖相接 —— 穿过顶盖的那一笔是加号的竖笔，不是被开方式。
+  const body: number[] = [];
+  for (let i = 0; i < strokes.length; i++) {
+    if (used.has(i)) continue;
+    if (sign.includes(i)) continue;
+    if (bar.indices.includes(i)) continue;
+    const b = boxes[i]!;
+    if (!containedInBar(b, bar.box)) continue;
+    if (boxesOverlap(b, bar.box)) continue;
+    if (b.y < bar.box.y + bar.box.h - charHeight * BAR_CLEAR_RATIO) continue;
+    body.push(i);
+  }
+  if (body.length === 0) return null;
+
+  // 内容要紧贴顶盖
+  const nearest = Math.min(...body.map((i) => boxes[i]!.y));
+  if (nearest > bar.box.y + bar.box.h + charHeight * BAR_NEAR_RATIO) return null;
+
+  return { sign, body };
+}
+
+/**
+ * 找分数线。
+ *
+ * 分数线是细长的横笔。有时人分两截画，
+ * 所以要把同一水平线上的几截并成一根。
+ */
+function findBarGroups(
+  strokes: readonly Stroke[],
+  boxes: readonly Box[],
+  charHeight: number,
+): { indices: number[]; box: Box }[] {
+  const candidates: number[] = [];
+  for (let i = 0; i < strokes.length; i++) {
+    const b = boxes[i]!;
+    if (b.h > charHeight * BAR_THIN_RATIO) continue;
+    if (b.w < charHeight * BAR_MIN_RATIO) continue;
+    if (b.w < b.h * 2) continue;
+    // 真的像一根线才当横杠：手抖一笔的横线高度会超，
+    // 但它还是横线 —— 拟合一次就知道点几乎在一条直线上
+    if (!isHorizontalLine(strokes[i]!, charHeight)) continue;
+    candidates.push(i);
+  }
+  if (candidates.length === 0) return [];
+
+  const groups: number[][] = [];
+  for (const i of candidates) {
+    const bi = boxes[i]!;
+    let merged = false;
+    for (const g of groups) {
+      const gb = unionBoxes(g.map((k) => boxes[k]!));
+      const sameLine = Math.abs((bi.y + bi.h / 2) - (gb.y + gb.h / 2)) <= charHeight * BAR_MERGE_RATIO;
+      // 两段之间的空隙：重叠时是负的，量的是"隔开多远"
+      const gap = Math.max(bi.x, gb.x) - Math.min(bi.x + bi.w, gb.x + gb.w);
+      if (sameLine && gap <= charHeight * BAR_GAP_RATIO) {
+        g.push(i);
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) groups.push([i]);
+  }
+
+  return groups.map((g) => ({ indices: g, box: unionBoxes(g.map((k) => boxes[k]!)) }));
+}
+
+/**
+ * 一块笔画是不是落在横杠的范围里。
+ *
+ * 用包含而不是重叠：完全竖直的笔画宽度为零，
+ * 算重叠永远是零，会被误判成"不在横杠底下"。
+ */
+function containedInBar(box: Box, bar: Box): boolean {
+  const slack = bar.w * BAR_CONTENT_SLACK;
+  if (box.x < bar.x - slack) return false;
+  if (box.x + box.w > bar.x + bar.w + slack) return false;
+  return true;
+}
+
+/**
+ * 两块笔画是不是挨在一起。
+ *
+ * 比较时各往外放半像素：完全竖直的笔画宽度为零，
+ * 不放这半像素就永远与任何东西不重叠 ——
+ * 数字的底横会被当成分数线，上下的竖笔反倒成了"内容"。
+ */
+const TOUCH_EPSILON = 0.5;
+function boxesOverlap(a: Box, b: Box): boolean {
+  const ax0 = a.x - TOUCH_EPSILON;
+  const ax1 = a.x + a.w + TOUCH_EPSILON;
+  const ay0 = a.y - TOUCH_EPSILON;
+  const ay1 = a.y + a.h + TOUCH_EPSILON;
+  const bx0 = b.x - TOUCH_EPSILON;
+  const bx1 = b.x + b.w + TOUCH_EPSILON;
+  const by0 = b.y - TOUCH_EPSILON;
+  const by1 = b.y + b.h + TOUCH_EPSILON;
+  return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+}
+
+function unionBoxes(boxes: readonly Box[]): Box {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const b of boxes) {
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.w > maxX) maxX = b.x + b.w;
+    if (b.y + b.h > maxY) maxY = b.y + b.h;
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}

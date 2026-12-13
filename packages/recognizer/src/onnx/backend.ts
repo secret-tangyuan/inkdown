@@ -8,7 +8,7 @@ import { analyzePage, type Row } from '../page.js';
 import { topK, type Classify } from '../classify.js';
 import { buildScene } from '../scene.js';
 import type { ScoreWeights } from '../score.js';
-import { resolveScene } from '../resolve.js';
+import { resolveScene, type Glyph } from '../resolve.js';
 import { rowMetrics, type RowMetrics } from '../metrics.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
 import { detectColumnLayout, type ColumnLayout } from '../column.js';
@@ -128,12 +128,12 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
     const shapes = buildShapes(row.strokes, metrics.charHeight);
 
     // 纯横排的行走求解器：切分与标签一起解。
-    // 有上下结构的行还走老路（结构检测与求解器的合并留到下一阶段）。
     //
-    // 上下标也算结构：求解器还不会认角标（阶段 3 才接进去），
+    // 上下标还算结构：求解器还不会认角标（下一阶段才接进去），
     // 让它把 "x²" 平铺成 "x2" 就把结构读法弄丢了。
-    const structured = shapes.some((s) => s.kind !== 'symbols');
-    const scripted = structured || (options.solverScripts !== true && hasScript(row.strokes, metrics));
+    // 分式与根号已经进求解器了（`structures.ts`）——
+    // 它们是候选，与行内符号一起争总分，不是几何先定的结果。
+    const scripted = options.solverScripts !== true && hasScript(row.strokes, metrics);
     // 竖式也是结构：几行右对齐、上下叠着，x 投影切不开。
     // 求解器是横排的行 —— 竖式走老路（列检测器认得出骨架）。
     const column = scripted ? null : detectColumnLayout(row.strokes, metrics.charHeight);
@@ -144,27 +144,20 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
         weights: options.weights,
       });
       if (resolved.glyphs.length) {
-        const tokens = resolved.glyphs.map((g) => ({
-          text: g.text,
-          confidence: g.confidence,
-          bbox: g.bbox,
-        }));
-        return {
-          id: row.id,
-          tokens,
-          bbox: row.box,
-          score: resolved.score,
-          layout: {
-            kind: 'row',
-            box: row.box,
-            children: resolved.glyphs.map((g) => ({
-              kind: 'leaf' as const,
-              text: g.text,
-              confidence: g.confidence,
-              box: g.bbox,
-            })),
-          },
-        };
+        const built = layoutOf(resolved.glyphs);
+        // 几何说有结构、求解器却没用它：说明这个结构的范围划不出来，
+        // 老路更稳妥 —— 用老路的结果。
+        const usedStructure = resolved.glyphs.some((g) => g.slots);
+        const hadStructure = shapes.some((s) => s.kind !== 'symbols');
+        if (usedStructure || !hadStructure) {
+          return {
+            id: row.id,
+            tokens: built.tokens,
+            bbox: row.box,
+            score: resolved.score,
+            layout: built.node,
+          };
+        }
       }
     }
 
@@ -195,6 +188,66 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
 
       return { lines };
     },
+  };
+}
+
+/**
+ * 求解器的字形树 → 结构树与扁平记号。
+ *
+ * 字形树里带槽的是结构（分式、根号）：
+ * 分式是"上下堆叠"（分子、横杠、分母），根号是"包住"（钩与顶盖 + 内容）——
+ * 与 `buildLayout` 造出来的树是同一种形状，
+ * 所以求值层（`parseLayout`）分不出是哪条路来的。
+ */
+function layoutOf(glyphs: readonly Glyph[]): { node: LayoutNode; tokens: RecognizedToken[] } {
+  const children: LayoutNode[] = [];
+  const tokens: RecognizedToken[] = [];
+
+  for (const glyph of glyphs) {
+    const numerator = glyph.slots?.find((s) => s.role === 'numerator');
+    const denominator = glyph.slots?.find((s) => s.role === 'denominator');
+    const body = glyph.slots?.find((s) => s.role === 'body');
+
+    if (glyph.text === '\\frac' && numerator && denominator) {
+      const top = layoutOf(numerator.glyphs);
+      const bottom = layoutOf(denominator.glyphs);
+      // 分数线自己也是一个叶子：渲染时要在那个位置画一条横杠
+      const barBox = glyph.mark?.bbox ?? glyph.bbox;
+      const barNode: LayoutNode = { kind: 'leaf', text: '-', box: barBox };
+      children.push({
+        kind: 'stack',
+        box: unionBoxes([top.node.box, barNode.box, bottom.node.box]),
+        children: [top.node, barNode, bottom.node],
+      });
+      tokens.push(...top.tokens, { text: '-', bbox: barBox }, ...bottom.tokens);
+      continue;
+    }
+
+    if (glyph.text === '\\sqrt' && body) {
+      const inner = layoutOf(body.glyphs);
+      children.push({
+        kind: 'enclose',
+        box: glyph.bbox,
+        body: inner.node,
+        mark: 'radical',
+        ...(glyph.mark ? { over: glyph.mark.bbox } : {}),
+      });
+      tokens.push(...inner.tokens);
+      continue;
+    }
+
+    children.push({
+      kind: 'leaf',
+      text: glyph.text,
+      confidence: glyph.confidence,
+      box: glyph.bbox,
+    });
+    tokens.push({ text: glyph.text, confidence: glyph.confidence, bbox: glyph.bbox });
+  }
+
+  return {
+    node: { kind: 'row', box: unionBoxes(children.map((c) => c.box)), children },
+    tokens,
   };
 }
 

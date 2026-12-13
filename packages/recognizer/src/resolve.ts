@@ -1,7 +1,13 @@
-import { grammarCost, initialGrammar, scanSymbols, type GrammarState } from '@inkdown/core';
+import {
+  grammarCost,
+  grammarCostStructure,
+  initialGrammar,
+  scanSymbols,
+  type GrammarState,
+} from '@inkdown/core';
 import type { Box, Stroke } from '@inkdown/ink';
 import { candidateFloor, type Candidate, type Classify } from './classify.js';
-import { buildScene, gapAt, isFixedCut, type Scene } from './scene.js';
+import { buildScene, FIXED_CUT_GAP, type Scene } from './scene.js';
 import {
   adjustByShape,
   cutCost,
@@ -11,6 +17,7 @@ import {
   shapeOf,
   type ScoreWeights,
 } from './score.js';
+import { detectStructures, type StructureCandidate } from './structures.js';
 
 /**
  * 求解器：把原子分组成符号，给出这一行怎么读。
@@ -20,8 +27,10 @@ import {
  * 1. 过分割：笔画切成原子（`scene.ts`）；
  * 2. 候选：每个"连续几个原子"算一个候选字形，
  *    分类器给前 k 个标签与概率（`classify.ts`）；
+ *    几何再给一批**结构候选**（`structures.ts`）——
+ *    分式与根号不是符号，词表里没有这些类别；
  * 3. 求解：从左到右搜索，每一步决定"下一个字形吃几个原子、是什么标签"，
- *    按连续分排序（`score.ts`）。
+ *    或者"这一段是个结构"，按连续分排序（`score.ts`）。
  *
  * 文法只是**软约束**（`core` 的 `grammarCost`）：接不上的组合扣分，
  * 但不会把整条路否掉 —— 一个符号认错的时候，
@@ -39,6 +48,21 @@ export interface Glyph {
   bbox: Box;
   /** 这一字形占了哪几个原子 */
   atoms: number[];
+  /**
+   * 结构里的槽（分子、分母、被开方式）。
+   *
+   * 有槽的就是一个结构（分式、根号）——
+   * 它在文法里算**一个操作数**，槽里的内容各有各的读法。
+   */
+  slots?: StructureSlotResult[];
+  /** 分数线这类记号：结构的一部分，但不是内容 */
+  mark?: { text: string; bbox: Box; atoms: number[] };
+}
+
+/** 结构里的一个槽。 */
+export interface StructureSlotResult {
+  role: 'numerator' | 'denominator' | 'body';
+  glyphs: Glyph[];
 }
 
 export interface ResolveOptions {
@@ -50,6 +74,8 @@ export interface ResolveOptions {
   maxAtoms?: number;
   /** 候选标签数 */
   topK?: number;
+  /** 要不要考虑结构候选（分式、根号） */
+  structures?: boolean;
 }
 
 export interface ResolvedRow {
@@ -60,12 +86,22 @@ export interface ResolvedRow {
 
 /** 搜索过程中的一个状态。 */
 interface State {
-  /** 已经吃掉的原子数 */
+  /** 下一个要吃的原子下标 */
   atom: number;
   grammar: GrammarState;
   glyphs: Glyph[];
   labels: string[];
   score: number;
+}
+
+/** 求解的上下文：分类缓存与旋钮在整棵树里共用。 */
+interface Context {
+  scene: Scene;
+  weights: ScoreWeights;
+  beamWidth: number;
+  maxAtoms: number;
+  cache: Map<string, Candidate[]>;
+  classifyRange: (atoms: readonly number[]) => Promise<Candidate[]>;
 }
 
 function unionBox(boxes: readonly Box[]): Box {
@@ -80,6 +116,21 @@ function unionBox(boxes: readonly Box[]): Box {
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
+/**
+ * 两个原子之间的间隙（相对字高）。
+ *
+ * 直接按包围盒算，不用场景里的边界表 ——
+ * 结构的槽里，原子在全局顺序上不一定挨着
+ * （分子的某一位可能被分母的某一位插在中间）。
+ */
+function gapBetween(scene: Scene, a: number, b: number): number {
+  const prev = scene.atoms[a];
+  const cur = scene.atoms[b];
+  if (!prev || !cur) return Infinity;
+  const scale = scene.metrics.charHeight > 0 ? scene.metrics.charHeight : 1;
+  return (cur.box.x - (prev.box.x + prev.box.w)) / scale;
+}
+
 /** 解一行。 */
 export async function resolveScene(scene: Scene, options: ResolveOptions): Promise<ResolvedRow> {
   const weights = { ...DEFAULT_WEIGHTS, ...options.weights };
@@ -88,18 +139,49 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
   const n = scene.atoms.length;
   if (n === 0) return { glyphs: [], score: 0 };
 
-  // 分类结果按原子区间缓存：同一段笔画只问一次
+  // 分类结果按原子组合缓存：同一段笔画只问一次
   const cache = new Map<string, Candidate[]>();
-  const classifyRange = async (from: number, to: number): Promise<Candidate[]> => {
-    const key = `${from}-${to}`;
+  const classifyRange = async (atoms: readonly number[]): Promise<Candidate[]> => {
+    const key = atoms.join(',');
     const hit = cache.get(key);
     if (hit) return hit;
     const strokes: Stroke[] = [];
-    for (let i = from; i < to; i++) strokes.push(...scene.atoms[i]!.strokes);
+    for (const index of atoms) strokes.push(...scene.atoms[index]!.strokes);
     const candidates = await options.classify(strokes);
     cache.set(key, candidates);
     return candidates;
   };
+
+  const ctx: Context = { scene, weights, beamWidth, maxAtoms, cache, classifyRange };
+
+  const structures = options.structures === false ? [] : detectStructures(scene);
+  const all = Array.from({ length: n }, (_, i) => i);
+  return solveRange(ctx, all, structures);
+}
+
+/**
+ * 解一段原子。
+ *
+ * 顶层是一整行；结构的槽也是走这里 ——
+ * 槽里的内容各自是一段独立的表达式，
+ * 从初始文法状态开始解。
+ */
+async function solveRange(
+  ctx: Context,
+  atoms: readonly number[],
+  structures: readonly StructureCandidate[],
+): Promise<ResolvedRow> {
+  const { scene, weights, beamWidth, maxAtoms } = ctx;
+  const n = atoms.length;
+  if (n === 0) return { glyphs: [], score: 0 };
+
+  // 结构候选按起始位置分组：只有正好从这里开始的才能用
+  const structuresAt = new Map<number, StructureCandidate[]>();
+  for (const candidate of structures) {
+    const list = structuresAt.get(candidate.from) ?? [];
+    list.push(candidate);
+    structuresAt.set(candidate.from, list);
+  }
 
   // 位置 -> 走到这里的最优几条
   const layers: State[][] = Array.from({ length: n + 1 }, () => []);
@@ -112,30 +194,87 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
     layers[from] = layers[from]!.sort((a, b) => b.score - a.score).slice(0, beamWidth);
     const current = layers[from]!;
     if (!current.length) continue;
+
+    // 结构：这一段不是几个符号，是一个构造
+    for (const candidate of structuresAt.get(from) ?? []) {
+      // 结构候选的下标是全局原子下标（顶层时与位置一致）
+      if (candidate.from !== from) continue;
+      const to = candidate.to + 1;
+      if (to > n) continue;
+      // 结构占的原子必须正好铺满这一段：
+      // 中间夹着别的原子，说明这个结构的范围划错了
+      if (!coversRange(candidate)) continue;
+
+      const slots: StructureSlotResult[] = [];
+      let slotScore = 0;
+      for (const slot of candidate.slots) {
+        const solved = await solveRange(ctx, slot.atoms, []);
+        slotScore += solved.score;
+        slots.push({ role: slot.role, glyphs: solved.glyphs });
+      }
+
+      const token = candidate.kind === 'fraction' ? '\\frac' : '\\radical';
+      // 这一刀切在结构之前：跟普通字形一样要付切分的代价
+      const boundary = from > 0
+        ? cutCost(gapBetween(scene, atoms[from - 1]!, atoms[from]!), weights.cutMid, weights.cutSlope)
+          * weights.boundary
+        : 0;
+      for (const state of current) {
+        const step = grammarCostStructure(state.grammar, candidate.kind);
+        const score = state.score
+          + candidate.score * weights.structure
+          + slotScore
+          - step.cost * weights.grammar
+          - boundary;
+        layers[to]!.push({
+          atom: to,
+          grammar: step.state,
+          glyphs: [...state.glyphs, {
+            text: candidate.kind === 'fraction' ? '\\frac' : '\\sqrt',
+            bbox: candidate.box,
+            atoms: atoms.slice(from, to),
+            slots,
+            mark: {
+              text: '-',
+              bbox: candidate.markBox,
+              atoms: candidate.markAtoms,
+            },
+          }],
+          labels: [...state.labels, token],
+          score,
+        });
+      }
+    }
+
     for (const state of current) {
       for (let len = 1; len <= maxAtoms; len++) {
         const to = from + len;
         if (to > n) break;
         // 不能跨过固定切点：那里的间隙太大，不可能是同一个符号
-        if (len > 1 && isFixedCut(scene, to - 1)) break;
+        if (len > 1 && gapBetween(scene, atoms[to - 2]!, atoms[to - 1]!) >= FIXED_CUT_GAP) break;
 
-        const candidates = await classifyRange(from, to);
+        const range = atoms.slice(from, to);
+        const candidates = await ctx.classifyRange(range);
         if (!candidates.length) continue;
         const floor = candidateFloor(candidates);
 
         // 边界项：这个字形之前的那一刀切在哪、之前合过哪些间隙
         let boundary = 0;
-        if (from > 0) boundary += cutCost(gapAt(scene, from), weights.cutMid, weights.cutSlope) * weights.boundary;
+        if (from > 0) {
+          boundary += cutCost(gapBetween(scene, atoms[from - 1]!, atoms[from]!), weights.cutMid, weights.cutSlope)
+            * weights.boundary;
+        }
         for (let i = from + 1; i < to; i++) {
-          boundary += mergeCost(gapAt(scene, i), weights.cutMid, weights.cutSlope) * weights.boundary;
+          boundary += mergeCost(gapBetween(scene, atoms[i - 1]!, atoms[i]!), weights.cutMid, weights.cutSlope)
+            * weights.boundary;
         }
 
-        const box = unionBox(scene.atoms.slice(from, to).map((a) => a.box));
+        const box = unionBox(range.map((i) => scene.atoms[i]!.box));
         // 形状先验：这一块像点还是像减号
         const shape = shapeOf(
           box,
           scene.metrics.charHeight,
-          len,
+          range.length,
           scene.row.box.y + scene.row.box.h,
         );
 
@@ -163,7 +302,7 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
               text: candidate.label,
               confidence: prob,
               bbox: box,
-              atoms: Array.from({ length: len }, (_, k) => from + k),
+              atoms: range,
             }],
             labels: [...state.labels, candidate.label],
             score,
@@ -185,6 +324,22 @@ export async function resolveScene(scene: Scene, options: ResolveOptions): Promi
   const best = finals[0];
   if (!best) return { glyphs: [], score: 0 };
   return { glyphs: best.state.glyphs, score: best.score };
+}
+
+/**
+ * 结构的原子是不是正好铺满它自己的范围。
+ *
+ * 中间夹着别的原子，说明这个结构的范围划错了 ——
+ * 宁可不用这个候选，也不要把别的符号吞进来。
+ */
+function coversRange(candidate: StructureCandidate): boolean {
+  const claimed = new Set<number>();
+  for (const slot of candidate.slots) for (const a of slot.atoms) claimed.add(a);
+  for (const a of candidate.markAtoms) claimed.add(a);
+  for (let i = candidate.from; i <= candidate.to; i++) {
+    if (!claimed.has(i)) return false;
+  }
+  return claimed.size === candidate.to - candidate.from + 1;
 }
 
 /** 解一行：现搭一个场景再解。 */

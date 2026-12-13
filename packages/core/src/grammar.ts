@@ -155,6 +155,21 @@ export function stepGrammar(state: GrammarState, symbol: string): GrammarState |
     s.expect = 'lparen';
     return s;
   }
+  // 结构占位：分式与根号在文法里是一个操作数
+  if (isStructureToken(sym)) {
+    if (s.expect === 'operand') {
+      completeOperand(top, 'expr');
+      s.expect = 'operator';
+      s.inNumber = false;
+      return s;
+    }
+    if (s.expect === 'operator') {
+      // 隐式相乘：2√3
+      completeOperand(top, 'expr');
+      return s;
+    }
+    return null;
+  }
   // 别的多字母标识符求值层不认
   if (/^[a-zA-Z]{2,}$/.test(sym)) return null;
 
@@ -335,6 +350,38 @@ export function grammarCost(state: GrammarState, symbol: string): GrammarStep {
     return { state: next, cost: GRAMMAR_SUSPICIOUS * 0.5 };
   }
   return { state: next, cost: 0 };
+}
+
+/**
+ * 结构的占位：分式与根号在文法里是**一个操作数**。
+ *
+ * 结构内部（分子分母、被开方式）各有自己的文法，
+ * 那是求解器递归下去解的 —— 到了这一层，结构就是一个操作数。
+ *
+ * 为什么不走符号表的其余部分：结构不是词表里的符号
+ * （分数线与根号钩根本不是类别），硬塞成一个普通符号会跟
+ * `\sqrt` 这种函数名混淆。单独的记号更清楚。
+ */
+export type StructureKind = 'fraction' | 'root';
+
+/** 结构在文法里的记号。 */
+export const STRUCTURE_TOKENS: Record<StructureKind, string> = {
+  fraction: '\\frac',
+  root: '\\radical',
+};
+
+/** 这个记号是不是结构。 */
+export function isStructureToken(symbol: string): boolean {
+  return symbol === '\\frac' || symbol === '\\radical';
+}
+
+export function grammarCostStructure(state: GrammarState, kind: StructureKind): GrammarStep {
+  const token = STRUCTURE_TOKENS[kind];
+  const next = stepGrammar(state, token);
+  if (!next) return { state, cost: GRAMMAR_ILLEGAL };
+  // 隐式相乘：2√3。求值层不认这种写法，但不该判死
+  const cost = state.expect === 'operator' ? GRAMMAR_SUSPICIOUS : 0;
+  return { state: next, cost };
 }
 
 /** 扫一遍整串符号。 */

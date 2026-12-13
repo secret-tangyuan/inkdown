@@ -62,6 +62,8 @@ export interface ScoreWeights {
   dotSuppress: number;
   /** 形状像减号时，减号这个候选的概率至少抬到这么高 */
   dashPrior: number;
+  /** 结构候选的几何分（分式、根号）的权重 */
+  structure: number;
 }
 
 export const DEFAULT_WEIGHTS: ScoreWeights = {
@@ -76,6 +78,7 @@ export const DEFAULT_WEIGHTS: ScoreWeights = {
   dotPrior: DOT_PRIOR,
   dotSuppress: DOT_SUPPRESS,
   dashPrior: DASH_PRIOR,
+  structure: 1,
 };
 
 /**
@@ -123,6 +126,35 @@ export function labelCost(
 ): number {
   const prob = Math.max(floor, candidate.prob);
   return Math.log(prob) / Math.max(0.05, temperature) - Math.log(Math.min(0.999, Math.max(1e-3, baseline)));
+}
+
+/**
+ * 几何量离理想值有多远：平方罚分。
+ *
+ * @param value 实测值
+ * @param ideal 理想值
+ * @param tolerance 容忍度：差多少算"离谱"
+ */
+export function valuePenalty(value: number, ideal: number, tolerance: number): number {
+  const t = Math.max(tolerance, 1e-3);
+  const d = (value - ideal) / t;
+  return d * d;
+}
+
+/**
+ * 几何比值的罚分。
+ *
+ * 比值 1 记 0 分，偏离越远扣得越多（log 尺度上的高斯）——
+ * 这样"横杠比内容宽一点"与"宽很多"是连续的，
+ * 而不是一个布尔判据。
+ *
+ * @param ratio 比值（1 是理想值）
+ * @param tolerance 容忍度：偏离多少算"离谱"（log 尺度的标准差）
+ */
+export function ratioPenalty(ratio: number, tolerance: number): number {
+  const t = Math.max(tolerance, 1e-3);
+  const d = Math.log(Math.max(ratio, 1e-6));
+  return (d * d) / (2 * t * t);
 }
 
 /**

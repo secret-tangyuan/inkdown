@@ -3,6 +3,7 @@ export * from './page.js';
 export * from './reading.js';
 export * from './classify.js';
 export * from './scene.js';
+export * from './structures.js';
 export * from './score.js';
 export * from './resolve.js';
 export * from './segment.js';
