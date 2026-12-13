@@ -24,10 +24,16 @@ async function write(page: Page, strokes: [number, number][][]): Promise<void> {
 
 /** 数字 1：一条竖线。 */
 const one = (x: number, y: number, h = 60): [number, number][] => [[x, y], [x + 1, y + h / 2], [x, y + h]];
-/** 加号：横 + 竖。 */
-const plus = (x: number, y: number): [number, number][] => [
-  [x, y], [x + 22, y],
-  [x + 11, y - 11], [x + 11, y + 11],
+/** 加号：横一笔、竖一笔。
+ *
+ *  写成一条连笔的话，横与竖之间会多出一段斜线 ——
+ *  那是鼠标轨迹的产物，不是人写的加号，
+ *  端侧模型会把那种形状认成别的符号（实测认成 \rightarrow）。
+ *  别的用例（竖式、题区）也都是两笔画的。
+ */
+const plus = (x: number, y: number): [number, number][][] => [
+  [[x, y], [x + 22, y]],
+  [[x + 11, y - 11], [x + 11, y + 11]],
 ];
 /** 左括号：上端在右，往左鼓出去，下端回到右。 */
 const open = (x: number, y: number, h = 80): [number, number][] => [
@@ -40,7 +46,7 @@ const close = (x: number, y: number, h = 80): [number, number][] => [
 
 test('手写括号包住的算式能算出结果', async ({ page }) => {
   await page.goto('/');
-  await write(page, [open(40, 140), one(90, 150), plus(120, 180), one(170, 150), close(230, 140)]);
+  await write(page, [open(40, 140), one(90, 150), ...plus(120, 180), one(170, 150), close(230, 140)]);
   await waitRecognized(page);
 
   await page.click('#btn-settings');
