@@ -126,4 +126,44 @@ describe('求解器里的结构', () => {
     expect(resolved.glyphs.map((g) => g.text)).toEqual(['1', '-', '2']);
     expect(resolved.glyphs[0]!.slots).toBeUndefined();
   });
+
+  it('右上角的小字是上标', async () => {
+    // 基座 'x'（40 高），右上角一个小字（20 高）——
+    // 平铺着读是 "x2"（接不上），角标才说得通。
+    const strokes = [
+      stroke('x1', 100, 100, 120, 140),
+      stroke('x2', 120, 100, 100, 140),
+      stroke('sup', 130, 100, 140, 120),
+    ];
+    const resolved = await resolveScene(sceneOf(strokes), {
+      classify: fakeClassify({
+        x1: [{ label: 'x', prob: 0.3 }],
+        x2: [{ label: 'x', prob: 0.3 }],
+        'x1+x2': [{ label: 'x', prob: 0.9 }],
+        sup: [{ label: '2', prob: 0.8 }],
+      }),
+    });
+    const glyph = resolved.glyphs[0]!;
+    expect(glyph.text).toBe('\\sup');
+    expect(glyph.slots?.map((s) => s.role)).toEqual(['base', 'mark']);
+    expect(glyph.slots?.[0]!.glyphs.map((g) => g.text)).toEqual(['x']);
+    expect(glyph.slots?.[1]!.glyphs.map((g) => g.text)).toEqual(['2']);
+  });
+
+  it('一样大的块不是角标', async () => {
+    const strokes = [
+      stroke('x1', 100, 100, 120, 140),
+      stroke('x2', 120, 100, 100, 140),
+      stroke('y', 130, 100, 150, 140),
+    ];
+    const resolved = await resolveScene(sceneOf(strokes), {
+      classify: fakeClassify({
+        x1: [{ label: 'x', prob: 0.3 }],
+        x2: [{ label: 'x', prob: 0.3 }],
+        'x1+x2': [{ label: 'x', prob: 0.9 }],
+        y: [{ label: 'y', prob: 0.8 }],
+      }),
+    });
+    expect(resolved.glyphs.some((g) => g.text === '\\sup')).toBe(false);
+  });
 });

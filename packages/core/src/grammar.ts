@@ -362,17 +362,20 @@ export function grammarCost(state: GrammarState, symbol: string): GrammarStep {
  * （分数线与根号钩根本不是类别），硬塞成一个普通符号会跟
  * `\sqrt` 这种函数名混淆。单独的记号更清楚。
  */
-export type StructureKind = 'fraction' | 'root';
+export type StructureKind = 'fraction' | 'root' | 'sup' | 'sub';
 
 /** 结构在文法里的记号。 */
 export const STRUCTURE_TOKENS: Record<StructureKind, string> = {
   fraction: '\\frac',
   root: '\\radical',
+  sup: '\\sup',
+  sub: '\\sub',
 };
 
 /** 这个记号是不是结构。 */
 export function isStructureToken(symbol: string): boolean {
-  return symbol === '\\frac' || symbol === '\\radical';
+  return symbol === '\\frac' || symbol === '\\radical'
+    || symbol === '\\sup' || symbol === '\\sub';
 }
 
 export function grammarCostStructure(state: GrammarState, kind: StructureKind): GrammarStep {

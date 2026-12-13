@@ -213,6 +213,22 @@ function layoutOf(glyphs: readonly Glyph[]): { node: LayoutNode; tokens: Recogni
     const numerator = glyph.slots?.find((s) => s.role === 'numerator');
     const denominator = glyph.slots?.find((s) => s.role === 'denominator');
     const body = glyph.slots?.find((s) => s.role === 'body');
+    const baseSlot = glyph.slots?.find((s) => s.role === 'base');
+    const markSlot = glyph.slots?.find((s) => s.role === 'mark');
+
+    if ((glyph.text === '\\sup' || glyph.text === '\\sub') && baseSlot && markSlot) {
+      const base = layoutOf(baseSlot.glyphs);
+      const mark = layoutOf(markSlot.glyphs);
+      children.push({
+        kind: 'script',
+        box: unionBoxes([base.node.box, mark.node.box]),
+        base: base.node,
+        mark: mark.node,
+        position: glyph.text === '\\sup' ? 'sup' : 'sub',
+      });
+      tokens.push(...base.tokens, ...mark.tokens);
+      continue;
+    }
 
     if (glyph.text === '\\frac' && numerator && denominator) {
       const top = layoutOf(numerator.glyphs);

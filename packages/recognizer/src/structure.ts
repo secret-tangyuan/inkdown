@@ -1,5 +1,14 @@
 import { pointsBox, type Box, type Stroke } from '@inkdown/ink';
-import { isBaseSize, isScriptMark, scriptPosition, type MarkInfo, type ScriptPair } from './structures.js';
+import {
+  isBaseSize,
+  isNumberLabel,
+  isScriptMark,
+  scriptPosition,
+  NUMBER_GAP_RATIO,
+  SCRIPT_GAP_RATIO,
+  type MarkInfo,
+  type ScriptPair,
+} from './structures.js';
 import { boxesOverlap, containedInBar, findBarGroups, findRadical, unionBoxes } from './structures.js';
 import type { RowMetrics } from './metrics.js';
 
@@ -41,10 +50,6 @@ export type Shape =
 const BAR_CLEAR_RATIO = 0.12;
 /** 内容要紧贴横杠：最近的那一笔离横杠不能太远（相对字高）。 */
 const BAR_NEAR_RATIO = 0.5;
-/** 角标与基座之间的最大横向距离（相对字高）。 */
-const SCRIPT_GAP_RATIO = 0.6;
-/** 基座往前吞数位时，允许的最大断裂（相对字高）。 */
-const NUMBER_GAP_RATIO = 0.2;
 
 /**
  * 把一行笔画拆成横向排开的构造。
@@ -207,11 +212,6 @@ function extendBase(
   return base;
 }
 
-/** 数位或小数点。 */
-function isNumberLabel(text: string): boolean {
-  const head = text[0] ?? '';
-  return (head >= '0' && head <= '9') || head === '.';
-}
 function groupOf(strokes: readonly Stroke[], boxes: readonly Box[], indices: readonly number[]): Group {
   const picked = indices.map((i) => strokes[i]!);
   return { strokes: picked, box: unionBoxes(indices.map((i) => boxes[i]!)) };

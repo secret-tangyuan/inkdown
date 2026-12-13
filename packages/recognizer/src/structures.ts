@@ -125,6 +125,15 @@ const SCRIPT_DROP_RATIO = 0.08;
 const SCRIPT_RISE_RATIO = 0.55;
 /** 上标：角标的下沿也要高出基线这个数（相对字高）。 */
 const SCRIPT_CLEAR_RATIO = 0.12;
+/** 基座往前吞数位时，允许的最大断裂（相对字高）。 */
+export const NUMBER_GAP_RATIO = 0.2;
+/** 数位或小数点。 */
+export function isNumberLabel(text: string): boolean {
+  const head = text[0] ?? '';
+  return (head >= '0' && head <= '9') || head === '.';
+}
+/** 角标与基座之间的最大横向距离（相对字高）。 */
+export const SCRIPT_GAP_RATIO = 0.6;
 /**
  * 这一块能不能当角标的基座。
  *

@@ -15,8 +15,18 @@ import {
   labelCost,
   mergeCost,
   shapeOf,
+  valuePenalty,
   type ScoreWeights,
 } from './score.js';
+import {
+  isBaseSize,
+  isNumberLabel,
+  isScriptMark,
+  scriptPosition,
+  NUMBER_GAP_RATIO,
+  SCRIPT_GAP_RATIO,
+  type MarkInfo,
+} from './structures.js';
 import { detectStructures, type StructureCandidate } from './structures.js';
 
 /**
@@ -61,7 +71,7 @@ export interface Glyph {
 
 /** 结构里的一个槽。 */
 export interface StructureSlotResult {
-  role: 'numerator' | 'denominator' | 'body';
+  role: 'numerator' | 'denominator' | 'body' | 'base' | 'mark';
   glyphs: Glyph[];
 }
 
@@ -246,6 +256,56 @@ async function solveRange(
       }
     }
 
+    // 角标：前面那个字形带一个小字（"x²"）
+    for (const state of current) {
+      const base = scriptBase(state, scene.metrics.charHeight);
+      if (!base) continue;
+      for (let len = 1; len <= maxAtoms; len++) {
+        const to = from + len;
+        if (to > n) break;
+        const markAtoms = atoms.slice(from, to);
+        const markStrokes: Stroke[] = [];
+        for (const i of markAtoms) markStrokes.push(...scene.atoms[i]!.strokes);
+        const markBox = unionBox(markAtoms.map((i) => scene.atoms[i]!.box));
+        const mark: MarkInfo = { box: markBox, label: '', strokes: markStrokes };
+        // 大小要对，还不能是"几条横线堆在一起"（等号、减号）
+        if (!isScriptMark(mark, scene.metrics.charHeight)) continue;
+        const position = scriptPosition([mark], base.info, scene.metrics);
+        if (!position) continue;
+        // 角标要紧挨着基座
+        const gap = (markBox.x - (base.box.x + base.box.w)) / scene.metrics.charHeight;
+        if (gap < -0.1 || gap > SCRIPT_GAP_RATIO) continue;
+
+        const solved = await solveRange(ctx, markAtoms, []);
+        if (!solved.glyphs.length) continue;
+
+        // 角标在文法里跟基座是**一个操作数**（"x²" 是一个 x），
+        // 所以文法状态照旧 —— 基座那一步已经算过了。
+        const token = position === 'sup' ? '\\sup' : '\\sub';
+        layers[to]!.push({
+          atom: to,
+          grammar: state.grammar,
+          glyphs: [
+            ...state.glyphs.slice(0, base.start),
+            {
+              text: token,
+              bbox: unionBox([base.box, markBox]),
+              atoms: [...base.glyphs.flatMap((g) => g.atoms), ...markAtoms],
+              slots: [
+                { role: 'base', glyphs: base.glyphs },
+                { role: 'mark', glyphs: solved.glyphs },
+              ],
+            },
+          ],
+          labels: [...state.labels.slice(0, base.start), token],
+          score: state.score
+            + solved.score
+            - scriptOffsetPenalty(position, markBox, base.box, scene.metrics.charHeight)
+              * weights.structure,
+        });
+      }
+    }
+
     for (const state of current) {
       for (let len = 1; len <= maxAtoms; len++) {
         const to = from + len;
@@ -324,6 +384,57 @@ async function solveRange(
   const best = finals[0];
   if (!best) return { glyphs: [], score: 0 };
   return { glyphs: best.state.glyphs, score: best.score };
+}
+
+/**
+ * 基座：末尾那几个连着的数位（"12²" 的基座是 12，不是一个 2）。
+ *
+ * 往前吞数位的条件：都是数位，而且挨得够近 ——
+ * 隔得远的两个数不是同一个基座（那是两个东西相乘）。
+ */
+function scriptBase(
+  state: State,
+  charHeight: number,
+): { start: number; glyphs: Glyph[]; box: Box; info: MarkInfo } | null {
+  const glyphs = state.glyphs;
+  if (!glyphs.length) return null;
+  let start = glyphs.length - 1;
+  while (start > 0) {
+    const prev = glyphs[start - 1]!;
+    const cur = glyphs[start]!;
+    if (!isNumberLabel(prev.text) || !isNumberLabel(cur.text)) break;
+    const gap = cur.bbox.x - (prev.bbox.x + prev.bbox.w);
+    if (gap > charHeight * NUMBER_GAP_RATIO) break;
+    start--;
+  }
+  const baseGlyphs = glyphs.slice(start);
+  const box = unionBox(baseGlyphs.map((g) => g.bbox));
+  // 基座得是个正经字形：小数点那么小的东西当不了基座
+  if (!isBaseSize(box, charHeight)) return null;
+  return {
+    start,
+    glyphs: baseGlyphs,
+    box,
+    info: { box, label: baseGlyphs[baseGlyphs.length - 1]!.text, strokes: [] },
+  };
+}
+
+/**
+ * 角标偏得离理想位置有多远（平方罚分）。
+ *
+ * 上标理想是抬起来半个字高，下标是沉下去三分之一 ——
+ * 偏得越远，越不像角标。
+ */
+function scriptOffsetPenalty(
+  position: 'sup' | 'sub',
+  markBox: Box,
+  baseBox: Box,
+  charHeight: number,
+): number {
+  if (charHeight <= 0) return 0;
+  const offset = (markBox.y + markBox.h / 2) - (baseBox.y + baseBox.h / 2);
+  const ideal = position === 'sup' ? -0.4 : 0.3;
+  return valuePenalty(offset / charHeight, ideal, 0.35);
 }
 
 /**
