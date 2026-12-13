@@ -7,6 +7,10 @@
 // 环境变量：
 //   SKIP_VLM=1   只量端侧（每条样本都要问一次模型，慢十几倍）
 //
+// 调参用的旋钮（不设就用产品里的默认值）：
+//   BENCH_BASELINE / BENCH_CUTMID / BENCH_CUTSLOPE / BENCH_GRAMMAR /
+//   BENCH_BOUNDARY / BENCH_TEMPERATURE / BENCH_TOPK / BENCH_SOLVER_SCRIPTS
+//
 // 判据都在页面里算：core 是 TypeScript 源码，Node 直接 import 不了。
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -28,6 +32,35 @@ const root = mainCheckout();
  */
 const equiv = JSON.parse(readFileSync('models/out/symbols.equiv.json', 'utf8'));
 
+/** 调参旋钮：环境变量 → 后端选项。 */
+const num = (name) => (process.env[name] ? Number(process.env[name]) : undefined);
+const weights = {};
+const baseline = num('BENCH_BASELINE');
+if (baseline !== undefined) weights.baseline = baseline;
+const cutMid = num('BENCH_CUTMID');
+if (cutMid !== undefined) weights.cutMid = cutMid;
+const cutSlope = num('BENCH_CUTSLOPE');
+if (cutSlope !== undefined) weights.cutSlope = cutSlope;
+const grammar = num('BENCH_GRAMMAR');
+if (grammar !== undefined) weights.grammar = grammar;
+const boundary = num('BENCH_BOUNDARY');
+if (boundary !== undefined) weights.boundary = boundary;
+const dotPrior = num('BENCH_DOTPRIOR');
+if (dotPrior !== undefined) weights.dotPrior = dotPrior;
+const dotSuppress = num('BENCH_DOTSUPPRESS');
+if (dotSuppress !== undefined) weights.dotSuppress = dotSuppress;
+const dashPrior = num('BENCH_DASHPRIOR');
+if (dashPrior !== undefined) weights.dashPrior = dashPrior;
+const knobs = {
+  weights: Object.keys(weights).length ? weights : undefined,
+  temperature: num('BENCH_TEMPERATURE'),
+  topK: num('BENCH_TOPK'),
+  solverScripts: process.env.BENCH_SOLVER_SCRIPTS === '1' ? true : undefined,
+};
+if (Object.values(knobs).some((v) => v !== undefined)) {
+  console.log('旋钮：', JSON.stringify(knobs));
+}
+
 const samples = JSON.parse(readFileSync(file, 'utf8'));
 console.log(`样本 ${samples.length} 条：${file}`);
 
@@ -40,12 +73,18 @@ await page.waitForFunction(() => typeof window.runAudit === 'function', { timeou
 const out = [];
 for (let start = 0; start < samples.length; start += chunkSize) {
   const chunk = samples.slice(start, start + chunkSize);
-  const rows = await page.evaluate(async ([batch, root, skipVlm, equiv]) => {
+  const rows = await page.evaluate(async ([batch, root, skipVlm, equiv, knobs]) => {
     const core = await import(`/@fs/${root}/packages/core/src/index.ts`);
     const reg = await import(`/@fs/${root}/packages/recognizer/src/index.ts`);
-    const registry = reg.createRegistry();
-    const onnx = await registry.get('symbols-onnx').create();
-    const vlm = skipVlm ? null : await registry.get('vlm-local').create();
+    // 直接建端侧后端：调参的旋钮得能递进去，
+    // 而注册表里的条目是固定参数（那是产品路径，不该留测试钩子）。
+    const onnxMod = await import(`/@fs/${root}/packages/recognizer/src/onnx/backend.ts`);
+    const onnx = await onnxMod.createOnnxSymbolRecognizer({
+      modelUrl: '/models/symbols.onnx',
+      vocabUrl: '/models/symbols.vocab.json',
+      ...knobs,
+    });
+    const vlm = skipVlm ? null : await reg.createRegistry().get('vlm-local').create();
 
     /**
      * 真值标签归一到内部记号。
@@ -131,6 +170,8 @@ for (let start = 0; start < samples.length; start += chunkSize) {
         onnx: onnxTokens,
         onnxBoxes: lines.flatMap((l) => l.tokens.map((t) => [t.bbox.x, t.bbox.y, t.bbox.w, t.bbox.h])),
         onnxConf: lines.flatMap((l) => l.tokens.map((t) => t.confidence ?? null)),
+        // 每行的连续分（求解器给的）；没有走求解器的行是 null
+        onnxScores: lines.map((l) => l.score ?? null),
         onnxKey: outcomeKey(onnxTokens),
         onnxParseable: lines.length > 0 && lines.every((l) => parseable(l.tokens.map((t) => t.text))),
         onnxLines: lines.map((l) => ({
@@ -146,7 +187,7 @@ for (let start = 0; start < samples.length; start += chunkSize) {
       });
     }
     return out;
-  }, [chunk, root, skipVlm, equiv]);
+  }, [chunk, root, skipVlm, equiv, knobs]);
 
   out.push(...rows);
   process.stdout.write(`\r${Math.min(start + chunkSize, samples.length)}/${samples.length}`);

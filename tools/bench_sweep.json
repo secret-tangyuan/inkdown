@@ -1,0 +1,10 @@
+[
+  { "name": "base", "env": {} },
+  { "name": "nobase", "env": { "BENCH_BASELINE": "1.0" } },
+  { "name": "scriptgate", "env": { "BENCH_SOLVER_SCRIPTS": "1" } },
+  { "name": "base75", "env": { "BENCH_BASELINE": "0.75" } },
+  { "name": "base95", "env": { "BENCH_BASELINE": "0.95" } },
+  { "name": "cutmid15", "env": { "BENCH_CUTMID": "0.15" } },
+  { "name": "cutsharp", "env": { "BENCH_CUTSLOPE": "0.02" } },
+  { "name": "topk12", "env": { "BENCH_TOPK": "12" } }
+]

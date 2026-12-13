@@ -220,3 +220,32 @@ for (const b of [all, ...TAGS.map((t) => buckets.get(t))]) {
     `  多出 ${String(b.extra).padStart(5)} 个`,
   );
 }
+console.log('');
+console.log('分数与准确率（分数是每个字形的平均分；定复核门槛用）：');
+{
+  /** 按平均分分桶。 */
+  const bucketsOf = new Map();
+  for (const row of rows) {
+    const scores = (row.onnxScores ?? []).filter((s) => s !== null);
+    if (!scores.length) continue;
+    const glyphs = (row.onnx ?? []).length;
+    const mean = scores.reduce((a, b) => a + b, 0) / scores.length / Math.max(1, glyphs);
+    const key = Math.floor(mean * 4) / 4;
+    if (!bucketsOf.has(key)) bucketsOf.set(key, { n: 0, parse: 0, ok: 0, comp: 0 });
+    const b = bucketsOf.get(key);
+    b.n++;
+    if (row.onnxParseable) b.parse++;
+    if (row.truthParseable) {
+      b.comp++;
+      if (row.truthKey !== null && row.onnxKey !== null && row.truthKey === row.onnxKey) b.ok++;
+    }
+  }
+  for (const key of [...bucketsOf.keys()].sort((a, b) => b - a)) {
+    const b = bucketsOf.get(key);
+    const sem = b.comp ? (100 * b.ok / b.comp).toFixed(1) : '—';
+    console.log(
+      `  平均分 ≥ ${key.toFixed(2).padStart(6)}  ${String(b.n).padStart(5)} 条` +
+      `  语义 ${sem.padStart(5)}%  能解析 ${(100 * b.parse / b.n).toFixed(1).padStart(5)}%`,
+    );
+  }
+}

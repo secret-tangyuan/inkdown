@@ -1,0 +1,6 @@
+[
+  { "name": "dot70", "env": { "BENCH_DOTPRIOR": "0.7" } },
+  { "name": "dash40", "env": { "BENCH_DASHPRIOR": "0.4" } },
+  { "name": "cutmid06", "env": { "BENCH_CUTMID": "0.06" } },
+  { "name": "base80", "env": { "BENCH_BASELINE": "0.8" } }
+]
