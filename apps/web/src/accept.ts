@@ -1,5 +1,6 @@
 import { hasStructure, lex, parse, parseLayout } from '@inkdown/core';
 import { createCascadeRecognizer, type RecognizedLine, type Recognizer } from '@inkdown/recognizer';
+import { SCORE_FLOOR_MAX, SCORE_FLOOR_MIN } from './settings';
 
 /** 一串符号文本能不能解析成算式。 */
 export function isParsable(texts: readonly string[]): boolean {
@@ -55,7 +56,7 @@ export function getScoreFloor(): number {
 
 export function setScoreFloor(value: number): void {
   if (!Number.isFinite(value)) return;
-  scoreFloor = Math.min(0, Math.max(-2, value));
+  scoreFloor = Math.min(SCORE_FLOOR_MAX, Math.max(SCORE_FLOOR_MIN, value));
 }
 
 /**

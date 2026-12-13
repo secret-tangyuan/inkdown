@@ -134,12 +134,13 @@ const DEFAULTS: Settings = {
   scoreFloor: -0.4,
 };
 
-/** 切分松紧的可调范围。 */
-export const CUT_MID_MIN = 0.03;
-export const CUT_MID_MAX = 0.16;
-/** 候选数的可选值。 */
-export const TOP_K_CHOICES = [4, 8, 12] as const;
-/** 复核门槛的可调范围。 */
+// 切分松紧与候选数的范围是识别层的事 —— 范围只留一处，
+// 滑块的上下界与识别层夹的值才不会各说各话。
+import { CUT_MID_MAX, CUT_MID_MIN, TOP_K_CHOICES } from '@inkdown/recognizer';
+
+export { CUT_MID_MAX, CUT_MID_MIN, TOP_K_CHOICES };
+
+/** 复核门槛的可调范围（复核是应用层的事）。 */
 export const SCORE_FLOOR_MIN = -2;
 export const SCORE_FLOOR_MAX = 0;
 
