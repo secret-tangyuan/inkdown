@@ -1,5 +1,5 @@
 import type { Stroke } from '@inkdown/ink';
-import { columnCompute, lex, parse, type LayoutNode } from '@inkdown/core';
+import { columnCompute, lex, parse, scanSymbols, type LayoutNode } from '@inkdown/core';
 import ortAssetUrl from '../../assets/ort/ort.min.mjs?url';
 import wasmAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.wasm?url';
 import mjsAssetUrl from '../../assets/ort/ort-wasm-simd-threaded.mjs?url';
@@ -8,7 +8,7 @@ import { rowMetrics, type RowMetrics } from '../metrics.js';
 import { buildShapes, detectScripts, type Group } from '../structure.js';
 import { detectColumnLayout, type ColumnLayout } from '../column.js';
 import { detectColumn, partitionProblems } from '../region.js';
-import { refineSegments, type Segment, type SymbolClassifier } from '../decode.js';
+import { refineSegments, type Segment, type SymbolClassifier, type SyntaxInfo } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
 import { toInternalSymbol } from '../symbols.js';
 import type { ColumnInfo, RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
@@ -241,7 +241,7 @@ async function classifyGroup(
 
   const results = skipRefine
     ? await Promise.all(base.map(async (segment) => ({ segment, guess: await classify(segment.strokes) })))
-    : await refineSegments(base, classify, isValidExpression, metrics);
+    : await refineSegments(base, classify, syntaxOf, metrics);
 
   const leafOf = (i: number): LayoutNode => {
     const { segment, guess } = results[i]!;
@@ -319,16 +319,20 @@ function unionBoxes(boxes: readonly { x: number; y: number; w: number; h: number
 }
 
 /**
- * 一串符号能否拼成合法算式。
+ * 一串符号的语法情况。
  *
  * 用它给切分候选打分：只有拼得通的切法才是对的，
  * 这一点比单纯的分类置信度可靠得多。
  */
-function isValidExpression(tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return false;
+function syntaxOf(tokens: readonly string[]): SyntaxInfo {
+  const scan = scanSymbols(tokens);
   const lexed = lex(tokens.map((text) => ({ text, confidence: 1 })));
-  if (!lexed.ok) return false;
-  return parse(lexed.value).ok;
+  const parsed = lexed.ok ? parse(lexed.value) : null;
+  return {
+    valid: !!parsed?.ok,
+    errorIndex: scan.errorIndex,
+    total: tokens.length,
+  };
 }
 
 /** 纯几何切分。 */

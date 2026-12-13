@@ -29,12 +29,22 @@ export interface SegmentGuess {
 /** 分类器接口：给一段笔画，返回标签与置信度。 */
 export type SymbolClassifier = (strokes: readonly Stroke[]) => Promise<SegmentGuess>;
 
+/** 一串符号的语法情况。 */
+export interface SyntaxInfo {
+  /** 整串能不能拼成合法算式 */
+  valid: boolean;
+  /** 走到第几个符号走不通了（-1 表示没走不通） */
+  errorIndex: number;
+  /** 符号总数 */
+  total: number;
+}
+
 /**
  * 判断一串符号能否拼成合法算式。
  *
  * 由调用方注入，避免识别层依赖求值层。
  */
-export type SyntaxCheck = (tokens: readonly string[]) => boolean;
+export type SyntaxCheck = (tokens: readonly string[]) => SyntaxInfo;
 
 /** 低于这个置信度的段需要尝试修正 */
 const LOW_CONFIDENCE = 0.9;
@@ -48,6 +58,12 @@ const DOT_MAX_STROKES = 2;
 const SPLIT_MIN_GAP = 0.08;
 /** 一行里最多拆分几轮 */
 const MAX_SPLIT_ROUNDS = 8;
+/** 束宽：同时留着几个候选切法 */
+const BEAM_WIDTH = 16;
+/** 一段里最多考虑几个切点 */
+const MAX_CUTS_PER_GROUP = 3;
+/** 前缀走偏的罚分 */
+const BROKEN_PENALTY = 10;
 
 /**
  * 修正一行的符号切分，并给出每段的识别结果。
@@ -60,7 +76,7 @@ const MAX_SPLIT_ROUNDS = 8;
 export async function refineSegments(
   segments: Segment[],
   classify: SymbolClassifier,
-  isValid: SyntaxCheck,
+  syntax: SyntaxCheck,
   metrics: RowMetrics,
 ): Promise<{ segment: Segment; guess: SegmentGuess }[]> {
   if (segments.length === 0) return [];
@@ -74,11 +90,17 @@ export async function refineSegments(
   let current = segments.map((segment, i) => ({ segment, guess: guesses[i]! }));
 
   // 整行本来就合法，说明几何切分没问题，不用动
-  if (isValid(current.map((c) => c.guess.label))) return current;
+  if (syntax(current.map((c) => c.guess.label)).valid) return current;
 
   // 尝试修正：先拆粘连的段，再合被切开的段
-  const split = await trySplit(current, guessOf, metrics.charHeight, isValid);
-  const merged = await tryMerge(split, guessOf, isValid);
+  const split = await trySplit(current, guessOf, metrics.charHeight, syntax);
+  const merged = await tryMerge(split, guessOf, syntax);
+  if (syntax(merged.map((c) => c.guess.label)).valid) return merged;
+
+  // 贪心修正也没拼通：再上束搜索，把各种切法的组合都试一遍。
+  // 只在这一步用 —— 贪心找得到的时候，束搜索的候选多半更差。
+  const searched = await beamSearch(segments, guessOf, syntax);
+  if (searched.length && syntax(searched.map((c) => c.guess.label)).valid) return searched;
   return merged;
 }
 
@@ -92,11 +114,11 @@ async function trySplit(
   current: { segment: Segment; guess: SegmentGuess }[],
   guessOf: (seg: Segment) => Promise<SegmentGuess>,
   charHeight: number,
-  isValid: SyntaxCheck,
+  syntax: SyntaxCheck,
 ): Promise<{ segment: Segment; guess: SegmentGuess }[]> {
   if (charHeight <= 0) return current;
 
-  const baseValid = isValid(current.map((c) => c.guess.label));
+  const baseValid = syntax(current.map((c) => c.guess.label)).valid;
   let best = current;
   // 一行里可能粘了好几处，逐段拆到拆不动为止
   for (let round = 0; round < MAX_SPLIT_ROUNDS; round++) {
@@ -111,7 +133,7 @@ async function trySplit(
       // 或者拆完之后整行终于拼得通——一坨墨迹的置信度本来就虚高，
       // 只看置信度会把真正粘住的符号留在里面
       const moreConfident = guesses.every((g) => g.confidence >= item.guess.confidence);
-      const nowValid = !baseValid && isValid(next.map((c) => c.guess.label));
+      const nowValid = !baseValid && syntax(next.map((c) => c.guess.label)).valid;
       if (!moreConfident && !nowValid) continue;
       best = next;
       changed = true;
@@ -130,10 +152,10 @@ async function trySplit(
 async function tryMerge(
   current: { segment: Segment; guess: SegmentGuess }[],
   guessOf: (seg: Segment) => Promise<SegmentGuess>,
-  isValid: SyntaxCheck,
+  syntax: SyntaxCheck,
 ): Promise<{ segment: Segment; guess: SegmentGuess }[]> {
   let best = current;
-  let bestScore = scoreOf(current.map((c) => c.guess.label), isValid);
+  let bestScore = scoreOf(current.map((c) => c.guess.label), syntax);
 
   for (let i = 0; i < current.length; i++) {
     if (current[i]!.guess.confidence >= LOW_CONFIDENCE) continue;
@@ -146,7 +168,7 @@ async function tryMerge(
         { segment, guess },
         ...current.slice(i + span),
       ];
-      const score = scoreOf(next.map((c) => c.guess.label), isValid);
+      const score = scoreOf(next.map((c) => c.guess.label), syntax);
       if (score > bestScore) {
         bestScore = score;
         best = next;
@@ -209,9 +231,165 @@ function overrideByShape(seg: Segment, label: string, charHeight: number): strin
 }
 
 /** 给一串标签打分：合法算式优先，其次是置信度总和。 */
-function scoreOf(labels: string[], isValid: SyntaxCheck): number {
-  const valid = isValid(labels) ? 1000 : 0;
+function scoreOf(labels: string[], syntax: SyntaxCheck): number {
+  const valid = syntax(labels).valid ? 1000 : 0;
   return valid + labels.length * 0.01;
+}
+
+/**
+ * 束搜索：把各种切法的组合都试一遍。
+ *
+ * 贪心修正是一处一处改的，改错了就回不去 ——
+ * 拆开的那一处让整行拼通了，可另一处拆得不对，整行还是废的。
+ * 束搜索把每组的候选切法组合起来看，只在最后挑。
+ *
+ * 只在贪心修正也没拼通的时候用：贪心找得到的时候，
+ * 束搜索的候选多半更差（实测符号数离真值更远）。
+ */
+async function beamSearch(
+  segments: Segment[],
+  guessOf: (seg: Segment) => Promise<SegmentGuess>,
+  syntax: SyntaxCheck,
+): Promise<{ segment: Segment; guess: SegmentGuess }[]> {
+  const options = await Promise.all(segments.map((seg) => groupOptions(seg, guessOf)));
+
+  interface Beam {
+    parts: { segment: Segment; guess: SegmentGuess }[];
+    labels: string[];
+    score: number;
+  }
+
+  let beam: Beam[] = [{ parts: [], labels: [], score: 0 }];
+  for (const groupOptions of options) {
+    const next: Beam[] = [];
+    const uncut: Beam[] = [];
+    for (const state of beam) {
+      for (const option of groupOptions) {
+        const labels = state.labels.concat(option.labels);
+        const info = syntax(labels);
+        const candidate: Beam = {
+          parts: state.parts.concat(option.parts),
+          labels,
+          score: state.score + option.score - (info.valid ? 0 : BROKEN_PENALTY),
+        };
+        uncut.push(candidate);
+        // 已经走偏的别往下走了。
+        // 最后一个符号走偏的先留着 —— "sin" 缺个括号是能补的
+        if (!info.valid && info.errorIndex >= 0 && info.errorIndex < labels.length - 1) continue;
+        next.push(candidate);
+      }
+    }
+    // 全被剪掉了也不能把行丢掉，退回不剪的版本
+    const pool = next.length ? next : uncut;
+    if (!pool.length) break;
+    beam = pool.sort((a, b) => b.score - a.score).slice(0, BEAM_WIDTH);
+  }
+
+  return beam.length ? beam[0]!.parts : [];
+}
+
+/** 一组的候选切法。 */
+interface GroupOption {
+  parts: { segment: Segment; guess: SegmentGuess }[];
+  labels: string[];
+  score: number;
+}
+
+/**
+ * 一组笔画的候选切法。
+ *
+ * 组内按 x 排序后，笔画之间的空隙就是可能的切点。
+ * 空隙最大的几个最可能是符号边界 —— 先按它们切成一簇，
+ * 再枚举这些切点的各种取舍，每种取舍都是一种候选切法。
+ */
+async function groupOptions(
+  seg: Segment,
+  guessOf: (seg: Segment) => Promise<SegmentGuess>,
+): Promise<GroupOption[]> {
+  const sorted = [...seg.strokes].sort((a, b) => pointsBox(a.points).x - pointsBox(b.points).x);
+  const cuts = cutCandidates(sorted);
+  if (cuts.length === 0) {
+    const guess = await guessOf(seg);
+    return [{ parts: [{ segment: seg, guess }], labels: [guess.label], score: optionScore([guess]) }];
+  }
+
+  const clusters = splitAt(sorted, cuts);
+  // 每一段都是连续的若干簇 —— 把这些可能的段都认一遍
+  const guesses: (SegmentGuess | undefined)[][] = [];
+  for (let i = 0; i < clusters.length; i++) {
+    guesses[i] = [];
+    for (let j = i; j < clusters.length; j++) {
+      const strokes = clusters.slice(i, j + 1).flat();
+      guesses[i]![j] = await guessOf({ strokes, box: boxOf(strokes) });
+    }
+  }
+
+  const options: GroupOption[] = [];
+  for (let mask = 0; mask < 1 << cuts.length; mask++) {
+    const parts: { segment: Segment; guess: SegmentGuess }[] = [];
+    const labels: string[] = [];
+    let start = 0;
+    for (let k = 0; k < cuts.length; k++) {
+      if (!(mask & (1 << k))) continue;
+      const strokes = clusters.slice(start, k + 1).flat();
+      const segment = { strokes, box: boxOf(strokes) };
+      const guess = guesses[start]![k]!;
+      parts.push({ segment, guess });
+      labels.push(guess.label);
+      start = k + 1;
+    }
+    const strokes = clusters.slice(start).flat();
+    const segment = { strokes, box: boxOf(strokes) };
+    const guess = guesses[start]![clusters.length - 1]!;
+    parts.push({ segment, guess });
+    labels.push(guess.label);
+    options.push({ parts, labels, score: optionScore(parts.map((p) => p.guess)) });
+  }
+  return options;
+}
+
+/**
+ * 候选切法的分量。
+ *
+ * 认得准加分，认不准扣分：分界取 0.9，
+ * 与"低于这个置信度就要修正"是同一条线。
+ */
+function optionScore(guesses: readonly SegmentGuess[]): number {
+  return guesses.reduce((sum, g) => sum + (g.confidence - LOW_CONFIDENCE), 0);
+}
+
+/**
+ * 可能的切点：笔画之间有空隙的地方。
+ *
+ * 只留空隙最大的几个 —— 空隙越大越像符号边界，
+ * 而切点太多的话组合数会炸开。
+ */
+function cutCandidates(sorted: readonly Stroke[]): number[] {
+  const gaps: { index: number; gap: number }[] = [];
+  let reach = -Infinity;
+  for (let k = 0; k < sorted.length; k++) {
+    const box = pointsBox(sorted[k]!.points);
+    if (k > 0) gaps.push({ index: k, gap: box.x - reach });
+    reach = Math.max(reach, box.x + box.w);
+  }
+  return gaps
+    .filter((g) => g.gap > 0)
+    .sort((a, b) => b.gap - a.gap)
+    .slice(0, MAX_CUTS_PER_GROUP)
+    .sort((a, b) => a.index - b.index)
+    .map((g) => g.index);
+}
+
+/** 在给定位置把排好序的笔画切成几簇。 */
+function splitAt(sorted: readonly Stroke[], cuts: readonly number[]): Stroke[][] {
+  const clusters: Stroke[][] = [];
+  let start = 0;
+  for (const cut of cuts) {
+    clusters.push(sorted.slice(start, cut));
+    start = cut;
+  }
+  clusters.push(sorted.slice(start));
+  return clusters;
 }
 
 function boxOf(strokes: readonly Stroke[]): Box {
