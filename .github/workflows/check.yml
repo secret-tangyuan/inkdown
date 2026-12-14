@@ -15,6 +15,9 @@ concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   sensitive:
     # 仓库要公开：密钥、口令、私钥一旦进了历史，事后删文件也删不掉。
