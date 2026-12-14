@@ -1,0 +1,20 @@
+#!/bin/sh
+# 提交前把关之二：提交信息与署名里不许有 AI 工具的署名。
+#
+# 仓库里的代码、文档与界面都是自己写的：
+# 提交信息不写 "Generated with ..."，不加 Co-Authored-By 尾注，
+# 作者名与邮箱也不该是工具的。
+#
+# 这一道放在 commit-msg 而不是 pre-commit ——
+# 提交信息是 pre-commit 之后才写好的，在 pre-commit 里查的是上一条的消息。
+#
+# 绕过它（真有理由的时候）：git commit --no-verify
+
+set -e
+
+root=$(git rev-parse --show-toplevel)
+
+PY=python
+command -v python >/dev/null 2>&1 || PY=python3
+
+"$PY" "$root/tools/check_attribution.py" --staged "$1"

@@ -12,6 +12,7 @@
 用法：
     python tools/check_attribution.py                 # 查全部历史
     python tools/check_attribution.py v0.1.0..HEAD    # 只查一段范围
+    python tools/check_attribution.py --staged [提交信息文件]   # 查这一次提交
 """
 
 import re
@@ -58,11 +59,52 @@ def check(text):
     return hits
 
 
+def git_var(name):
+    """取一个 git 变量（作者、提交者）。"""
+    out = subprocess.run(['git', 'var', name], capture_output=True)
+    return out.stdout.decode('utf-8', errors='replace').strip()
+
+
+def check_staged(message_file):
+    """查这一次提交：提交信息 + 作者与提交者。
+
+    提交前用这个 —— 进了历史的就难改了。
+    """
+    bad = []
+    try:
+        with open(message_file, encoding='utf-8', errors='replace') as fh:
+            message = fh.read()
+    except OSError:
+        message = ''
+    hits = check(message)
+    if hits:
+        bad.append(('提交信息里有 ' + '、'.join(hits), message.strip().split('\n')[0][:60]))
+    for var in ('GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'):
+        ident = git_var(var)
+        hits = check(ident)
+        if hits:
+            bad.append(('%s 里有 %s' % (var, '、'.join(hits)), ident))
+
+    if not bad:
+        print('这一次的提交信息与署名没问题。')
+        return 0
+
+    print('这一次的提交有 %d 处 AI 工具的署名：' % len(bad))
+    for why, subject in bad:
+        print('  %s（%s）' % (why, subject))
+    print('改掉再提交：提交信息里不写 "Generated with ..."，'
+          '不加 Co-Authored-By 尾注，作者名与邮箱也不该是工具的。')
+    return 1
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding='utf-8')
     except Exception:
         pass
+    if len(sys.argv) > 1 and sys.argv[1] == '--staged':
+        message_file = sys.argv[2] if len(sys.argv) > 2 else '.git/COMMIT_EDITMSG'
+        return check_staged(message_file)
     rev = sys.argv[1] if len(sys.argv) > 1 else ''
     raw = git_log(rev)
     fields = raw.split('\0')

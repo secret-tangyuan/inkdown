@@ -1256,6 +1256,26 @@ MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文�
 不加 `Co-Authored-By` 尾注，作者与提交者的名字、邮箱也不该是工具的
 （Anthropic / Claude / OpenAI 那一类的名字与域名一律不行）。
 
+**提交前有两道自动的关**（git 钩子，不靠人记得跑）：
+
+| 钩子 | 查什么 | 工具 |
+| --- | --- | --- |
+| `.githooks/pre-commit` | 暂存区里不许有密钥、口令、私钥、大文件 | `tools/check_sensitive.py` |
+| `.githooks/commit-msg` | 提交信息与署名里不许有 AI 工具的署名 | `tools/check_attribution.py --staged` |
+
+署名那道放在 **commit-msg** 而不是 pre-commit：提交信息是 pre-commit 之后
+才写好的，在 pre-commit 里查到的是上一条的消息 ✗。
+
+新克隆装一次（装上以后每次提交都自动跑）：
+
+```bash
+git config core.hooksPath .githooks
+```
+
+CI 里也有一道（`.github/workflows/check.yml` 的「敏感内容检查」）——
+本地的钩子不是每台机器都装了，推送时再拦一次。
+真有理由要绕过：`git commit --no-verify`。
+
 `tools/check_attribution.py` 会把全部历史查一遍（提交信息正文与尾注、作者、提交者）：
 
 ```bash

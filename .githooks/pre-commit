@@ -1,0 +1,19 @@
+#!/bin/sh
+# 提交前把关之一：内容里不许有敏感信息。
+#
+# 仓库要公开。密钥、口令、私钥一旦进了历史，事后删文件也删不掉 ——
+# CI 里那道关只能拦住推送；本地的这道能当场拦住。
+#
+# 每个克隆装一次：
+#     git config core.hooksPath .githooks
+#
+# 绕过它（真有理由的时候）：git commit --no-verify
+
+set -e
+
+root=$(git rev-parse --show-toplevel)
+
+PY=python
+command -v python >/dev/null 2>&1 || PY=python3
+
+"$PY" "$root/tools/check_sensitive.py"

@@ -16,6 +16,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  sensitive:
+    # 仓库要公开：密钥、口令、私钥一旦进了历史，事后删文件也删不掉。
+    # 本地的提交前钩子能当场拦住，但钩子不是每台机器都装了 ——
+    # 这道关在 CI 里再拦一次。
+    name: 敏感内容检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: 查密钥、口令与大文件
+        run: python tools/check_sensitive.py --all
+      - name: 查提交信息与署名
+        run: python tools/check_attribution.py
+
   unit:
     name: 类型检查与单元测试
     runs-on: ubuntu-latest
