@@ -48,5 +48,5 @@ apps/mobile/android/keystore.properties
 *.keystore
 
 
-# 本地工具的配置（Claude Code 等），不入库
+# 本地工具的配置目录，不入库
 .claude/
