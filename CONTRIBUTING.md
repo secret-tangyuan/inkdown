@@ -49,6 +49,13 @@ Playwright 会直接复用端口上的服务器，量到的是主检出的代码
 - **提交记录里不许有 AI 工具的署名。** 提交信息不写 "Generated with ..."，
   不加 `Co-Authored-By` 尾注，作者与提交者的名字、邮箱也不该是工具的。
   `tools/check_attribution.py` 会把全部历史查一遍，CI 每次推送都跑它。
+- **提交前有两道自动的关**（仓库自带 git 钩子）：暂存区里不许有密钥、
+  口令、私钥、大文件；提交信息与署名里不许有 AI 工具的署名。
+  克隆一次装上：
+
+  ```bash
+  git config core.hooksPath .githooks
+  ```
 - 识别后端只负责把笔迹转写成式子；求值一律由 `packages/core` 用确定性代码完成。
 - 业务代码、界面代码里不许出现具体模型路径、文件名或推理框架 ——
   换模型 = 换 `packages/recognizer/src/backends` 的注册表条目 + 换权重文件。
