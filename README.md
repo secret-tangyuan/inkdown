@@ -53,11 +53,11 @@
 
 | 平台 | 产物 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| Windows x64 | `InkDown-small-setup.exe` | 约 25 MB | 只有应用本体；模型第一次使用时下载 |
-| Windows x64 | `InkDown-small.msi` | 约 25 MB | 同上，MSI 版 |
+| Windows x64 | `InkDown-small-setup.exe` | 约 13 MB | 只有应用本体；模型第一次使用时下载 |
+| Windows x64 | `InkDown-small.msi` | 约 13 MB | 同上，MSI 版 |
 | Windows x64 | `InkDown-full-setup.exe` | 约 620 MB | 内置推理服务与权重，装完即离线 |
 | Windows x64 | `InkDown-full.msi` | 约 620 MB | 同上，MSI 版 |
-| Android arm64 | `InkDown-small.apk` | 约 26 MB | 同上，权重靠下载 |
+| Android arm64 | `InkDown-small.apk` | 约 21 MB | 同上，权重靠下载 |
 | Android arm64 | `InkDown-full.apk` | 约 626 MB | 同上，权重内置 |
 
 小包装完就能用（端侧符号模型随包），想要多模态复核再去设置里取权重 ——
