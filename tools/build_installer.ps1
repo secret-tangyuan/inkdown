@@ -67,6 +67,7 @@ if (-not $SkipDesktop) {
     Push-Location 'apps\desktop\src-tauri'
     cargo build --release
     Pop-Location
+    if ($LASTEXITCODE -ne 0) { throw "桌面应用编译失败（退出码 $LASTEXITCODE）" }
 }
 
 Write-Host '==> 安装器'
@@ -76,6 +77,8 @@ npm run build --workspace @inkdown/installer | Out-Host
 Push-Location 'apps\installer\src-tauri'
 cargo build --release
 Pop-Location
+# 编译失败要停下来：接着走会用旧的可执行文件打出一个看着正常的包
+if ($LASTEXITCODE -ne 0) { throw "安装器编译失败（退出码 $LASTEXITCODE）" }
 $installerExe = Join-Path $repo 'apps\installer\src-tauri\target\release\inkdown-installer.exe'
 if (-not (Test-Path $installerExe)) { throw "安装器没编出来：$installerExe" }
 

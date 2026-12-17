@@ -6,4 +6,3 @@
 
 LangString inkdownWebview2Missing 0 "这台机器上没有 Microsoft Edge WebView2 运行时。$\r$\n$\r$\n墨落笔的安装界面要用它绘制，现在装不了。装上运行时之后重新运行这个安装包就行。$\r$\n$\r$\n现在打开下载页吗？"
 
-LangString inkdownInstallFailed 0 "安装没有完成。可以重新运行这个安装包。"

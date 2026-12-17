@@ -162,6 +162,25 @@ pub fn log_line(message: &str) {
     }
 }
 
+/// 失败标记文件的位置。
+///
+/// 外层那个 NSIS 引导器拿不到安装器的退出码（NSIS 的 ExecWait 之后的
+/// Pop 读到的不是退出码），所以「装成没成」由这个文件说：
+/// 安装器成功就把它删掉，失败就写上原因。
+pub fn failure_marker_path() -> PathBuf {
+    std::env::temp_dir().join("inkdown-install-error.txt")
+}
+
+/// 写下失败标记（静默安装失败时用）。
+pub fn write_failure_marker(message: &str) {
+    let _ = fs::write(failure_marker_path(), message);
+}
+
+/// 撤掉失败标记（这次装成功了）。
+pub fn clear_failure_marker() {
+    let _ = fs::remove_file(failure_marker_path());
+}
+
 /// 一个够用的时间戳（不引 chrono：只是给日志行加个前缀）。
 fn chrono_now() -> String {
     let now = std::time::SystemTime::now()
@@ -618,22 +637,36 @@ pub fn uninstall(dir: PathBuf, delete_data: bool) -> Result<(), String> {
         return Ok(());
     }
 
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                let _ = fs::remove_dir_all(&path);
-            } else {
-                let _ = fs::remove_file(&path);
+    // The uninstaller that spawned this copy may still be running: a file
+    // that is in use cannot be deleted. Retry for a while -- it exits as
+    // soon as the copy is on its way.
+    use std::time::Duration;
+    for _ in 0..30 {
+        let mut left = false;
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let ok = if path.is_dir() {
+                    fs::remove_dir_all(&path).is_ok()
+                } else {
+                    fs::remove_file(&path).is_ok()
+                };
+                if !ok {
+                    left = true;
+                }
             }
         }
+        let dir_gone = fs::remove_dir(&dir).is_ok();
+        if !left && dir_gone {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
     remove_registry();
     remove_shortcut();
     if delete_data {
         let _ = fs::remove_dir_all(data_dir());
     }
-    let _ = fs::remove_dir(&dir);
 
     // The copy cannot delete itself either (it is running): let cmd do it
     // in two seconds.
@@ -664,7 +697,7 @@ pub fn info(version: &str) -> InstallerInfo {
             .iter()
             .any(|f| f.path.starts_with("models/") || f.path.starts_with("inference/"))
     });
-    InstallerInfo {
+    let info = InstallerInfo {
         version: version.to_string(),
         default_dir: default_install_dir(),
         payload_found: payload.exists(),
@@ -676,7 +709,16 @@ pub fn info(version: &str) -> InstallerInfo {
         installed_dir: installed_dir().unwrap_or_default(),
         data_dir: data_dir().to_string_lossy().to_string(),
         uninstaller: UNINSTALLER_NAME.to_string(),
-    }
+    };
+    log_line(&format!(
+        "本机情况：installed={} version={} dir={} 默认目录={} payload={}",
+        info.installed,
+        info.installed_version,
+        info.installed_dir,
+        info.default_dir,
+        info.payload_path
+    ));
+    info
 }
 
 /// 默认安装目录：当前用户的程序目录。

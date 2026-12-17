@@ -123,10 +123,55 @@ fn installer_log(message: String) {
     engine::log_line(&message);
 }
 
+/// 记下这次静默安装成没成。
+///
+/// 外层引导器读不到退出码，只能看这个标记文件。
+#[tauri::command]
+fn installer_failure_marker(message: String, failed: bool) {
+    if failed {
+        engine::write_failure_marker(&message);
+    } else {
+        engine::clear_failure_marker();
+    }
+}
+
 /// 命令行里的参数：界面靠它决定是安装还是卸载。
 #[tauri::command]
 fn installer_args() -> Vec<String> {
     std::env::args().skip(1).collect()
+}
+
+/// 我是不是卸载器？
+///
+/// 安装时会把安装器自己复制一份到安装目录，名字是 uninstall-inkdown.exe。
+/// 那一份就是卸载器：Windows 的「应用和功能」与开始菜单的卸载项都是
+/// 直接调它、不带参数的，所以它得自己认出自己。
+#[tauri::command]
+fn installer_is_uninstaller() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+        })
+        .map(|name| name == engine::UNINSTALLER_NAME.to_lowercase())
+        .unwrap_or(false)
+}
+
+/// 要不要安静地装。
+///
+/// 外层那个 NSIS 引导器不知道用户有没有要求静默安装（NSIS 的 ${Silent}
+/// 与 IfSilent 都是编译期的，脚本里写了 SilentInstall silent 就恒为真），
+/// 所以由环境变量来说话：INKDOWN_INSTALLER_SILENT=1 就静默。
+#[tauri::command]
+fn installer_silent_env() -> bool {
+    match std::env::var("INKDOWN_INSTALLER_SILENT") {
+        Ok(value) => {
+            let value = value.trim();
+            !value.is_empty() && value != "0"
+        }
+        Err(_) => false,
+    }
 }
 
 fn main() {
@@ -143,7 +188,10 @@ fn main() {
             installer_hide,
             installer_minimize,
             installer_args,
+            installer_silent_env,
+            installer_is_uninstaller,
             installer_log,
+            installer_failure_marker,
             installer_set_height,
         ])
         .run(tauri::generate_context!())

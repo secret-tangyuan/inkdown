@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "安装器界面需要的权限：听安装进度的事件、动窗口。",
+  "windows": ["installer"],
+  "permissions": [
+    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-set-size",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-minimize"
+  ]
+}

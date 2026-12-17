@@ -91,14 +91,20 @@ let mode: 'install' | 'uninstall' = 'install';
 
 async function boot(): Promise<void> {
   const args = await invoke<string[]>('installer_args');
-  mode = args.includes('--uninstall') ? 'uninstall' : 'install';
+  // The copy in the install directory is the uninstaller: Windows starts it
+  // without arguments, so it has to recognise itself by its own name.
+  const isUninstaller = await invoke<boolean>('installer_is_uninstaller');
+  mode = args.includes('--uninstall') || isUninstaller ? 'uninstall' : 'install';
 
   $('btn-minimize').addEventListener('click', () => void invoke('installer_minimize'));
   $('btn-close').addEventListener('click', () => void invoke('installer_close'));
 
   // 静默安装：没有窗口，直接装到默认目录。
-  // 自动化安装与 `/S` 的安装包走这条路。
-  if (args.includes('--silent')) {
+  // 自动化安装走这条路：命令行带 --silent，或者环境变量
+  // INKDOWN_INSTALLER_SILENT=1（外层那个 NSIS 引导器用后者 ——
+  // 它没法在运行时看出用户有没有要求静默）。
+  const silentEnv = await invoke<boolean>('installer_silent_env');
+  if (args.includes('--silent') || silentEnv) {
     await invoke('installer_hide');
     if (mode === 'uninstall') {
       await silentUninstall(args);
@@ -150,9 +156,12 @@ async function silentInstall(args: string[]): Promise<void> {
   dir = dirFromArgs(args, dir);
   try {
     await invoke<InstallSummary>('installer_install', { dir, overwriteUserEdits: false });
+    // 装成了：把失败标记撤掉，外层引导器靠它判断成没成
+    await invoke('installer_failure_marker', { message: '', failed: false });
   } catch (error) {
-    // 静默模式没有界面可报错：写日志
+    // 静默模式没有界面可报错：写日志，也写失败标记
     await invoke('installer_log', { message: `安装失败：${String(error)}` });
+    await invoke('installer_failure_marker', { message: String(error), failed: true });
   }
   await invoke('installer_close');
 }
@@ -246,45 +255,48 @@ async function runInstall(): Promise<void> {
     if (counts.failed) stats.append(statRow('failed', `失败 ${counts.failed} 个`));
   };
 
-  const unlisten = await listen<ProgressEvent>('install-progress', (event) => {
-    const p = event.payload;
-    if (p.phase === 'done') return;
-    const ratio = p.total > 0 ? p.done / p.total : 0;
-    $('progress-bar').style.width = `${Math.round(ratio * 100)}%`;
-    $('progress-file').textContent = p.file;
-    $('progress-sub').textContent = `正在处理第 ${p.done} / ${p.total} 个文件`;
-    switch (p.state) {
-      case 'added':
-        counts.added += 1;
-        break;
-      case 'updated':
-        counts.updated += 1;
-        break;
-      case 'unchanged':
-        counts.unchanged += 1;
-        break;
-      case 'userModified':
-        counts.kept += 1;
-        break;
-      case 'failed':
-        counts.failed += 1;
-        break;
-      default:
-        break;
-    }
-    renderStats();
-    fitWindow();
-  });
-
+  // The listener is set up inside the try: if it fails, the user must see
+  // why instead of a progress page that never moves.
+  let unlisten: (() => void) | null = null;
   try {
+    unlisten = await listen<ProgressEvent>('install-progress', (event) => {
+      const p = event.payload;
+      if (p.phase === 'done') return;
+      const ratio = p.total > 0 ? p.done / p.total : 0;
+      $('progress-bar').style.width = `${Math.round(ratio * 100)}%`;
+      $('progress-file').textContent = p.file;
+      $('progress-sub').textContent = `正在处理第 ${p.done} / ${p.total} 个文件`;
+      switch (p.state) {
+        case 'added':
+          counts.added += 1;
+          break;
+        case 'updated':
+          counts.updated += 1;
+          break;
+        case 'unchanged':
+          counts.unchanged += 1;
+          break;
+        case 'userModified':
+          counts.kept += 1;
+          break;
+        case 'failed':
+          counts.failed += 1;
+          break;
+        default:
+          break;
+      }
+      renderStats();
+      fitWindow();
+    });
+
     const summary = await invoke<InstallSummary>('installer_install', {
       dir,
       overwriteUserEdits: overwrite,
     });
-    await unlisten();
+    unlisten();
     showDone(summary, dir);
   } catch (error) {
-    await unlisten();
+    if (unlisten) unlisten();
     showPage(pageWelcome);
     const notice = $('welcome-notice');
     notice.hidden = false;
@@ -341,8 +353,11 @@ function showDone(summary: InstallSummary, dir: string): void {
 
   $('btn-open-folder').addEventListener('click', () => void invoke('installer_open_folder', { path: dir }));
   $('btn-finish').addEventListener('click', () => void invoke('installer_close'));
-  const actions = document.querySelector('.actions');
-  if (actions) actions.replaceChildren(launch, $('btn-finish'));
+  // The button bar of THIS page: the welcome page has one too, and
+  // querySelector('.actions') would find that one first -- the buttons
+  // would end up on a hidden page.
+  const actions = $('page-done').querySelector('.actions');
+  if (actions) actions.replaceChildren(launch, $('btn-open-folder'), $('btn-finish'));
 }
 
 /** 卸载。 */

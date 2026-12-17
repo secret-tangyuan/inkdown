@@ -46,6 +46,12 @@ ManifestDPIAware true
 SetCompressor zlib
 
 ; The shell shows nothing: the installer draws every screen.
+;
+; "silent" also keeps ${Silent} and IfSilent true at compile time, so this
+; script must not use them to decide whether the user asked for a quiet
+; install. The installer decides that on its own (the INKDOWN_INSTALLER_SILENT
+; environment variable, or the --silent argument when it is started
+; directly).
 SilentInstall silent
 
 !include x64.nsh
@@ -98,28 +104,58 @@ Function DetectWebView2
 FunctionEnd
 
 Section "Install"
-  ; Unpack the installer and the payload
+  ; Unpack the installer and the payload.
+  ; /oname renames the unpacked file: File keeps the source name otherwise,
+  ; and the source is inkdown-installer.exe.
   SetOutPath "${SETUPTEMP}"
-  File "${INSTALLER}"
+  File /oname=installer.exe "${INSTALLER}"
   File "${PAYLOAD}"
   SetOutPath "$TEMP"
 
+  ; The user's TEMP, not $TEMP: NSIS's $TEMP is its own scratch directory,
+  ; and the installer writes its failure marker next to the real TEMP.
+  ExpandEnvStrings $0 "%TEMP%"
+  StrCpy $1 "$0\inkdown-install-error.txt"
+  Delete "$1"
+
   ; Start the installer and wait for it.
   ; /S means silent: the installer hides its window and installs quietly.
-  ${If} ${Silent}
-    ExecWait '"$InstallerExe" --silent'
+  ; No arguments: the installer draws its own interface. A quiet install is
+  ; up to the installer (INKDOWN_INSTALLER_SILENT in the environment).
+  StrCpy $2 '"$InstallerExe"'
+  ${If} ${FileExists} "$InstallerExe"
+    ExecWait $2
   ${Else}
-    ExecWait '"$InstallerExe"'
+    StrCpy $2 "not-found"
   ${EndIf}
-  Pop $0
+
+  ; The shell's own trace: where it unpacked, whether the installer was
+  ; there, and whether the installer reported a failure.
+  ${If} ${FileExists} "$InstallerExe"
+    StrCpy $8 "yes"
+  ${Else}
+    StrCpy $8 "no"
+  ${EndIf}
+  ${If} ${FileExists} "$1"
+    StrCpy $9 "failed"
+  ${Else}
+    StrCpy $9 "ok"
+  ${EndIf}
+  FileOpen $7 "$0\inkdown-shell.log" w
+  FileWrite $7 "setup=${SETUPTEMP} exe=$InstallerExe exe-present=$8 result=$9`n"
+  FileClose $7
+  ${If} $9 != "ok"
+    FileOpen $7 "$0\inkdown-shell.log" a
+    FileWrite $7 "installer said: $1`n"
+    FileClose $7
+  ${EndIf}
 
   ; Leave nothing behind in the temp directory
   RMDir /r "${SETUPTEMP}"
 
-  ${If} $0 != 0
-    StrCpy $1 "$(inkdownInstallFailed)"
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$1"
-  ${EndIf}
+  ; No message box here: the installer says what went wrong in its own
+  ; window, and a quiet install has nobody to answer a box anyway. The
+  ; note goes to the log instead.
 SectionEnd
 
 ; There is no uninstall section here on purpose: the shell does not install
