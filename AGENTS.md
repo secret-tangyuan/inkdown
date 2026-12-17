@@ -810,6 +810,21 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   makensis 报"can't change compressor after data already got compressed or header already changed!"。
 - **NSIS 脚本不带 BOM 时必须是纯 ASCII**：模板里写中文注释会报"Bad text encoding"。
   中文文案放另一个带 BOM 的 `.nsh` 里，用 `!include` 引进来。
+- **NSIS 的 `${Silent}` 与 `IfSilent` 都是编译期的**：脚本里写了
+  `SilentInstall silent`，这两个就恒为真 —— 拿它判断「用户有没有要静默」，
+  会让用户双击安装包时也静默装完，界面根本不出现。要看运行时的命令行，
+  NSIS 没有内置的办法（`!plugindir` 也不存在，插件得跟 exe 同级）。
+  绕开的办法是**让子程序自己判断**（环境变量）。
+- **NSIS 的 `ExecWait` 之后 `Pop` 拿不到退出码**：实测 `cmd /C exit 7`
+  之后弹出的是空；在真实脚本里弹出的是之前 `ReadRegStr` 留在同一个寄存器里的值。
+  拿它判成败会误报（装成功了却报失败）。让被调的程序自己写结果文件。
+- **NSIS 的 `File` 保留源文件名**：`File "${INSTALLER}"` 解包出来还是
+  `inkdown-installer.exe`，不是 `installer.exe` —— 用 `File /oname=` 改名。
+- **Tauri v2 的 ACL 默认不放行 core 插件命令**：前端的 `listen` 会报
+  `plugin:event|listen not allowed by ACL`，要写
+  `src-tauri/capabilities/default.json` 授权 `core:event:allow-listen`。
+  监听事件的调用要放在 `try` 里面 —— 放在外面的话错误没人接，
+  界面会永远停在「准备中…」。
 - **NSIS 静默模式下不调用自定义页的回调**：重装页（`Page custom`）在 `/S` 下不会执行，
   静默安装会直接覆盖安装目录并改写卸载项，不会先卸载旧版。
   自研安装器没有重装页，升级一律是覆盖安装。
@@ -992,7 +1007,36 @@ powershell -ExecutionPolicy Bypass -File tools/build_installer.ps1 -WithModels #
 
 它依次编前端、桌面应用、安装器，用 `tools/make_installer_payload.py`
 把要装的东西打成 `payload.zip`（带清单与逐文件哈希），
-最后用 makensis 编译外壳，产物是 `dist/墨落笔_<版本>_x64-setup.exe`。
+最后用 makensis 编译外壳，产物是 `dist/墨落笔_<版本>_x64-setup.exe`
+（`-OutName` 可以另起名字，CI 用它把两个包区分开）。
+**cargo 编译失败必须停下来** —— 不检查退出码的话，
+脚本会拿旧的可执行文件继续打出一个「看着正常」的包。
+
+**外壳只做三件事**：解包（安装器与 payload）、把安装器拉起来等它结束、清临时目录。
+它**不判断静默、不判断成败**：
+
+- **静默由安装器自己看**（`INKDOWN_INSTALLER_SILENT=1` 环境变量，或直接跑
+  安装器时的 `--silent`）。NSIS 的 `${Silent}` 与 `IfSilent` 都是**编译期**的，
+  脚本里写了 `SilentInstall silent` 就恒为真 —— 用它判断会让用户双击安装包时
+  也静默装完，界面根本不出现。
+- **成败由安装器写标记文件**（`%TEMP%\inkdown-install-error.txt`）：
+  NSIS 的 `ExecWait` 之后 `Pop` 拿到的不是退出码（实测是空，或者是之前
+  `ReadRegStr` 留下的值），不能拿它判断。
+
+外壳用 `File /oname=installer.exe` 给解包出来的文件改名 ——
+`File` 默认保留源文件名（`inkdown-installer.exe`），不改名的话外壳找不到它。
+
+安装器是 Tauri 应用，**监听安装进度事件需要授权**：
+`apps/installer/src-tauri/capabilities/default.json` 里要写
+`core:event:allow-listen`（Tauri v2 的 ACL 默认不放行 core 插件命令）。
+少了它，点「安装」会停在「准备中…」—— 监听事件的调用被拒，
+而错误在 `try` 块外面就没人接。前端的监听要放在 `try` 里面，
+出错直接显示原因。
+
+安装目录里的 `uninstall-inkdown.exe` 是安装器自己的副本，
+**按文件名认出自己是卸载器**（Windows 的「应用和功能」调它时不带参数）。
+卸载时它把自己复制到临时目录再删安装目录，并且**要重试** ——
+主进程还在运行，文件删不掉。
 
 **精简安装包的用户手里没有模型**：应用首页顶栏有一个「补齐模型」按钮
 （`apps/web/src/app.ts` 的 `updateModelFetchButton`），点了就下，
@@ -1113,15 +1157,16 @@ git push origin master --tags
 
 | 产物 | 命令 | 体积 | 模型从哪来 |
 | --- | --- | --- | --- |
-| 桌面小包（NSIS） | `npm run build:small --workspace @inkdown/desktop` | 约 12 MB | 第一次使用时下载 |
+| 桌面小包（自研安装器） | `npm run build:small --workspace @inkdown/desktop` | 约 8 MB | 第一次使用时下载 |
 | 桌面小包（MSI） | `npm run build:msi:small --workspace @inkdown/desktop` | 约 12 MB | 第一次使用时下载 |
-| 桌面完整包（NSIS） | `npm run build --workspace @inkdown/desktop` | 约 620 MB | 随包安装 |
+| 桌面完整包（自研安装器） | `npm run build --workspace @inkdown/desktop` | 约 620 MB | 随包安装 |
 | 桌面完整包（MSI） | `npm run build:msi --workspace @inkdown/desktop` | 约 620 MB | 随包安装 |
 | 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleDebug` | 约 62 MB | 第一次使用时下载 |
 | 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleDebug` | 约 626 MB | 随包安装 |
 
-NSIS 与 MSI 都是正式支持的安装器。两者都按文件逐个比：没变的文件不动
-（NSIS 靠资源哈希清单，MSI 靠 MsiFileHash 表），六百多兆的模型不会每次升级都重写一遍。
+自研的安装器（Windows）与 MSI 都是正式支持的安装器。两者都按文件逐个比：
+没变的文件不动（自研安装器靠逐文件哈希清单，MSI 靠 MsiFileHash 表），
+六百多兆的模型不会每次升级都重写一遍。
 
 小包与完整包的区别只在**模型权重与运行库进不进包**：
 
@@ -1227,7 +1272,7 @@ CI 上的坑：
 | 下安装包并装上 | 桌面 `update_install`：下完核对 SHA-256，再拉起安装器 |
 | 别的平台 | 用浏览器下载（`open_url` / `Update.openUrl`） |
 
-**升级走安装包**：应用退出，安装器就地升级（NSIS 带 `/UPDATE`，不卸载旧版本 ——
+**升级走安装包**：应用退出，安装器就地升级（覆盖安装，不卸载旧版本 ——
 卸载会把六百多兆的模型删掉再重装）。安装器自己按文件逐个比，没变的文件不动。
 
 MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文件（模型权重）
