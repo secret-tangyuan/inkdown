@@ -932,8 +932,19 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
 那目录只进**完整包**（`tauri.full.conf.json` 里映射成安装目录下的 `inference/`）；
 小包不带它，权重与运行库靠下载。
 
-**release 版必须用 `tauri build` 构建**：`cargo build --release` 不带
-`custom-protocol` feature，会走 devUrl 去连开发服务器，产物是错的。
+**release 版必须带 `custom-protocol` feature**：`cargo build --release` 默认不带它，
+`generate_context!` 就用 `tauri.conf.json` 里的 devUrl（`http://localhost:5173`），
+打出来的程序在用户机器上是一片「localhost 拒绝连接」。
+所以 `apps/desktop/src-tauri/Cargo.toml` 里写死：
+
+```toml
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+```
+
+（`tauri build` 会自己加这一段，但打包脚本走的是 `cargo build --release`，
+所以得自己写。装完必须真机跑一次看看是不是还去连开发服务器。）
 
 ### 移动端（Capacitor）
 

@@ -4,6 +4,13 @@ version = "0.1.0-2"
 edition = "2021"
 rust-version = "1.77"
 
+[features]
+# 发行版要带 custom-protocol：不开它，generate_context! 用的是 tauri.conf.json
+# 里的 devUrl（http://localhost:5173），打包出来的程序会去连开发服务器，
+# 在用户机器上就是一片"localhost 拒绝连接"。
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
