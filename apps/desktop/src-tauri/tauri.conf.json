@@ -8,7 +8,7 @@
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm run dev --workspace @inkdown/web",
     "beforeBuildCommand": "npm run build --workspace @inkdown/web",
-    "beforeBundleCommand": "npm run bundle:prepare --workspace @inkdown/desktop"
+    "beforeBundleCommand": "npm run bundle:prepare:msi --workspace @inkdown/desktop"
   },
   "app": {
     "windows": [
@@ -30,12 +30,7 @@
   "bundle": {
     "active": true,
     "targets": [
-      "msi",
-      "nsis",
-      "appimage",
-      "deb",
-      "dmg",
-      "app"
+      "msi"
     ],
     "icon": [
       "icons/32x32.png",
@@ -49,19 +44,14 @@
     "shortDescription": "手写算式识别计算器",
     "longDescription": "在纸上写算式，抬手就出结果。识别与求值在本机完成；模型权重首次使用时下载一次。",
     "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
       "wix": {
         "language": "zh-CN",
         "template": "wix/main.wxs",
         "bannerPath": "wix/banner.bmp",
         "dialogImagePath": "wix/dialog.bmp"
-      },
-      "nsis": {
-        "languages": [
-          "SimpChinese"
-        ],
-        "template": "nsis/installer.nsi",
-        "headerImage": "nsis/header.bmp",
-        "sidebarImage": "nsis/sidebar.bmp"
       }
     },
     "resources": {}

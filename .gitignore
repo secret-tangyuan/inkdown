@@ -44,6 +44,10 @@ apps/desktop/src-tauri/resources/
 apps/desktop/src-tauri/wix/resources.wxs
 # Tauri CLI 自己生成的 JSON Schema（每次构建都会重新生成）
 apps/desktop/src-tauri/gen/
+# 安装器（自研的 Tauri 应用）：构建产物与生成物不入库
+apps/installer/dist/
+apps/installer/src-tauri/target/
+apps/installer/src-tauri/gen/
 # 移动端内置的本地推理服务：运行库与模型权重，同样不入库
 apps/mobile/android/app/src/main/assets/llama/
 # 移动端随包分发的第三方许可文本（由 tools/prepare-mobile-inference.ps1 摆）

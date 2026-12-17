@@ -5,13 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build --bundles nsis --config src-tauri/tauri.full.conf.json",
-    "build:small": "tauri build --bundles nsis",
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../tools/build_installer.ps1 -WithModels",
+    "build:small": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../tools/build_installer.ps1",
     "build:msi": "tauri build --bundles msi --config src-tauri/tauri.full.msi.conf.json",
     "build:msi:small": "tauri build --bundles msi --config src-tauri/tauri.msi.conf.json",
     "build:all": "npm run build && npm run build:msi",
-    "bundle:prepare": "node scripts/prepare-bundle.mjs",
-    "bundle:prepare:full": "node scripts/prepare-bundle.mjs --full",
     "bundle:prepare:msi": "node scripts/prepare-bundle.mjs --msi",
     "bundle:prepare:full:msi": "node scripts/prepare-bundle.mjs --full --msi",
     "icons": "tauri icon ../web/public/icons/icon-512.png"

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>墨落笔安装器</title>
+  </head>
+  <body>
+    <div class="frame">
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <span class="brand-mark">墨</span>
+          <span class="brand-name" data-tauri-drag-region>墨落笔</span>
+          <span class="brand-sub" data-tauri-drag-region>安装器</span>
+        </div>
+        <div class="window-buttons">
+          <button class="window-button" id="btn-minimize" type="button" aria-label="最小化">
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path d="M1 5h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button class="window-button" id="btn-close" type="button" aria-label="关闭">
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="body">
+        <!-- 欢迎 -->
+        <section class="page" id="page-welcome">
+          <h1 class="page-title">装到这台电脑上</h1>
+          <p class="page-sub" id="welcome-sub">识别与求值全在本机，装完就能离线用。</p>
+
+          <ul class="facts" id="welcome-facts"></ul>
+
+          <label class="field">
+            <span class="field-label">安装位置</span>
+            <input class="field-input" id="input-dir" type="text" spellcheck="false" />
+          </label>
+
+          <label class="check">
+            <input type="checkbox" id="check-overwrite" />
+            <span class="check-box" aria-hidden="true"></span>
+            <span class="check-text">
+              覆盖我改过的文件
+              <span class="check-hint">默认保留你自己改过的模型与运行库</span>
+            </span>
+          </label>
+
+          <label class="check" id="row-fetch" hidden>
+            <input type="checkbox" id="check-fetch" checked />
+            <span class="check-box" aria-hidden="true"></span>
+            <span class="check-text">
+              装完顺手把模型补齐
+              <span class="check-hint" id="fetch-hint"></span>
+            </span>
+          </label>
+
+          <div class="notice" id="welcome-notice" hidden></div>
+
+          <footer class="actions">
+            <button class="btn ghost" id="btn-cancel" type="button">退出</button>
+            <button class="btn primary" id="btn-install" type="button">安装</button>
+          </footer>
+        </section>
+
+        <!-- 安装中 -->
+        <section class="page" id="page-progress" hidden>
+          <h1 class="page-title">正在安装</h1>
+          <p class="page-sub" id="progress-sub">准备中…</p>
+
+          <div class="track"><div class="bar" id="progress-bar"></div></div>
+
+          <p class="file-name" id="progress-file"></p>
+
+          <ul class="stats" id="progress-stats"></ul>
+
+          <footer class="actions">
+            <button class="btn ghost" id="btn-quit-progress" type="button">取消</button>
+          </footer>
+        </section>
+
+        <!-- 完成 -->
+        <section class="page" id="page-done" hidden>
+          <h1 class="page-title" id="done-title">装好了</h1>
+          <p class="page-sub" id="done-sub"></p>
+
+          <ul class="stats" id="done-stats"></ul>
+
+          <div class="notice" id="done-notice" hidden></div>
+
+          <footer class="actions">
+            <button class="btn ghost" id="btn-open-folder" type="button">打开安装目录</button>
+            <button class="btn primary" id="btn-finish" type="button">完成</button>
+          </footer>
+        </section>
+
+        <!-- 卸载确认 -->
+        <section class="page" id="page-uninstall" hidden>
+          <h1 class="page-title">卸载墨落笔</h1>
+          <p class="page-sub" id="uninstall-sub">会把程序文件删掉。</p>
+
+          <label class="check">
+            <input type="checkbox" id="check-delete-data" />
+            <span class="check-box" aria-hidden="true"></span>
+            <span class="check-text">
+              连应用数据一起删
+              <span class="check-hint" id="data-hint"></span>
+            </span>
+          </label>
+
+          <footer class="actions">
+            <button class="btn ghost" id="btn-cancel-uninstall" type="button">取消</button>
+            <button class="btn primary" id="btn-do-uninstall" type="button">卸载</button>
+          </footer>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

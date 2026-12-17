@@ -53,15 +53,20 @@
 
 | 平台 | 产物 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| Windows x64 | `InkDown-small-setup.exe` | 约 6 MB | 只有应用本体；模型第一次使用时下载 |
-| Windows x64 | `InkDown-small.msi` | 约 6 MB | 同上，MSI 版 |
+| Windows x64 | `InkDown-small-setup.exe` | 约 25 MB | 只有应用本体；模型第一次使用时下载 |
+| Windows x64 | `InkDown-small.msi` | 约 25 MB | 同上，MSI 版 |
 | Windows x64 | `InkDown-full-setup.exe` | 约 620 MB | 内置推理服务与权重，装完即离线 |
 | Windows x64 | `InkDown-full.msi` | 约 620 MB | 同上，MSI 版 |
 | Android arm64 | `InkDown-small.apk` | 约 26 MB | 同上，权重靠下载 |
 | Android arm64 | `InkDown-full.apk` | 约 626 MB | 同上，权重内置 |
 
-小包装完就能用（端侧符号模型随包），想要多模态复核再去设置里取权重。
-NSIS 与 MSI 升级时都按文件逐个比，没变的文件不动 —— 六百多兆的模型不会每次升级重写一遍。
+小包装完就能用（端侧符号模型随包），想要多模态复核再去设置里取权重 ——
+也可以直接点顶栏的「补齐模型」，下完了自动把推理服务叫起来。
+
+Windows 的安装包是自研的：界面是 WebView2 里画的 HTML，不是系统的原生控件。
+升级是覆盖安装，不会先卸载旧版，你改过的模型与运行库会原样保留
+（装完会在完成页列出来），没变的文件一个字节都不重写 ——
+六百多兆的模型不会每次升级重写一遍。MSI 版按文件逐个比哈希，效果一样。
 
 **Windows 安装包没有代码签名。** 没有代码签名证书，Windows 会提示"未知发布者"，
 SmartScreen 还会多拦一道。点「更多信息」→「仍要运行」即可。

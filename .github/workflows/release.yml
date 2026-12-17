@@ -74,13 +74,31 @@ jobs:
       # 下次构建不用从零编一遍 Tauri 的依赖（首次仍然要编）
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: apps/desktop/src-tauri
+          workspaces: |
+            apps/desktop/src-tauri
+            apps/installer/src-tauri
           key: inkdown-desktop
 
       # Tauri 在 Windows 上要 MSVC 的链接器与工具。
       # 这个 action 还停在 Node 20，runner 会警告一句 —— 第三方 action，
       # 没有 Node 24 的版本，只能留着。
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+
+      # 自研安装包的外壳是 NSIS 编的（makensis）。runner 镜像里带了一份，
+      # 没有就用 choco 装一个 —— 装在 PATH 里，脚本自己找。
+      - name: 准备 NSIS
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -ErrorAction SilentlyContinue
+          if (-not $exe) {
+            choco install nsis --no-progress -y
+          }
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)
+          if (-not $makensis) {
+            $p = "${env:ProgramFiles(x86)}\NSIS"
+            if (Test-Path $p) { echo $p | Out-File -FilePath $env:GITHUB_PATH -Append }
+          }
+          makensis /VERSION
 
       - run: npm ci
 
@@ -117,27 +135,28 @@ jobs:
         shell: pwsh
         run: tools/prepare-inference-resources.ps1
 
-      # 小包在前面：它不打包资源，先构建省得占着磁盘
-      - name: 构建桌面小包
-        run: npm run build:small --workspace @inkdown/desktop
+      # 小包在前面：它不打包模型资源，先构建省得占着磁盘。
+      # 安装包是自研的：安装器（Tauri 应用，界面是 WebView2 里画的 HTML）
+      # 加一层 NSIS 外壳，打包脚本是 tools/build_installer.ps1。
+      # 产物名在这里定死，体积断言与上传都按这个名字找。
+      - name: 构建桌面安装包（精简包）
+        shell: pwsh
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass
+          -File tools/build_installer.ps1 -OutName InkDown-small-setup.exe
 
       - name: 桌面小包的体积得小
         shell: pwsh
         env:
           MAX_MB: ${{ env.SMALL_PACKAGE_MAX_MB }}
         run: |
-          $exe = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          $exe = Get-Item 'dist/InkDown-small-setup.exe' -ErrorAction SilentlyContinue
           if (-not $exe) { throw '没找到小包安装程序' }
           $mb = [math]::Round($exe.Length / 1MB, 1)
           Write-Host "小包：$($exe.Name) $mb MB"
           if ($mb -gt [double]$env:MAX_MB) {
             throw "小包 $mb MB，超出上限 $env:MAX_MB MB —— 有东西不该进包"
           }
-          # 换个名字，免得跟完整包重名
-          Rename-Item $exe.FullName 'InkDown-small-setup.exe'
-          # 拷到构建目录外面去：后面再构建别的包时，这个目录可能被清
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item (Join-Path $exe.Directory.FullName 'InkDown-small-setup.exe') dist/InkDown-small-setup.exe
 
       # MSI 也正式支持：资源按哈希比对，没变的文件不重写
       - name: 构建桌面小包（MSI）
@@ -151,17 +170,22 @@ jobs:
           Rename-Item $msi.FullName 'InkDown-small.msi'
           Copy-Item (Join-Path $msi.Directory.FullName 'InkDown-small.msi') dist/InkDown-small.msi
 
+      # 完整包：模型权重与推理运行库一起打进去。
+      # 桌面应用刚才编过，这一轮跳过（-SkipDesktop），省十分钟。
       - name: 构建桌面完整包
-        run: npm run build --workspace @inkdown/desktop
+        shell: pwsh
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass
+          -File tools/build_installer.ps1 -WithModels -SkipDesktop
+          -OutName InkDown-full-setup.exe
 
       - name: 完整包换个名字
         shell: pwsh
         run: |
-          $exe = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe |
-            Where-Object { $_.Name -ne 'InkDown-small-setup.exe' } | Select-Object -First 1
+          $exe = Get-Item 'dist/InkDown-full-setup.exe' -ErrorAction SilentlyContinue
           if (-not $exe) { throw '没找到完整包安装程序' }
-          Rename-Item $exe.FullName 'InkDown-full-setup.exe'
-          Copy-Item (Join-Path $exe.Directory.FullName 'InkDown-full-setup.exe') dist/InkDown-full-setup.exe
+          $mb = [math]::Round($exe.Length / 1MB, 1)
+          Write-Host "完整包：$($exe.Name) $mb MB"
 
       - name: 构建桌面完整包（MSI）
         run: npm run build:msi --workspace @inkdown/desktop

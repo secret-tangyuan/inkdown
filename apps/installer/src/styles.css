@@ -1,0 +1,423 @@
+:root {
+  --paper: #faf7f0;
+  --paper-2: #f2ede2;
+  --ink: #17202e;
+  --ink-2: #55616f;
+  --ink-3: #8a93a0;
+  --brand: #1f2a3a;
+  --accent: #2f4b8f;
+  --accent-soft: rgba(47, 75, 143, 0.1);
+  --warn: #b4740a;
+  --warn-soft: rgba(180, 116, 10, 0.12);
+  --ok: #2f7d4f;
+  --line: rgba(23, 32, 46, 0.1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* 组件自己的 display 会盖掉浏览器默认的 [hidden]，
+   隐藏的东西就藏不住了 —— 这里补一条，谁都盖不掉它。 */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+
+.frame {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- 标题栏 ---------- */
+
+.titlebar {
+  height: 44px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 0 18px;
+  background: var(--brand);
+  color: #f4f1ea;
+  user-select: none;
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.brand-mark {
+  width: 22px;
+  height: 22px;
+  align-self: center;
+  border-radius: 6px;
+  background: #f4f1ea;
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.brand-sub {
+  font-size: 12px;
+  color: rgba(244, 241, 234, 0.6);
+}
+
+.window-buttons {
+  display: flex;
+  height: 100%;
+}
+
+.window-button {
+  width: 46px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: rgba(244, 241, 234, 0.75);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.window-button:hover {
+  background: rgba(244, 241, 234, 0.12);
+  color: #fff;
+}
+
+#btn-close:hover {
+  background: #b3352a;
+  color: #fff;
+}
+
+/* ---------- 页面 ---------- */
+
+.body {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.page {
+  /* 高度跟着内容走（窗口跟着内容长），宽度要铺满 */
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 30px 40px 24px;
+  display: flex;
+  flex-direction: column;
+  /* 内容多的时候还能滚，但不留下一条能拖的条 */
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.page::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.page[hidden] {
+  display: none;
+}
+
+.page-title {
+  margin: 0 0 6px;
+  font-size: 21px;
+  font-weight: 600;
+}
+
+.page-sub {
+  margin: 0 0 22px;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.7;
+}
+
+/* ---------- 事实清单 ---------- */
+
+.facts {
+  list-style: none;
+  margin: 0 0 22px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.facts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+
+.facts .dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
+
+/* ---------- 表单 ---------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.field-label {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.field-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+}
+
+.field-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  cursor: pointer;
+}
+
+.check input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.check-box {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+  position: relative;
+}
+
+.check input:checked + .check-box {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.check input:checked + .check-box::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+
+.check input:focus-visible + .check-box {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.check-text {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.check-hint {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-top: 2px;
+}
+
+/* ---------- 提示条 ---------- */
+
+.notice {
+  margin-bottom: 16px;
+  padding: 11px 13px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.notice[hidden] {
+  display: none;
+}
+
+.notice ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.notice li {
+  word-break: break-all;
+}
+
+/* ---------- 进度 ---------- */
+
+.track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(23, 32, 46, 0.08);
+  overflow: hidden;
+}
+
+.bar {
+  height: 100%;
+  width: 0;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.file-name {
+  margin: 12px 0 18px;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  word-break: break-all;
+}
+
+.stats {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.stats li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.stats .mark {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #fff;
+}
+
+.mark.added {
+  background: var(--ok);
+}
+
+.mark.updated {
+  background: var(--accent);
+}
+
+.mark.unchanged {
+  background: var(--ink-3);
+}
+
+.mark.kept {
+  background: var(--warn);
+}
+
+.mark.failed {
+  background: #b3352a;
+}
+
+/* ---------- 按钮 ---------- */
+
+.actions {
+  margin-top: auto;
+  padding-top: 18px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.btn {
+  height: 34px;
+  padding: 0 18px;
+  font: inherit;
+  font-size: 13px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.btn.primary:hover {
+  background: #23409f;
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+
+.btn.ghost:hover {
+  background: rgba(23, 32, 46, 0.05);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

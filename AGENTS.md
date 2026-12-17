@@ -17,6 +17,7 @@
 | 模型训练 / 导出 / 评测集 | `models/` |
 | Web / PWA 壳 | `apps/web` |
 | 桌面壳（Tauri） | `apps/desktop` |
+| Windows 安装器（自研，界面是 WebView2 里画的 HTML） | `apps/installer` |
 | 移动壳（Capacitor） | `apps/mobile` |
 | 下载器与工具链脚本 | `tools/` |
 
@@ -808,8 +809,10 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
 - **`SetCompressor` 只能写在脚本最开头**：放进 Section，或写在改过头部的命令之后，
   makensis 报"can't change compressor after data already got compressed or header already changed!"。
 - **NSIS 脚本不带 BOM 时必须是纯 ASCII**：模板里写中文注释会报"Bad text encoding"。
+  中文文案放另一个带 BOM 的 `.nsh` 里，用 `!include` 引进来。
 - **NSIS 静默模式下不调用自定义页的回调**：重装页（`Page custom`）在 `/S` 下不会执行，
   静默安装会直接覆盖安装目录并改写卸载项，不会先卸载旧版。
+  自研安装器没有重装页，升级一律是覆盖安装。
 - **符号模型的先验压过头，整行就作废**：alpha=1 压得太狠，数字 0 被认成字母 o、
   数字 1 被认成撇号，整行解析不成算式。实测 audit-arith 从 37 条掉到 24 条。
   alpha=0.25 压着先验但不压过头，是稳妥的取值 —— 不过它与不压先验（alpha=0）
@@ -942,18 +945,63 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
 前端侧，桌面壳（Tauri）与移动壳（Capacitor）的调用方式不同，
 `apps/web/src/host.ts` 按宿主分发，界面只认 `inferenceStart` / `inferenceStatus`。
 
-**NSIS 安装包用自定义模板** `src-tauri/nsis/installer.nsi`：从 Tauri CLI 内置的默认模板改来，
-只有 `>>> inkdown` / `<<< inkdown` 标记之间的区块与默认模板不同，模板保持纯 ASCII。
-它让安装时逐个校验已安装资源的 SHA-256，与本次打包的源文件一致就跳过解压，
-不一致或缺失才解压；校验不了（清单里没有这个文件、`certutil` 不可用或失败）一律解压，
-不会装错文件。期望哈希由 `npm run bundle:prepare --workspace @inkdown/desktop`
-在打包前生成（`tauri build` 的 `beforeBundleCommand`），按资源序号逐条 `!define` 写到
-`src-tauri/target/inkdown-resource-hashes.nsh`，模板用 `{{@index}}` 取对应条目。
-模板同时把压缩方式从固实改成逐文件，否则跳过也省不下时间（见「踩过的坑」）。
-实测 615 MB 安装包：首次安装 38 秒，模型没变时再装 5.6 秒且一个资源都不重写，
-把已安装的模型改坏一个字节后只重解压这一个文件。
-**升级 Tauri 之后**这个脚本会核对模板与 CLI 内置版本是否仍然对得上，对不上就中止构建；
-用 `node apps/desktop/scripts/prepare-bundle.mjs --dump-default` 导出新模板，把改动重新套上去。
+**Windows 安装包是自研的**（`apps/installer/`）：一个 Tauri 应用当安装器，
+界面是 WebView2 里画的 HTML，不是系统的原生控件；外面套一层 NSIS 外壳
+（`apps/installer/nsis/setup.nsi`），它只负责把安装器与安装内容解出来、把安装器拉起来。
+
+这么做的两个理由：
+
+1. **升级不能卸载**。Tauri CLI 内置的 NSIS 模板在检测到已安装时，
+   会问「要不要先卸载旧版」并默认选中 —— 卸载会把整个安装目录删掉，
+   六百多兆的模型权重要重新下载、重新解压，
+   而这个应用的分销方式恰恰是「模型随完整包装好」。
+2. **界面要自己画**。原生向导页是系统控件，跟商业软件差得远；
+   而且六百多兆的模型要显示进度、显示哪些文件被跳过、哪些被保留，
+   原生页放不下这些信息。
+
+安装器做的事：
+
+| 环节 | 做法 |
+| --- | --- |
+| 升级 | **覆盖安装，不卸载**：已装的模型、设置、日志都留着 |
+| 程序文件 | `app/` 与 `licenses/` 下的直接换成新版的 —— 不换就升不了级 |
+| 模型与运行库 | 三态判定，见下 |
+| 安装范围 | 只装当前用户（`HKCU`，装到 `%LOCALAPPDATA%\Programs\墨落笔`），不用管理员 |
+| WebView2 | 运行时在 Windows 10/11 上都有；真没有时，NSIS 外壳退回原生提示，说清缺什么 |
+| 快捷方式 | 用 WScript.Shell 建 .lnk，不引 COM 那一套 |
+| 卸载 | 删程序文件与注册表；应用数据默认保留，`uninstall-inkdown.exe /DELETE_DATA` 才删 |
+
+**模型与运行库按三态处理**（用户可能自己换过量化版本或 llama 构建）：
+
+| 磁盘上的 | 判定 | 动作 |
+| --- | --- | --- |
+| 与包里一样 | 没变 | 跳过 |
+| 与上次安装时一样 | 用户没改过 | 换成新版的 |
+| 与上次安装时不一样 | 用户改过 | **保留**，装完在完成页列出来 |
+
+「上次安装时的哈希」记在安装清单里
+（`%LOCALAPPDATA%\com.secret-tangyuan.inkdown.desktop\install-manifest.json`）。
+没有清单（从旧版安装器升上来的）就按「改过」处理 —— 宁可不动，也别把用户的东西冲掉。
+
+打包一条命令：
+
+```bash
+powershell -ExecutionPolicy Bypass -File tools/build_installer.ps1            # 精简包
+powershell -ExecutionPolicy Bypass -File tools/build_installer.ps1 -WithModels # 完整包
+```
+
+它依次编前端、桌面应用、安装器，用 `tools/make_installer_payload.py`
+把要装的东西打成 `payload.zip`（带清单与逐文件哈希），
+最后用 makensis 编译外壳，产物是 `dist/墨落笔_<版本>_x64-setup.exe`。
+
+**精简安装包的用户手里没有模型**：应用首页顶栏有一个「补齐模型」按钮
+（`apps/web/src/app.ts` 的 `updateModelFetchButton`），点了就下，
+下载时按钮变成进度。安装器里也有「装完顺手把模型补齐」这个选项，
+做法是装完用 `--fetch-models` 把应用拉起来，应用看到它就开始下载
+（桌面端 `startup_options` 命令把这件事告诉前端）。
+
+NSIS 脚本与安装器主脚本都保持纯 ASCII（makensis 读到不带 BOM 的非 ASCII 脚本会报
+"Bad text encoding"），中文文案放在带 UTF-8 BOM 的 `.nsh` 里用 `!include` 引进来。
 
 **MSI 用自己的模板** `src-tauri/wix/main.wxs`（从 CLI 内置模板改来），四处不同：
 `InstallScope="perUser"`（不用管理员权限）、`REINSTALLMODE="muscv"`、

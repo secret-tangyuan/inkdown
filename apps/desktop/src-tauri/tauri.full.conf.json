@@ -4,8 +4,5 @@
     "resources": {
       "resources/inference/*": "inference/"
     }
-  },
-  "build": {
-    "beforeBundleCommand": "npm run bundle:prepare:full --workspace @inkdown/desktop"
   }
 }
