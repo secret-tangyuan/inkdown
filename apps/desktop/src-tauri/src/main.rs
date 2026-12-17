@@ -15,10 +15,21 @@ mod update;
 use inference::Inference;
 use tauri::Manager;
 
+/// 启动参数。
+///
+/// 安装器装完应用时，如果用户勾了「装完顺手把模型补齐」，
+/// 它会用 `--fetch-models` 把应用拉起来：应用看到它就开始下载模型。
+#[tauri::command]
+fn startup_options() -> serde_json::Value {
+    let fetch_models = std::env::args().any(|arg| arg == "--fetch-models");
+    serde_json::json!({ "fetchModels": fetch_models })
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .manage(Inference::new())
         .invoke_handler(tauri::generate_handler![
+            startup_options,
             inference::inference_status,
             inference::inference_start,
             inference::inference_stop,

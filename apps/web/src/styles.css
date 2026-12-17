@@ -160,6 +160,30 @@ body {
   background: rgba(194, 116, 10, 0.12);
 }
 
+/* 补齐模型：精简安装包的用户手里没有模型，这里给一个直接补齐的地方 */
+.model-fetch {
+  flex: 0 0 auto;
+  border: none;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--paper);
+  background: var(--print);
+  cursor: pointer;
+}
+
+.model-fetch:hover {
+  background: #23409f;
+}
+
+.model-fetch:disabled {
+  color: var(--ink-2);
+  background: rgba(23, 32, 46, 0.07);
+  cursor: default;
+}
+
 /* 有新版本：点一下去设置里看下载项 */
 .update-state {
   padding: 3px 9px;

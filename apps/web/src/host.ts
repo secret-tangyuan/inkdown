@@ -15,6 +15,7 @@ import {
   resourcesDownload as desktopDownload,
   resourcesManifest as desktopManifest,
   resourcesStatus as desktopResources,
+  startupOptions as desktopStartupOptions,
   updateCheck as desktopUpdate,
   updateInstall as desktopUpdateInstall,
   openUrl as desktopOpenUrl,
@@ -56,6 +57,17 @@ export async function inferenceStart(): Promise<InferenceStatus | null> {
 export async function inferenceStop(): Promise<void> {
   if (isDesktop()) return desktopStop();
   if (isMobile()) return mobileStop();
+}
+
+/**
+ * 启动参数。
+ *
+ * 安装器装完应用时可能让应用顺手把模型补齐（`--fetch-models`）。
+ * 只有桌面壳认这个参数，其他环境一律当作没有。
+ */
+export async function startupOptions(): Promise<{ fetchModels: boolean }> {
+  if (isDesktop()) return desktopStartupOptions();
+  return { fetchModels: false };
 }
 
 /** 运行时资源的状态。浏览器里没法往应用目录写东西，返回 null。 */

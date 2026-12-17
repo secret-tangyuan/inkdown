@@ -57,6 +57,17 @@ export async function inferenceStop(): Promise<void> {
   }
 }
 
+/** 启动参数。安装器用它告诉应用「顺便把模型补齐」。 */
+export async function startupOptions(): Promise<{ fetchModels: boolean }> {
+  const api = internals();
+  if (!api) return { fetchModels: false };
+  try {
+    return await api.invoke<{ fetchModels: boolean }>('startup_options');
+  } catch {
+    return { fetchModels: false };
+  }
+}
+
 /** 运行时资源（模型权重、推理运行库）的状态。 */
 export async function resourcesStatus(): Promise<ResourceStatus | null> {
   const api = internals();

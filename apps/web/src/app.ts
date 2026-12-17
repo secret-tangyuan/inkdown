@@ -74,6 +74,7 @@ import {
   resourcesDownload,
   resourcesManifest,
   resourcesStatus,
+  startupOptions,
   updateCheck,
   updateInstall,
 } from './host';
@@ -256,6 +257,7 @@ export function mount(root: HTMLElement): void {
   const statusText = root.querySelector<HTMLElement>('#status-text')!;
   const badge = root.querySelector<HTMLElement>('#input-badge')!;
   const modelState = root.querySelector<HTMLElement>('#model-state')!;
+  const modelFetch = root.querySelector<HTMLButtonElement>('#btn-model-fetch')!;
   const updateState = root.querySelector<HTMLElement>('#update-state')!;
   const splashStatus = document.querySelector<HTMLElement>('#splash-status');
   const settingsPanel = root.querySelector<HTMLElement>('#settings-panel')!;
@@ -2966,6 +2968,9 @@ export function mount(root: HTMLElement): void {
   function updateResourceHint(): void {
     const status = resourceStatus;
     if (!status) return;
+    // 按钮跟资源状态走，跟顶栏那句提示互不干扰：
+    // 服务在加载或出错时提示优先，按钮照旧按资源状态显示。
+    updateModelFetchButton();
     if (modelState.dataset.state === 'error' || modelState.dataset.state === 'loading') return;
     if (status.downloading) {
       setModelState('hint', '正在下载模型资源');
@@ -2973,6 +2978,42 @@ export function mount(root: HTMLElement): void {
       setModelState('hint', '小模型还没下载');
     }
   }
+
+  /**
+   * 顶栏的「补齐模型」按钮。
+   *
+   * 精简安装包不带模型权重，用户手里没有模型时就地给他一个补齐的地方：
+   * 点一下就下，下载时按钮变成进度，下完把推理服务叫起来。
+   * 已经有模型（完整安装包自带）或者服务正在加载时就不出现。
+   */
+  function updateModelFetchButton(): void {
+    const status = resourceStatus;
+    if (!status || status.installed) {
+      modelFetch.hidden = true;
+      return;
+    }
+    modelFetch.hidden = false;
+    if (status.downloading) {
+      const done = status.files.reduce((sum, f) => sum + f.downloaded, 0);
+      const total = status.files.reduce((sum, f) => sum + f.size, 0);
+      const ratio = total > 0 ? Math.min(1, done / total) : 0;
+      modelFetch.textContent = `下载中 ${Math.round(ratio * 100)}%`;
+      modelFetch.disabled = true;
+      return;
+    }
+    modelFetch.disabled = false;
+    const total = status.files.reduce((sum, f) => sum + f.size, 0);
+    modelFetch.textContent = total > 0 ? `补齐模型 · ${Math.round(total / 1048576)} MB` : '补齐模型';
+  }
+
+  modelFetch.addEventListener('click', () => {
+    void resourcesDownload(settings.resourceUrl).then((next) => {
+      if (next) resourceStatus = next;
+      updateResourceHint();
+      updateModelFetchButton();
+      pollResources();
+    });
+  });
 
   // ---------- 更新检测 ----------
 
@@ -3281,6 +3322,15 @@ export function mount(root: HTMLElement): void {
   refreshResourceStatus();
   // 查一下有没有新版本：清单只有几百字节，不拖慢启动
   refreshUpdate();
+  // 安装器装完应用时可能让我们顺手把模型补齐
+  void startupOptions().then((options) => {
+    if (!options.fetchModels) return;
+    void resourcesDownload(settings.resourceUrl).then((next) => {
+      if (next) resourceStatus = next;
+      updateResourceHint();
+      pollResources();
+    });
+  });
 }
 
 /** 耗时显示：快于 10 毫秒用毫秒，更慢用秒。 */
