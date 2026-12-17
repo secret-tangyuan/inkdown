@@ -29,6 +29,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $abi = 'arm64-v8a'
 $jni = Join-Path $root "apps/mobile/android/app/src/main/jniLibs/$abi"
 $assets = Join-Path $root 'apps/mobile/android/app/src/main/assets/llama'
+# 许可文本单独放一个目录：assets/llama 里放的是权重，
+# 小安装包要把权重清掉（改成下载），但许可文本两种包都要带。
+$assetLicenses = Join-Path $root 'apps/mobile/android/app/src/main/assets/licenses'
 
 # ---------- 找运行库 ----------
 
@@ -181,6 +184,15 @@ if (-not (Test-Path $server)) { throw "缺少运行库文件：$server" }
 $serverTarget = Join-Path $jni 'libllama-server-bin.so'
 Copy-Item $server $serverTarget -Force
 Try-Strip $strip $serverTarget
+
+# llama.cpp 的 MIT 许可文本跟运行库一起进 APK：
+# MIT 要求再分发时把版权声明与许可声明一并交给接收方。
+# 权重是 Qwen3.5 微调来的（Apache-2.0），许可文本同样要跟着走。
+New-Item -ItemType Directory -Force -Path $assetLicenses | Out-Null
+Copy-Item (Join-Path $root 'licenses/llama.cpp-LICENSE.txt') `
+    (Join-Path $assetLicenses 'llama.cpp-LICENSE.txt') -Force
+Copy-Item (Join-Path $root 'licenses/Apache-2.0.txt') `
+    (Join-Path $assetLicenses 'Apache-2.0.txt') -Force
 
 # ---------- 模型权重 ----------
 

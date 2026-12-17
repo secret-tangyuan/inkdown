@@ -134,27 +134,38 @@ npm run sync  --workspace @inkdown/mobile    # 移动（Capacitor）
 
 ## 文档
 
-- [PLAN.md](PLAN.md) —— 计划、模型选型、实测数据
+- [PLAN.md](PLAN.md) —— 设计取舍、模型选型与实测数据
 - [AGENTS.md](AGENTS.md) —— 项目级规范与真源位置
 - [docs/design.md](docs/design.md) —— 设计规范
 - [docs/ui-spec.md](docs/ui-spec.md) —— 界面与交互需求
 - [docs/structure-model.md](docs/structure-model.md) —— 纸面构造的分类与题区
+- [docs/implementation.md](docs/implementation.md) —— 实现说明：几个从代码里看不出来的事
+- [CONTRIBUTING.md](CONTRIBUTING.md) —— 参与开发
+- [SECURITY.md](SECURITY.md) —— 报安全问题的地方
 
 ## 许可证
 
 [Apache License 2.0](LICENSE)。
 
-本仓库的代码、模型权重与文档都在这一份许可下发布，
+本仓库的**代码、文档与本项目自训练的端侧符号模型**按 Apache-2.0 发布，
 **允许商业使用，也允许再分发**（改动过的版本同样按这份许可发布）。
+
+随应用一起分发的第三方组件各有自己的许可条款，
+清单与许可文本都在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与
+[`licenses/`](licenses/) 里 —— MIT 与 Apache-2.0 都要求再分发时把许可文本一并交给接收方，
+所以那些文本会跟着安装包与 APK 一起走。
 
 | 组件 | 来源 | 许可 |
 | --- | --- | --- |
 | 端侧符号模型 `symbols.onnx` | 本仓库训练 | Apache-2.0 |
-| 多模态权重 `vlm-v2-q4.gguf` | 基于 Qwen3.5-0.8B 微调 | 基座模型的条款 |
-| 视觉投影器 `mmproj-*.gguf` | Qwen 官方 | 基座模型的条款 |
+| 多模态权重 `vlm-v2-q4.gguf` | 由 [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) 微调 | Apache-2.0（基座条款，无附加限制） |
+| 视觉投影器 `mmproj-*.gguf` | 由 Qwen3.5 官方权重经 llama.cpp 转换而来（Qwen 官方未发布 mmproj 文件） | Apache-2.0 |
 | 端侧推理运行库 `packages/recognizer/assets/ort/` | onnxruntime-web（Microsoft） | MIT |
 | 本机推理服务运行库（随安装包与 `resources-v1` 发布） | llama.cpp（ggml-org） | MIT |
+| 界面图标 | Tabler Icons | MIT |
 
-多模态权重基于 [Qwen3.5](https://huggingface.co/Qwen/Qwen3.5-0.8B) 微调，
-基座模型的许可条款同样适用于那些权重。
+多模态基座模型的 `LICENSE` 是未经改动的 Apache-2.0 全文，
+不含商用申请、用户数限制或禁止用途等附加条款。
+微调后的权重适用这份许可，是因为 Apache-2.0 本身即授权修改与衍生，
+再分发时要履行它的署名与许可副本义务。
 

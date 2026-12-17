@@ -41,6 +41,17 @@ foreach ($rel in $models.Keys) {
     Copy-Item $src (Join-Path $dst $models[$rel]) -Force
 }
 
+# llama.cpp 的 MIT 许可文本要跟运行库一起装进去：
+# MIT 要求再分发时把版权声明与许可声明一并交给接收方。
+$license = Join-Path $root 'licenses/llama.cpp-LICENSE.txt'
+if (-not (Test-Path $license)) { throw "缺少许可文本：$license" }
+Copy-Item $license (Join-Path $dst 'LICENSE-llama.cpp.txt') -Force
+
+# 权重是 Qwen3.5 微调来的（Apache-2.0），许可文本同样要跟着走。
+$apache = Join-Path $root 'licenses/Apache-2.0.txt'
+if (-not (Test-Path $apache)) { throw "缺少许可文本：$apache" }
+Copy-Item $apache (Join-Path $dst 'LICENSE-Apache-2.0.txt') -Force
+
 $files = Get-ChildItem $dst -File
 $size = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB, 1)
 Write-Host "inference resources ready: $($files.Count) files, $size MB"

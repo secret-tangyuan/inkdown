@@ -2,8 +2,11 @@
 """从本地压缩包准备语料。
 
 语料不进仓库，使用者自己准备好压缩包，本脚本负责解开、摆放、
-清掉里面与训练无关的东西（说明文件、许可文本、评测工具）。压缩包
-从哪儿来由使用者自己决定。
+清掉里面与训练无关的东西（评测工具）。压缩包从哪儿来由使用者自己决定。
+
+许可文本与说明文件**保留**（改名为 `LICENSE-<原名>` 一类的旁置文件）：
+语料的许可与署名要求要照着办，丢了就无从查证。
+模型权重会随产品一起分发，用什么语料训练的就得把条款交代清楚。
 
 用法：
 
@@ -19,8 +22,10 @@
 带 ``--noisy`` 时另解一份到 ``data/raw/<kind>-noise``，
 那是给训练用的加噪副本；不带就只准备原样的一份。
 
-包里与训练无关的东西一律丢掉 —— 训练只需要数据本身。
+包里与训练无关的东西一律丢掉 —— 训练只需要数据本身；
+许可文本与说明文件除外，它们单独放在 <落脚目录>/licenses/ 下。
 """
+
 import argparse
 import os
 import shutil
@@ -37,20 +42,43 @@ DEFAULT_DIRS = {
 # 这些扩展名是训练用得到的数据，其余的一律丢掉
 DATA_SUFFIXES = ('.csv', '.png', '.inkml', '.json')
 
+# 许可文本与说明文件要留下来：条款得照着办，丢了就无从查证。
+# 这些文件不参与训练，单独放在落脚目录下的 licenses/ 里。
+DOC_SUFFIXES = ('license', 'licence', 'notice', 'copying', 'terms', 'readme', 'copyright')
+
 
 def is_data(name):
     low = name.lower()
     return any(low.endswith(sfx) for sfx in DATA_SUFFIXES)
 
 
+def is_doc(name):
+    """是不是许可文本或说明文件。"""
+    base = os.path.basename(name).lower()
+    # 扩展名之前的那截名字里带关键词就算
+    stem = os.path.splitext(base)[0]
+    return any(key in stem for key in DOC_SUFFIXES)
+
+
 def extract(archive, dest):
-    """解出归档里训练用得到的那部分。"""
+    """解出归档里训练用得到的那部分，许可文本与说明文件单独放一份。"""
     os.makedirs(dest, exist_ok=True)
+    docs_dir = os.path.join(dest, 'licenses')
     n = 0
+    docs = 0
     if archive.endswith('.zip'):
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
-                if info.is_dir() or not is_data(info.filename):
+                if info.is_dir():
+                    continue
+                if is_doc(info.filename):
+                    os.makedirs(docs_dir, exist_ok=True)
+                    target = os.path.join(docs_dir, os.path.basename(info.filename))
+                    with z.open(info) as src, open(target, 'wb') as out:
+                        shutil.copyfileobj(src, out)
+                    docs += 1
+                    continue
+                if not is_data(info.filename):
                     continue
                 target = os.path.join(dest, os.path.basename(info.filename))
                 with z.open(info) as src, open(target, 'wb') as out:
@@ -59,7 +87,16 @@ def extract(archive, dest):
     else:
         with tarfile.open(archive) as t:
             for member in t.getmembers():
-                if not member.isfile() or not is_data(member.name):
+                if not member.isfile():
+                    continue
+                if is_doc(member.name):
+                    os.makedirs(docs_dir, exist_ok=True)
+                    target = os.path.join(docs_dir, os.path.basename(member.name))
+                    with t.extractfile(member) as src, open(target, 'wb') as out:
+                        shutil.copyfileobj(src, out)
+                    docs += 1
+                    continue
+                if not is_data(member.name):
                     continue
                 src = t.extractfile(member)
                 if src is None:
@@ -68,7 +105,7 @@ def extract(archive, dest):
                 with src, open(target, 'wb') as out:
                     shutil.copyfileobj(src, out)
                 n += 1
-    print(f'解出 {n} 个文件到 {dest}', flush=True)
+    print(f'解出 {n} 个文件到 {dest}，另存 {docs} 份许可/说明到 {docs_dir}', flush=True)
     return n
 
 

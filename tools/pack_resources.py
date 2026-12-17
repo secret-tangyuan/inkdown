@@ -99,12 +99,20 @@ def collect_runtime(runtime: Path) -> list[Path]:
 
 
 def make_zip(runtime: Path, zip_path: Path) -> list[Path]:
-    """把运行库打成 zip（文件在压缩包根目录，不带目录层）。"""
+    """把运行库打成 zip（文件在压缩包根目录，不带目录层）。
+
+    llama.cpp 的 MIT 许可文本一起打进去：MIT 要求再分发时把版权声明与
+    许可声明一并交给接收方，运行库单独下走时也得带着它。
+    """
     files = collect_runtime(runtime)
     zip_path.parent.mkdir(parents=True, exist_ok=True)
+    license_src = Path(__file__).resolve().parent.parent / "licenses" / "llama.cpp-LICENSE.txt"
+    if not license_src.is_file():
+        raise SystemExit(f"缺少许可文本：{license_src}")
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for path in files:
             archive.write(path, arcname=path.name)
+        archive.write(license_src, arcname="LICENSE-llama.cpp.txt")
     return files
 
 

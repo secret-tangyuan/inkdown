@@ -30,6 +30,16 @@ function copyAssets(): Plugin {
       // 评测集只服务于 tools/audit_*.mjs（跑的是开发服务器上的 audit.html），
       // 不该跟着进安装包与 APK —— 白占地方。
       rmSync(join(repoRoot, 'apps', 'web', 'dist', 'data'), { recursive: true, force: true });
+
+      // 第三方组件的许可文本随应用一起分发：MIT 与 Apache-2.0 都要求
+      // 再分发时把许可文本一并交给接收方。放进 dist/licenses，
+      // 桌面安装包与安卓 APK 都会带着它。
+      const licensesSrc = join(repoRoot, 'licenses');
+      if (existsSync(licensesSrc)) {
+        const licensesDst = join(repoRoot, 'apps', 'web', 'dist', 'licenses');
+        rmSync(licensesDst, { recursive: true, force: true });
+        cpSync(licensesSrc, licensesDst, { recursive: true });
+      }
     },
   };
 }
@@ -37,7 +47,10 @@ function copyAssets(): Plugin {
 export default defineConfig({
   plugins: [copyAssets()],
   server: {
-    host: true,
+    // 只监听本机：开发服务器会代理到本机的推理服务，
+    // 监听所有网卡等于把它暴露给局域网里的其它机器。
+    // 要在真机上调试，用 `npm run dev -- --host` 临时放开。
+    host: 'localhost',
     port: 5173,
     proxy: {
       // 转发到本机的推理服务，避免浏览器直连时的跨域问题
