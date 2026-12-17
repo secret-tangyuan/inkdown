@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  网络安全配置：默认不许走明文 HTTP，只对本机推理服务开一个口子。
+
+  应用本体跑在 https 上（Capacitor 的本机服务器），要访问的只有两处：
+    - 本机推理服务：http://127.0.0.1:<随机端口>（端口每次运行都不同）
+    - 运行时资源与更新清单：https 的公网地址
+
+  所以明文只需要对 127.0.0.1 与 localhost 放开，其余一律走 TLS。
+  端口是随机的，这里按域名放开，端口不受这个配置限制。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

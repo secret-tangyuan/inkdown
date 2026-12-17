@@ -26,8 +26,10 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# 默认只读。需要写权限的 job 单独在 job 上放开 ——
+# 顶上一把 contents: write 等于让每个 job（包括跑 npm ci 的）都拿着写权限。
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -47,8 +49,15 @@ jobs:
     name: 桌面安装包（Windows）
     runs-on: windows-latest
     timeout-minutes: 180
+    # 这个 job 要往 Release 上传产物，需要写权限。
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # 不把令牌留在 git 配置里：npm ci 会跑依赖里的安装脚本，
+          # 它们不该能拿到能写 Release 的令牌。
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -199,8 +208,13 @@ jobs:
     name: 安卓 APK
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # 这个 job 要往 Release 上传产物，需要写权限。
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -324,8 +338,10 @@ jobs:
             "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
             > apps/mobile/android/keystore.properties
           # 确认这把钥匙真的能用：能列出证书才算密钥没解坏
+          # 口令用 -storepass:env 传：命令行参数对同机的其它进程可见，
+          # 环境变量不会出现在进程列表里。
           keytool -list -keystore apps/mobile/android/keystore/inkdown-release.jks \
-            -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null
+            -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" > /dev/null
 
       # 小包：运行库内置，权重靠下载
       - name: 摆运行库（不带权重）
@@ -399,8 +415,13 @@ jobs:
     name: 运行时资源（小包要下的东西）
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # 这个 job 要往 resources-v1 release 上传资源，需要写权限。
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -458,8 +479,13 @@ jobs:
     needs: [desktop, android, resources]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    # 这个 job 建 Release 并挂更新清单，需要写权限。
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # 产物已经被两个构建 job 直接挂到 Release 上了，哈希是它们算好的小 JSON。
       # 不走 Actions 的产物存储：一次发布 2.4 GB，那个配额扛不住。

@@ -5,8 +5,16 @@ build/
 *.log
 .idea/
 .vscode/
+.cursor/
 __pycache__/
 *.pyc
+# 编译缓存与编辑器留下的临时文件
+*.tsbuildinfo
+*.bak
+*.orig
+*.tmp
+desktop.ini
+Thumbs.db
 # 训练用的基座权重：不入库
 *.safetensors
 models/out/
@@ -34,8 +42,12 @@ apps/web/public/data/
 apps/desktop/src-tauri/resources/
 # 打包时生成的 WiX 资源片段（每个资源带哈希）
 apps/desktop/src-tauri/wix/resources.wxs
+# Tauri CLI 自己生成的 JSON Schema（每次构建都会重新生成）
+apps/desktop/src-tauri/gen/
 # 移动端内置的本地推理服务：运行库与模型权重，同样不入库
 apps/mobile/android/app/src/main/assets/llama/
+# 移动端随包分发的第三方许可文本（由 tools/prepare-mobile-inference.ps1 摆）
+apps/mobile/android/app/src/main/assets/licenses/
 apps/mobile/android/app/src/main/jniLibs/
 data/tmp-install/
 data/tmp-backup/

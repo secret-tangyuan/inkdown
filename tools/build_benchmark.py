@@ -61,7 +61,7 @@ def discover(root):
     """找出语料文件与它的划分。
 
     目录名里带 test 的是测试集，其余是训练集。
-    InkML 语料 的 testing 那一套是带标注的测试集，testing-unlabeled 是不带标注的那份
+    testing 那一套是带标注的测试集，testing-unlabeled 是不带标注的那份
     （只有笔迹，没有真值），后者解析不出真值会被丢掉。
     """
     out = []
