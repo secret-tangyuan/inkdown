@@ -50,11 +50,7 @@ fn main() {
         .unwrap_or_else(|| std::env::temp_dir().join("inkdown-resources"));
     // 完整安装包里已经带着推理资源（小包没有），记下来：
     // 那种用户不用下载，界面也不该说"还没下载"
-    let packaged = handle
-        .path()
-        .resource_dir()
-        .ok()
-        .map(|d| d.join("inference"));
+    let packaged = resources::packaged_dir(&handle);
     app.manage(resources::Resources::new(dir, packaged));
 
     inference::run(app);

@@ -38,6 +38,10 @@ const DATA_DIR_NAME: &str = "com.secret-tangyuan.inkdown.desktop";
 const INSTALL_MANIFEST: &str = "install-manifest.json";
 /// 卸载器在安装目录里的名字
 pub const UNINSTALLER_NAME: &str = "uninstall-inkdown.exe";
+
+/// CREATE_NO_WINDOW：起子进程时不要给它开控制台窗口。
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// 外壳（NSIS）在控制面板里留的那条卸载项：装完就删掉，
 /// 控制面板里只该留「墨落笔」那一条
 const SHELL_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\InkDown Setup";
@@ -359,8 +363,16 @@ fn create_shortcut(dir: &Path) {
         exe.to_string_lossy().replace('\'', "''"),
         dir.join("app").to_string_lossy().replace('\'', "''"),
     );
-    let _ = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    let mut command = std::process::Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    // PowerShell is a console program: starting it from this GUI program
+    // without this flag flashes a black console window at the user.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = command
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
@@ -675,8 +687,15 @@ pub fn uninstall(dir: PathBuf, delete_data: bool) -> Result<(), String> {
             "ping -n 3 127.0.0.1 > nul & del /f /q \"{}\"",
             exe.to_string_lossy()
         );
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", &script])
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", &script]);
+        // Same as above: cmd.exe would flash a console window.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let _ = command
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn();

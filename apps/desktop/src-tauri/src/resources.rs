@@ -146,6 +146,32 @@ fn migrate_legacy_data(base: &Path) {
     }
 }
 
+/// 完整安装包里的推理资源目录（没有就是空）。
+///
+/// 两种布局都要认：
+///
+/// - MSI 版：资源与可执行文件同级（`resource_dir()`）
+/// - 自研安装器（`apps/installer`）：可执行文件在 `app\` 里，
+///   推理资源在它的**上一级**（安装目录下的 `inference\`）
+///
+/// 只认真的有 `llama-server.exe` 的那个目录 —— 光有目录不算。
+pub fn packaged_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("inference"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            if let Some(up) = parent.parent() {
+                candidates.push(up.join("inference"));
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("llama-server.exe").exists())
+}
+
 impl Resources {
     pub fn new(dir: PathBuf, packaged: Option<PathBuf>) -> Self {
         let status = ResourceStatus {
@@ -189,8 +215,14 @@ impl Resources {
         };
         let mut files = Vec::new();
         let mut missing = Vec::new();
+        // The full package already carries the runtime library and the
+        // weights. The manifest still lists the runtime library as an
+        // archive ("llama-win-x64.zip"), but the full package has it
+        // unpacked, so that entry counts as present -- otherwise the user
+        // is told to download what they already have.
+        let bundled = self.bundled_ready();
         for file in manifest.files.iter().filter(|f| f.wanted_by(PLATFORM)) {
-            let present = self.is_present(file);
+            let present = bundled || self.is_present(file);
             if !present {
                 missing.push(file.name.clone());
             }

@@ -820,6 +820,20 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   拿它判成败会误报（装成功了却报失败）。让被调的程序自己写结果文件。
 - **NSIS 的 `File` 保留源文件名**：`File "${INSTALLER}"` 解包出来还是
   `inkdown-installer.exe`，不是 `installer.exe` —— 用 `File /oname=` 改名。
+- **推理资源目录差一级，完整包的模型就用不上**：`resource_dir()` 是「exe 所在目录」，
+  而自研安装器的布局是 `安装目录/app/inkdown-desktop.exe` + `安装目录/inference/` ——
+  差了一级，`inference/llama-server.exe` 找不到。`resources::packaged_dir()`
+  统一找，MSI 布局（资源与 exe 同级）与自研安装器布局都认。
+  **兜底那条路（`CARGO_MANIFEST_DIR`）在开发机上会掩盖这个 bug** ——
+  那台机器的源码目录里正好摆着推理资源，换台机器才露馅。
+- **完整包的用户不该被催着下载**：`resources.json` 清单里运行库是压缩包
+  （`llama-win-x64.zip`），完整包给的是解开的，判「在不在」时压缩包看的是
+  「解开了没有的标记文件」→ 判成缺 → 顶栏冒出「补齐模型」。
+  判定要接上 `bundled_ready()`。
+- **GUI 程序起控制台子进程会闪黑框**：`powershell.exe`（建快捷方式）、
+  `cmd.exe`（卸载时删自己）都是控制台程序，从 GUI 程序里启动它们要带
+  `CREATE_NO_WINDOW`（`0x0800_0000`，`std::os::windows::process::CommandExt`
+  自带这个方法，不需要 windows-sys）。
 - **Tauri v2 的 ACL 默认不放行 core 插件命令**：前端的 `listen` 会报
   `plugin:event|listen not allowed by ACL`，要写
   `src-tauri/capabilities/default.json` 授权 `core:event:allow-listen`。

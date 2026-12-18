@@ -205,11 +205,9 @@ fn resource_dir(app: &AppHandle) -> Option<PathBuf> {
             return Some(dir);
         }
     }
-    if let Ok(dir) = app.path().resource_dir() {
-        let candidate = dir.join("inference");
-        if candidate.join("llama-server.exe").exists() {
-            return Some(candidate);
-        }
+    // 完整安装包带来的那套（MSI 版与自研安装器版布局不同，都认）
+    if let Some(candidate) = crate::resources::packaged_dir(app) {
+        return Some(candidate);
     }
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
