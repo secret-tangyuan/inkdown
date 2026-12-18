@@ -99,6 +99,19 @@ body {
   font-size: 15px;
   font-weight: 620;
   letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* 品牌图标 */
+.brand-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+  display: block;
+  flex: 0 0 auto;
 }
 
 /* 还在试用阶段，标出来免得当成稳定版 */

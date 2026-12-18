@@ -37,6 +37,8 @@ apps/web/test-results/
 apps/web/public/ort/
 apps/web/public/models/
 apps/web/public/data/
+apps/web/public/icons/logo.png
+apps/installer/public/logo.png
 
 # 桌面端内置的本地推理服务：运行库与模型权重，体积大不入库
 apps/desktop/src-tauri/resources/

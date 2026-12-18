@@ -13,6 +13,14 @@ function copyAssets(): Plugin {
     buildStart() {
       const publicDir = r('./public');
 
+      // 品牌图标：真源在仓库根的 assets/logo.png，
+      // 这里拷进 public，顶栏与 PWA 都从 public 取。
+      const logoSrc = join(repoRoot, 'logo.png');
+      if (existsSync(logoSrc)) {
+        mkdirSync(join(publicDir, 'icons'), { recursive: true });
+        cpSync(logoSrc, join(publicDir, 'icons', 'logo.png'));
+      }
+
       const modelSrc = join(repoRoot, 'models', 'out');
       const modelDst = join(publicDir, 'models');
       mkdirSync(modelDst, { recursive: true });

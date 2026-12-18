@@ -12,7 +12,7 @@
     "build:all": "npm run build && npm run build:msi",
     "bundle:prepare:msi": "node scripts/prepare-bundle.mjs --msi",
     "bundle:prepare:full:msi": "node scripts/prepare-bundle.mjs --full --msi",
-    "icons": "tauri icon ../web/public/icons/icon-512.png"
+    "icons": "tauri icon ../../logo.png"
   },
   "dependencies": {
     "@inkdown/web": "*",
