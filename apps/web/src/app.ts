@@ -2866,6 +2866,18 @@ export function mount(root: HTMLElement): void {
       body.appendChild(note);
     }
 
+    // 下载失败要说清楚原因：地址取不到、文件校验不过，用户都看得见
+    if (status?.error) {
+      const err = document.createElement('p');
+      err.className = 'field-note is-error';
+      err.textContent = `下载没成功：${status.error}`;
+      body.appendChild(err);
+      const hint = document.createElement('p');
+      hint.className = 'field-note';
+      hint.textContent = '资源地址取不到就换一个：下面的「资源地址」可以填你自己的服务器。';
+      body.appendChild(hint);
+    }
+
     // 地址：换自己的服务器就改这里
     const urlField = document.createElement('div');
     urlField.className = 'field';
@@ -2972,6 +2984,11 @@ export function mount(root: HTMLElement): void {
     // 服务在加载或出错时提示优先，按钮照旧按资源状态显示。
     updateModelFetchButton();
     if (modelState.dataset.state === 'error' || modelState.dataset.state === 'loading') return;
+    if (status.error) {
+      // 下载失败要说出来：不然点一下没反应，用户只当按钮坏了
+      setModelState('error', status.error);
+      return;
+    }
     if (status.downloading) {
       setModelState('hint', '正在下载模型资源');
     } else if (!status.installed) {
@@ -3002,6 +3019,10 @@ export function mount(root: HTMLElement): void {
       return;
     }
     modelFetch.disabled = false;
+    if (status.error) {
+      modelFetch.textContent = '重试下载模型';
+      return;
+    }
     const total = status.files.reduce((sum, f) => sum + f.size, 0);
     modelFetch.textContent = total > 0 ? `补齐模型 · ${Math.round(total / 1048576)} MB` : '补齐模型';
   }

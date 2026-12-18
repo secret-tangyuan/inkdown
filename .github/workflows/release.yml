@@ -498,6 +498,23 @@ jobs:
             dist/resources/mmproj-Qwen3.5-0.8B-Q8_0.gguf \
             dist/resources/resources.json
 
+      - name: 检查小包用户能不能匿名下到
+        env:
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ env.RESOURCES_TAG }}
+          ALLOW_PRIVATE: ${{ vars.ALLOW_PRIVATE_RESOURCES }}
+        run: |
+          # 小包用户是匿名下载：仓库私有时 release 资产对谁都取不到（404），
+          # 清单、模型、更新清单全都下不到 —— 这道检查就是在发布前发现这件事
+          base="https://github.com/$GH_REPO/releases/download/$TAG"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -L "$base/resources.json")
+          echo "resources.json 匿名取回：HTTP $code"
+          if [ "$code" != "200" ] && [ "$ALLOW_PRIVATE" != "1" ]; then
+            echo "小包用户下不到模型：资源必须放在匿名可下载的地方（仓库转公开，或换一个公开的资源仓库/对象存储）。" >&2
+            echo "只想内部测试的话，在仓库变量里加 ALLOW_PRIVATE_RESOURCES=1，跳过这道检查。" >&2
+            exit 1
+          fi
+
   release:
     name: 挂到 Release
     needs: [desktop, android, resources]
