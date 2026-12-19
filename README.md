@@ -6,10 +6,11 @@
 
 <div align="center">
 
-[![stars](https://img.shields.io/github/stars/secret-tangyuan/inkdown?style=social)](https://github.com/secret-tangyuan/inkdown/stargazers)
-[![forks](https://img.shields.io/github/forks/secret-tangyuan/inkdown?style=social)](https://github.com/secret-tangyuan/inkdown/fork)
+[![stars](https://img.shields.io/github/stars/secret-tangyuan/inkdown?style=social&v=2)](https://github.com/secret-tangyuan/inkdown/stargazers)
+[![forks](https://img.shields.io/github/forks/secret-tangyuan/inkdown?style=social&v=2)](https://github.com/secret-tangyuan/inkdown/fork)
 [![release](https://img.shields.io/github/v/release/secret-tangyuan/inkdown?include_prereleases&label=release)](https://github.com/secret-tangyuan/inkdown/releases)
-[![license](https://img.shields.io/github/license/secret-tangyuan/inkdown)](./LICENSE)
+[![license](https://img.shields.io/github/license/secret-tangyuan/inkdown?v=2)](./LICENSE)
+[![check](https://github.com/secret-tangyuan/inkdown/actions/workflows/check.yml/badge.svg)](https://github.com/secret-tangyuan/inkdown/actions/workflows/check.yml)
 [![attribution](https://github.com/secret-tangyuan/inkdown/actions/workflows/attribution.yml/badge.svg)](https://github.com/secret-tangyuan/inkdown/actions/workflows/attribution.yml)
 
 ![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
