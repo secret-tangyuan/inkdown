@@ -135,6 +135,20 @@ jobs:
         shell: pwsh
         run: tools/prepare-inference-resources.ps1
 
+      # 第三方许可文本：MIT / Apache-2.0 都要求再分发时把许可文本一并交给接收方，
+      # 所以每种包（自研安装包、MSI、APK）都要带着它们。
+      #
+      # 桌面的两个 Rust 工程各链了几百个 crate，许可文本在打包时生成
+      # （收集脚本缺 crate 会直接失败 —— 发布时宁可失败，也不打一个缺许可文本的包）。
+      # 生成的目录是 dist/licenses-rust 与 dist/licenses-npm：
+      # 自研安装器那条路（tools/make_installer_payload.py）自己也会生成一次，
+      # 这里显式再跑一遍：MSI 的 WiX 片段（apps/desktop/scripts/prepare-bundle.mjs）
+      # 直接读这两个目录，不能依赖别的构建步骤顺带产出。
+      - name: 收集第三方许可文本
+        run: |
+          python tools/collect_rust_licenses.py
+          python tools/collect_npm_licenses.py
+
       # 小包在前面：它不打包模型资源，先构建省得占着磁盘。
       # 安装包是自研的：安装器（Tauri 应用，界面是 WebView2 里画的 HTML）
       # 加一层 NSIS 外壳，打包脚本是 tools/build_installer.ps1。

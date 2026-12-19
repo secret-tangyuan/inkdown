@@ -12,11 +12,52 @@ MIT 与 Apache-2.0 都要求再分发时把许可文本一并交给接收方，
 | 组件 | 用在哪 | 许可 | 许可文本 |
 | --- | --- | --- | --- |
 | onnxruntime-web 1.31.1 | 端侧符号模型的运行库（`packages/recognizer/assets/ort/`） | MIT | `licenses/onnxruntime-web-LICENSE.txt` |
-| @tabler/icons 3.55 | 界面图标（图标以源码形式内联进 JS 产物） | MIT | `licenses/tabler-icons-LICENSE.txt` |
+| @tabler/icons 3.55.0 | 界面图标（图标以源码形式内联进 JS 产物） | MIT | `licenses/tabler-icons-LICENSE.txt` |
 | llama.cpp | 桌面端与安卓端的本地推理服务运行库 | MIT | `licenses/llama.cpp-LICENSE.txt` |
 | Qwen3.5-0.8B / Qwen3.5-9B | 多模态基座；本项目发布的是自己的微调权重 | Apache-2.0 | `licenses/Apache-2.0.txt` |
 | cssparser / selectors / cssparser-macros / dtoa-short / option-ext | 静态链接进桌面端二进制的 Rust 依赖 | MPL-2.0 | `licenses/MPL-2.0.txt` |
 | icu_normalizer / icu_properties 等 ICU4X 一族 | 静态链接进桌面端二进制的 Rust 依赖 | Unicode-3.0 | `licenses/Unicode-3.0.txt` |
+
+上表只是**几个有特殊条款的**。MIT、Apache-2.0、Zlib、BSD-3-Clause 那一族
+要求再分发时随附许可文本的几百个依赖，清单在打包时生成，见下面两节。
+
+### npm 侧随包分发的依赖
+
+版本与许可取自 `package-lock.json`（生产依赖，即 `dependencies`，不含 `devDependencies`）：
+
+| 包 | 版本 | 许可 | 许可文本 |
+| --- | --- | --- | --- |
+| @capacitor/core | 9.1.0 | MIT | `licenses/npm/@capacitor/core/LICENSE` |
+| @capacitor/android | 9.1.0 | MIT | `licenses/npm/@capacitor/android/LICENSE` |
+| @capacitor/ios | 9.1.0 | MIT | `licenses/npm/@capacitor/ios/LICENSE` |
+| @tabler/icons | 3.55.0 | MIT | `licenses/npm/@tabler/icons/LICENSE` |
+| @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | `licenses/npm/@tauri-apps/api/LICENSE-APACHE-2.0`、`LICENSE-MIT` |
+| tslib | 2.9.1 | 0BSD | `licenses/npm/tslib/LICENSE.txt` |
+
+onnxruntime-web 1.31.1 不在这张表里 —— 它不是 npm 依赖：
+运行库是 npm 包 `onnxruntime-web@1.31` 的 `dist/` 目录，
+直接放在 `packages/recognizer/assets/ort/` 下随应用分发
+（版本取自该目录里 `ort.min.mjs` 里的版本串），
+许可文本是上面表里的 `licenses/onnxruntime-web-LICENSE.txt`。
+
+### 完整的依赖清单在打包时生成
+
+几百个依赖的完整清单与许可文本**在打包时**生成，
+不在仓库里 —— 依赖的版本会变，静态写下来的清单跟着过期：
+
+| 清单 | 怎么生成 | 装到哪 |
+| --- | --- | --- |
+| Rust 依赖（每个 crate 一份许可文本） | `tools/collect_rust_licenses.py`（读两个 `Cargo.lock`，从 cargo 的 crate 缓存里取文本） | 安装目录的 `licenses/rust/` |
+| npm 依赖（每个包一份许可文本） | `tools/collect_npm_licenses.py`（读 `package-lock.json` 与 `node_modules/`） | 安装目录的 `licenses/npm/` |
+
+两个脚本都会生成一张表：`THIRD_PARTY_RUST.md` 与 `THIRD_PARTY_NPM.md`，
+逐个列出 crate / 包、版本、许可、许可文本文件与来源链接。
+**缺任何一个 crate 就报错退出** —— 发布时宁可失败，
+也不打出一个缺许可文本的包。
+
+`licenses/` 下的 6 份文本与本清单（`THIRD_PARTY_NOTICES.md`）
+随前端产物内嵌进应用（`apps/web/dist/licenses/`），
+因此 Tauri、MSI 与安卓 APK 里都有。
 
 ### 关于多模态权重
 
@@ -72,3 +113,7 @@ Unicode-3.0 要求保留 Unicode 的版权声明。声明文本在 `licenses/Uni
    桌面的推理资源见 `tools/prepare-inference-resources.ps1`，
    安卓见 `tools/prepare-mobile-inference.ps1`，
    前端产物见 `apps/web/vite.config.ts` 的 `copyAssets` 插件。
+
+npm 与 Rust 依赖的许可文本不用手抄 ——
+`tools/collect_npm_licenses.py` 与 `tools/collect_rust_licenses.py`
+会按锁文件把每一份都收进去，缺一个就报错。

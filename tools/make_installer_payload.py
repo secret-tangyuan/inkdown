@@ -6,9 +6,9 @@
     manifest.json          清单：每个文件的路径、大小、sha256
     app/inkdown-desktop.exe 应用本体
     app/web/…              前端产物（Tauri 把前端嵌进 exe，但部分资源仍是外部文件）
+    licenses/…             第三方许可文本（含打包时生成的 rust/ 与 npm/ 子目录）
     models/*.gguf          模型权重（完整包才有）
     inference/…            推理运行库（完整包才有）
-    licenses/…             第三方许可文本
 
 用法：
     python tools/make_installer_payload.py --out dist/payload.zip
@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -34,8 +36,26 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def collect(app_exe: Path, web: Path, models: list[Path], inference: Path | None):
-    """收集要装的文件：[(归档内路径, 源文件)]"""
+def run_collector(script: str, out_dir: Path) -> None:
+    """跑一个许可文本收集脚本。失败就让打包失败 —— 不能打出缺许可的包。"""
+    path = REPO / "tools" / script
+    print(f"[installer] 生成许可文本：{path.name}")
+    result = subprocess.run([sys.executable, str(path), "--out", str(out_dir)])
+    if result.returncode != 0:
+        raise SystemExit(
+            f"{script} 退出码 {result.returncode}：许可文本没收齐，不打包。"
+        )
+
+
+def collect(app_exe: Path, web: Path, models: list[Path], inference: Path | None,
+            licenses: Path | None = REPO / "licenses",
+            notices: Path | None = REPO / "THIRD_PARTY_NOTICES.md",
+            rust_licenses: Path | None = REPO / "dist/licenses-rust",
+            npm_licenses: Path | None = REPO / "dist/licenses-npm"):
+    """收集要装的文件：[(归档内路径, 源文件)]
+
+    许可文本那几个参数默认取仓库里的位置；显式传 None 表示不要那一部分。
+    """
     items: list[tuple[str, Path]] = []
     if not app_exe.exists():
         raise SystemExit(f"找不到应用本体：{app_exe}（先跑 cargo build --release）")
@@ -45,6 +65,24 @@ def collect(app_exe: Path, web: Path, models: list[Path], inference: Path | None
         for path in sorted(web.rglob("*")):
             if path.is_file():
                 items.append((f"app/web/{path.relative_to(web).as_posix()}", path))
+
+    # 第三方许可文本：装到安装目录的 licenses/ 下。
+    # MIT / Apache-2.0 / BSD / Zlib 都要求再分发时把许可文本一并交给接收方。
+    if licenses and licenses.exists():
+        for path in sorted(licenses.rglob("*")):
+            if path.is_file():
+                items.append((f"licenses/{path.relative_to(licenses).as_posix()}", path))
+
+    if notices and notices.exists():
+        items.append(("licenses/THIRD_PARTY_NOTICES.md", notices))
+
+    # 打包时生成的完整清单：Rust 依赖与 npm 依赖的许可文本。
+    # 目录不存在就跳过（那一步没跑），存在就整个收进去。
+    for source, prefix in ((rust_licenses, "licenses/rust"), (npm_licenses, "licenses/npm")):
+        if source and source.exists():
+            for path in sorted(source.rglob("*")):
+                if path.is_file():
+                    items.append((f"{prefix}/{path.relative_to(source).as_posix()}", path))
 
     # 模型散在几个地方（权重在 models/out，投影文件在 data/raw/models），
     # 一个目录一个目录地收，名字冲突了就不收（同名的话挑第一个）
@@ -90,8 +128,43 @@ def main() -> None:
         default=None,
         help="推理运行库目录（llama-server 等）",
     )
+    parser.add_argument(
+        "--licenses",
+        default=str(REPO / "licenses"),
+        help="第三方许可文本目录（装到安装目录的 licenses/ 下）",
+    )
+    parser.add_argument(
+        "--notices",
+        default=str(REPO / "THIRD_PARTY_NOTICES.md"),
+        help="第三方组件清单（装到 licenses/THIRD_PARTY_NOTICES.md）",
+    )
+    parser.add_argument(
+        "--rust-licenses",
+        default=str(REPO / "dist/licenses-rust"),
+        help="打包时生成的 Rust 依赖许可文本（tools/collect_rust_licenses.py）",
+    )
+    parser.add_argument(
+        "--npm-licenses",
+        default=str(REPO / "dist/licenses-npm"),
+        help="打包时生成的 npm 依赖许可文本（tools/collect_npm_licenses.py）",
+    )
+    parser.add_argument(
+        "--skip-license-collection",
+        action="store_true",
+        help="不重新生成 Rust/npm 依赖的许可文本（用已有的 dist/licenses-*）",
+    )
     parser.add_argument("--version", default="0.1.0-2", help="版本号")
     args = parser.parse_args()
+
+    rust_licenses = Path(args.rust_licenses)
+    npm_licenses = Path(args.npm_licenses)
+    if not args.skip_license_collection:
+        # 打包时生成完整的依赖许可清单。
+        # 缺任何一个 crate 就失败 —— 发布时宁可失败，
+        # 也不打出一个缺许可文本的包（MIT / Apache-2.0 都要求随附）。
+        for script, out_dir in (("collect_rust_licenses.py", rust_licenses),
+                                ("collect_npm_licenses.py", npm_licenses)):
+            run_collector(script, out_dir)
 
     model_dirs = [Path(m) for m in args.models.split(",") if m.strip()] if args.models else []
     items = collect(
@@ -99,6 +172,10 @@ def main() -> None:
         Path(args.web),
         model_dirs,
         Path(args.inference) if args.inference else None,
+        Path(args.licenses) if args.licenses else None,
+        Path(args.notices) if args.notices else None,
+        rust_licenses,
+        npm_licenses,
     )
 
     files = []
