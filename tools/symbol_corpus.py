@@ -45,9 +45,60 @@ DEFAULT_SYMBOLS_B_ROOT = 'data/raw/symbols-b'
 DEFAULT_JSONL_ROOT = 'data/corpus'
 DEFAULT_INKML_ROOT = 'data/raw/inkml'
 
+# 找语料时绕开的目录：动辄上 G，目录树不小
+_HEAVY_DIRS = {'android-sdk', 'toolchains', 'llama', 'llama-src', 'models',
+               'node_modules'}
+
 # 缓存文件的格式版本：布局一改就把它加一，旧缓存自然作废
 # 5 = inkml 解析改成按通道数读（三通道的时间戳不再被当成坐标）
 _CACHE_FORMAT = 5
+
+
+def _has_truth(path):
+    """这个目录下的 inkml 文件带不带真值标注（truth annotation）。
+
+    看头几个文件就够：一份语料要么整份都带标注，要么整份都不带。
+    判据用的是标注本身的属性名，不是任何目录名。
+    """
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(path):
+        dirnames.sort()
+        for name in sorted(filenames):
+            if not name.endswith('.inkml'):
+                continue
+            seen += 1
+            if seen > 3:
+                return False
+            try:
+                with open(os.path.join(dirpath, name), 'r',
+                          encoding='utf-8', errors='replace') as fh:
+                    head = fh.read(65536)
+            except OSError:
+                continue
+            if 'type="truth"' in head:
+                return True
+    return False
+
+
+def split_shape(name):
+    """目录名像是哪一套划分：'train' / 'test' / None。
+
+    **认形状，不认死名字。** 发布包里的原始目录名千奇百怪
+    （有的大写、有的小写、有的还带后缀），按前缀认才认得全。
+    """
+    low = name.lower()
+    if low.startswith('train'):
+        return 'train'
+    if low.startswith('test') or low.startswith('valid'):
+        return 'test'
+    return None
+
+
+# 各划分最常见的写法：这些名字优先于其他同形状的目录
+COMMON_SPLIT_NAMES = {
+    'train': ('train', 'training'),
+    'test': ('test', 'testing'),
+}
 
 
 class Corpus:
@@ -87,33 +138,44 @@ class InkmlCorpus(Corpus):
 
     训练与测试目录可能在根下面再套几层（语料常常按来源分目录摆），
     所以找不到的时候往下找一层再找。
+
+    **目录名按形状认，不认死名字**（见 `split_shape`）：
+    训练那套叫 train 开头，评测那套叫 test / valid 开头。
+
+    同一层有多个候选时的排序：
+
+    1. 先认最常见的写法（``train`` / ``test`` / ``training`` / ``testing``）；
+    2. 同样的形状里再挑**带真值标注**的那一份 ——
+       只有笔迹没有标注的那份当评测集是没有用的；
+    3. 还分不出来就按名字排，取第一个。
     """
 
-    TRAIN_DIRS = ('train', 'training', 'training')
-    TEST_DIRS = ('test', 'testing', 'testing', 'validation')
-
-    def _dirs(self, names):
-        for name in names:
-            p = os.path.join(self.root, name)
-            if os.path.isdir(p):
-                return p
-        # 根下面没直接摆着：往下找一层，找不到就放弃
+    def _dirs(self, split):
+        """这一套（train / test）的目录在哪。找不到就是 None。"""
+        cands = []
         for dirpath, dirnames, _ in os.walk(self.root):
             depth = os.path.relpath(dirpath, self.root).count(os.sep)
             if depth >= 2:
                 dirnames[:] = []
                 continue
-            for name in names:
+            for name in dirnames:
+                if split_shape(name) != split:
+                    continue
                 p = os.path.join(dirpath, name)
-                if os.path.isdir(p):
-                    return p
-        return None
+                common = name.lower() in COMMON_SPLIT_NAMES[split]
+                cands.append((0 if common else 1, 0 if _has_truth(p) else 1,
+                              name.lower(), p))
+            if cands:
+                break
+        if not cands:
+            return None
+        cands.sort()
+        return cands[0][3]
 
     def files(self, split):
         if split == 'all':
             return sorted(glob.glob(os.path.join(self.root, '**', '*.inkml'), recursive=True))
-        names = self.TRAIN_DIRS if split == 'train' else self.TEST_DIRS
-        d = self._dirs(names)
+        d = self._dirs(split)
         if d is None:
             return []
         return sorted(glob.glob(os.path.join(d, '**', '*.inkml'), recursive=True))
@@ -145,11 +207,11 @@ class SymbolCsvCorpus(Corpus):
 
     解开后是三个 csv：
 
-    - ``symbols.csv``：``symbol_id;latex;training_samples;test_samples``
-      —— 类别表，把记录里的编号换成 LaTeX 标签。
-    - ``train-data.csv`` / ``test-data.csv``：
-      ``symbol_id;user_id;data;user_agent``
-      —— ``data`` 是 JSON，一层是笔画，一层是点（x / y / time）。
+    - ``symbols.csv``：类别表，把记录里的编号换成 LaTeX 标签。
+    - ``train-data.csv`` / ``test-data.csv``：数据表，
+      一行一条记录，笔画字段是 JSON，一层是笔画，一层是点（x / y / time）。
+
+    列名见上游给的文件格式，代码里按位置读（编号 / 标签 / 数据）。
 
     一条记录就是一个符号，天然就是"标签 + 一组笔画"。
     """
@@ -210,7 +272,7 @@ class SymbolCsvCorpus(Corpus):
                     label = table.get(symbol_id)
                     if not label:
                         continue
-                    strokes = _parse_symbols_a_strokes(row[2])
+                    strokes = _parse_csv_strokes(row[2])
                     if not strokes:
                         continue
                     yield label, strokes
@@ -219,7 +281,7 @@ class SymbolCsvCorpus(Corpus):
         return [p for p in self._paths(split) if os.path.exists(p)]
 
 
-def _parse_symbols_a_strokes(body):
+def _parse_csv_strokes(body):
     """笔画字段是 JSON：[[{x, y, time}, ...], [...]]。"""
     body = body.strip()
     if not body:
@@ -249,7 +311,6 @@ class SymbolSnapshotCorpus(Corpus):
     坐标已经归一化到 [0, 1]。
 
     类别比 CSV 表格格式那份多一倍，但**同样没有** `=` `(` `)` 这些基本记号。
-    同样不含 `=` `(` `)` 这些基本记号。
     """
 
     def samples(self, split):
@@ -262,7 +323,7 @@ class SymbolSnapshotCorpus(Corpus):
         # 不切的话训练与评测是同一批数据，量出来的准确率是虚的。
         index = 0
         for key, records in data.items():
-            label = _symbols_b_label(key)
+            label = _snapshot_label(key)
             if not label:
                 continue
             for rec in records:
@@ -288,7 +349,7 @@ class SymbolSnapshotCorpus(Corpus):
         return [path] if os.path.exists(path) else []
 
 
-def _symbols_b_label(key):
+def _snapshot_label(key):
     """base64 的类别名 -> LaTeX 标签。
 
     名字长这样 ``amssymb-OT1-_leq``：包名 + 字形名。
@@ -616,37 +677,53 @@ def inkml_root(explicit=None):
 
 
 def _has_split_dirs(root):
-    """这个目录下直接摆着 train / test 吗？"""
+    """这个目录下直接摆着 train / test 这样的子目录吗？"""
     if not os.path.isdir(root):
         return False
-    names = set(os.listdir(root))
-    return bool(names & {'train', 'test', 'training', 'testing', 'training', 'testing'})
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return False
+    for name in names:
+        if not os.path.isdir(os.path.join(root, name)):
+            continue
+        if split_shape(name) is not None:
+            return True
+    return False
 
 
 def discover_inkml_root(base='data/raw', max_depth=6):
     """在 base 底下找一个 InkML 语料目录。
 
-    认得出语料的样子：里面有 train / test 或 training / testing
-    这样的子目录。只往下找 max_depth 层，也绕开那些大而无用的目录 ——
+    认得出语料的样子：里面有 train 与 test 这样的子目录
+    （按名字的形状认，不认死某个发布包的原始目录名）。
+    只往下找 max_depth 层，也绕开那些大而无用的目录 ——
     安卓 SDK 与推理运行库动辄上 G，目录树不小。
 
     语料常常按来源分目录摆，空的壳目录也长得像语料目录。
     所以收集所有候选，挑**真的有 inkml 文件**的那个；
     都没有的话返回第一个候选。
+
+    候选分两档：训练与评测两套都在的（正经语料）优先，
+    只有一套的当备选 —— 源码树里随便一个 ``tests`` 目录不算数。
     """
     if not os.path.isdir(base):
         return None
-    skip = {'android-sdk', 'toolchains', 'llama', 'llama-src', 'models', 'node_modules'}
+    skip = _HEAVY_DIRS
     base_depth = base.rstrip(os.sep).count(os.sep)
-    candidates = []
+    both = []
+    loose = []
     for dirpath, dirnames, _ in os.walk(base):
         if dirpath.count(os.sep) - base_depth >= max_depth:
             dirnames[:] = []
             continue
         dirnames[:] = [d for d in dirnames if d not in skip]
-        names = set(dirnames)
-        if names & {'training', 'testing'} or {'train', 'test'} <= names:
-            candidates.append(dirpath)
+        shapes = {split_shape(d) for d in dirnames}
+        if 'train' in shapes and 'test' in shapes:
+            both.append(dirpath)
+        elif 'train' in shapes or 'test' in shapes:
+            loose.append(dirpath)
+    candidates = both or loose
     best = None
     best_n = 0
     for cand in candidates:
@@ -656,6 +733,58 @@ def discover_inkml_root(base='data/raw', max_depth=6):
     if best:
         return best
     return candidates[0] if candidates else None
+
+
+def inkml_tree_root(base=None):
+    """InkML 语料**整棵树**的根目录。
+
+    语料常常按来源分好几层摆着（哪一套 / 哪一年 / 哪一套划分），
+    真正装文件的是叶子那几层。这里找的是**划分目录的公共祖先**：
+    递归 glob 它，下面就是全部的语料文件，
+    而 train / test 那一层还留在相对路径里（划分靠它认）。
+
+    划分目录自己就是根的时候再往上退一层 —— 划分的名字要留在相对路径里，
+    否则分不出哪边是训练、哪边是评测。
+
+    不认任何具体目录名：摆法变了也照样找得到。
+    """
+    if base is None:
+        base = os.environ.get('INKDOWN_INKML_ROOT') or DEFAULT_INKML_ROOT
+    if not os.path.isdir(base):
+        found = discover_inkml_root()
+        base = found or base
+
+    # 一遍走完：哪些目录底下真的有 inkml 文件（连祖先一起记下）
+    leaves = []
+    with_inkml = set()
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [d for d in dirnames if d not in _HEAVY_DIRS]
+        if not any(f.endswith('.inkml') for f in filenames):
+            continue
+        leaves.append(dirpath)
+        p = dirpath
+        while True:
+            with_inkml.add(p)
+            if p == base:
+                break
+            parent = os.path.dirname(p)
+            if parent == p:
+                break
+            p = parent
+
+    # 划分目录（名字像 train / test，且底下真的有 inkml 文件）
+    splits = [d for d in with_inkml if split_shape(os.path.basename(d)) is not None]
+    pool = splits or leaves
+    if not pool:
+        return base
+    try:
+        root = os.path.commonpath(pool)
+    except ValueError:
+        return base
+    if splits and root != base and split_shape(os.path.basename(root)) is not None:
+        root = os.path.dirname(root)
+    # 统一用正斜杠：路径要拼进命令行与打印出来
+    return root.replace(os.sep, '/')
 
 
 def inkml_files(root, split='train'):

@@ -460,7 +460,7 @@ python models/eval_symbols.py --model models/out-app/symbols.pt --split test \
 训练与评测都不再关心语料是哪来的。
 `tools/build_corpus.py` 把任意语料转成通用格式。
 
-**解析结果有缓存**：有的语料每一行都是一段 JSON，十几万行；有的是几千个
+**解析结果有缓存**：有的语料每一行都是一段 JSON，行数很多；有的是几千个
 InkML 文件。解析一遍要半分钟，每轮训练与评测都要重来一遍。
 `CachedCorpus` 把解析好的笔画平铺存到 `data/corpus-cache/`，
 键是源文件的路径、大小与修改时间 —— 源动了缓存自动作废。
@@ -574,12 +574,13 @@ bash tools/audit_model.sh 模型目录  # 换一个模型（models/out-exp/xxx�
 ```
 
 **同源分层基准**（新，`data/bench/` 不入库）：语料是 InkML 格式
-（`data/raw/inkml`，一万三千条标注），图与真值来自**同一遍解析**，
-所以图与标注不可能对不上。旧语料（`data/expr/`）的图与标注是两次解析做的，
-`data/expr/test.*` 的图片路径还全指向 train 目录（671/670 条）—— 量结构的基线不能用它。
+（一万三千条标注上下，目录自己往下找，脚本不用写死路径），
+图与真值来自**同一遍解析**，所以图与标注不可能对不上。
+旧语料（`data/expr/`）的图与标注是两次解析做的，
+`data/expr/test.*` 的图片路径还全指向 train 目录（几百条对几百条）—— 量结构的基线不能用它。
 
 ```bash
-python tools/build_benchmark.py       # 建基准：dev 八千多 / test 一千六百多，按结构分层
+python tools/build_benchmark.py       # 建基准：dev 八千多 / test 一千六百，按结构分层
 MSYS_NO_PATHCONV=1 node tools/bench.mjs data/bench/test.json shots/bench_test.json
 node tools/bench_stats.mjs shots/bench_test.json
 ```
@@ -661,7 +662,7 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   此前所有模型准确率都因此作废。解析统一走 `tools/inkml_parse.py`，
   它会按"包围盒是否明显收紧"判定重复周期。
 - **inkml 的通道数不都是两个**：约九成的文件每个 trace 是 (X, Y)，
-  剩下一千多个（占 9%）是 (X, Y, 时间戳)，时间戳在两百万上下、整条 trace 单调递增。
+  剩下近一成是 (X, Y, 时间戳)，时间戳在两百万上下、整条 trace 单调递增。
   按两通道成对读，第三个数会被当成 Y 坐标 —— 笔画被撑到几千像素宽，
   包围盒乱掉，**按横坐标排出来的阅读顺序也跟着乱**：
   `x - 3 = 2` 的真值会变成 `3 x - = 2`。
@@ -1368,7 +1369,7 @@ MSI 那边靠 `REINSTALLMODE="muscv"` 与 MsiFileHash 表：没有版本的文�
 慢十几倍）。
 
 **同源分层基准（InkML 格式，`data/bench/test.json`，一千六百条上下）**：
-语义 **14.3%**（可比 258 条）、符号 **54.0%**、结构签名 **14.6%**、
+语义 **14.3%**（可比两百多条）、符号 **54.0%**、结构签名 **14.6%**、
 兜底 **67.3%**、平均 **246 ms/条**。分层的数在 `bench_stats.mjs` 的输出里。
 这个基准含字母、函数、希腊字母，比旧基准难得多 ——
 要跟旧的 `horiz_train` 比就取新基准的 `arith` 分层。

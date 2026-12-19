@@ -44,6 +44,7 @@ sys.path.insert(0, 'tools')
 from inkml_dataset import render
 from inkml_orientation import orientation_of, to_screen
 from inkml_parse import parse_inkml
+from symbol_corpus import inkml_tree_root, split_shape
 
 INKML = '{http://www.w3.org/2003/InkML}'
 
@@ -60,16 +61,18 @@ LONG_SYMBOLS = 14
 def discover(root):
     """找出语料文件与它的划分。
 
-    目录名里带 test 的是测试集，其余是训练集。
-    testing 那一套是带标注的测试集，testing-unlabeled 是不带标注的那份
-    （只有笔迹，没有真值），后者解析不出真值会被丢掉。
+    目录名按**形状**认，不认死某个发布包的原始目录名：
+    名字像 train 开头的是训练集，像 test / valid 开头的是测试集。
+    路径里哪一层出现了测试形状，整条就算测试样本。
+
+    只有笔迹没有真值的那份（不带真值标注的目录）解析不出真值，
+    会被 sample_of 丢掉。
     """
     out = []
     for path in sorted(glob.glob(os.path.join(root, '**', '*.inkml'), recursive=True)):
         rel = os.path.relpath(path, root)
         parts = rel.replace('\\', '/').split('/')
-        lowered = [p.lower() for p in parts]
-        split = 'test' if any('test' in p for p in lowered) else 'dev'
+        split = 'test' if any(split_shape(p) == 'test' for p in parts) else 'dev'
         out.append((path, split))
     return out
 
@@ -284,18 +287,20 @@ def sample_of(path, split):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--root', default='data/raw/inkml')
+    ap.add_argument('--root', default=None,
+                    help='语料根目录（默认自己往下找，不用手填）')
     ap.add_argument('--out', default=OUT_DIR)
     ap.add_argument('--limit', type=int, default=0, help='每个划分最多取多少条（0 = 全量）')
     ap.add_argument('--no-images', action='store_true')
     args = ap.parse_args()
 
-    if not os.path.isdir(args.root):
-        print(f'语料目录不存在：{args.root}')
+    root = args.root or inkml_tree_root()
+    if not os.path.isdir(root):
+        print(f'语料目录不存在：{root}')
         return 1
 
-    files = discover(args.root)
-    print(f'语料文件 {len(files)} 个', flush=True)
+    files = discover(root)
+    print(f'语料文件 {len(files)} 个（根目录 {root}）', flush=True)
 
     os.makedirs(args.out, exist_ok=True)
     records = {'dev': [], 'test': []}
