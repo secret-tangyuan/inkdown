@@ -15,9 +15,12 @@
 
 --kind 认这几样：
 
-- ``symbols-a``：三个 csv（类别表 + 训练 + 测试），解开后放在
-  ``data/raw/symbols-a``。
-- ``symbols-c``：位图语料，csv 与 png 放在 ``data/raw/symbols-c``。
+- ``symbols-a``：csv 语料（一份类别表 + 若干份数据表），
+  解开后放在 ``data/raw/symbols-a``。训练链路认它（``--dataset symbols-a``）。
+- ``symbols-c``：位图语料，csv 与图片放在 ``data/raw/symbols-c``。
+  **训练链路目前没有读它的入口** —— ``tools/symbol_corpus.py`` 里
+  没有对应的语料类，``--dataset`` 也不认这个名字。
+  这一档只负责把归档摆好（数据文件与许可文本分开放），不作训练用。
 
 带 ``--noisy`` 时另解一份到 ``data/raw/<kind>-noise``，
 那是给训练用的加噪副本；不带就只准备原样的一份。

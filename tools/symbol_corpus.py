@@ -205,53 +205,97 @@ class InkmlCorpus(Corpus):
 class SymbolCsvCorpus(Corpus):
     """符号语料（CSV 表格格式）。
 
-    解开后是三个 csv：
+    解开后是几个 csv。**按形状认，不认死文件名**：
 
-    - ``symbols.csv``：类别表，把记录里的编号换成 LaTeX 标签。
-    - ``train-data.csv`` / ``test-data.csv``：数据表，
-      一行一条记录，笔画字段是 JSON，一层是笔画，一层是点（x / y / time）。
+    - **类别表**：把记录里的编号换成 LaTeX 标签。
+      第一列是编号，第二列是标签，后面可能还跟着统计列。
+    - **数据表**：一行一条记录，第三列是笔画 JSON
+      （一层是笔画，一层是点，x / y / time）。
 
-    列名见上游给的文件格式，代码里按位置读（编号 / 标签 / 数据）。
+    训练与评测按**文件名里含不含 train / test**（不分大小写）来分；
+    名字里两者都没有的数据表算 ``all``（只有一份数据表时就是这种情况）。
+    ``all`` 的顺序是稳定的：训练在前，评测在后，其余最后。
+
+    表头：第一行第一格不是整数编号，就当表头跳过。
+    列一律按位置读 —— 第一列编号，第二列书写者编号，第三列笔画。
 
     一条记录就是一个符号，天然就是"标签 + 一组笔画"。
     """
 
-    FILES = {
-        'train': ('train-data.csv',),
-        'test': ('test-data.csv',),
-        'all': ('train-data.csv', 'test-data.csv'),
-    }
+    # csv 里各列用分号隔开
+    DELIMITER = ';'
+
+    # 判形状时看前面几行就够：一份 csv 要么是类别表，要么是数据表
+    _SHAPE_ROWS = 50
 
     def __init__(self, root, split_by_writer=False):
         super().__init__(root)
         self.split_by_writer = split_by_writer
         self._labels = None
+        self._tables = None
+
+    def _csv_files(self):
+        """语料根目录下的 csv。"""
+        try:
+            names = os.listdir(self.root)
+        except OSError:
+            return []
+        out = [os.path.join(self.root, n) for n in sorted(names)
+               if n.lower().endswith('.csv')
+               and os.path.isfile(os.path.join(self.root, n))]
+        return out
+
+    def _data_tables(self):
+        """数据表：[(路径, 划分)]，顺序稳定（训练、评测、其余）。"""
+        if self._tables is None:
+            tables = []
+            for path in self._csv_files():
+                if _is_data_table(path, self.DELIMITER, self._SHAPE_ROWS):
+                    tables.append((path, _split_of_name(path)))
+            order = {'train': 0, 'test': 1, None: 2}
+            tables.sort(key=lambda t: (order[t[1]], t[0]))
+            self._tables = tables
+        return self._tables
+
+    def _category_path(self):
+        """类别表：csv 里第一个不是数据表的那个。"""
+        data = {p for p, _ in self._data_tables()}
+        for path in self._csv_files():
+            if path not in data:
+                return path
+        return None
 
     def labels(self):
-        """symbol_id -> LaTeX 标签。"""
+        """编号 -> LaTeX 标签（第一列编号，第二列标签）。"""
         if self._labels is None:
             table = {}
-            path = os.path.join(self.root, 'symbols.csv')
-            if os.path.exists(path):
+            path = self._category_path()
+            if path:
                 with open(path, 'r', encoding='utf-8', errors='replace', newline='') as f:
-                    for row in csv.reader(f, delimiter=';'):
-                        if len(row) < 2 or row[0] == 'symbol_id':
+                    for i, row in enumerate(csv.reader(f, delimiter=self.DELIMITER)):
+                        if i == 0 and not _is_index_cell(row):
+                            continue
+                        if len(row) < 2:
                             continue
                         table[row[0].strip()] = row[1].strip()
             self._labels = table
         return self._labels
 
     def _paths(self, split):
-        # 按书写者切的时候，两份 csv 都要看：
-        # 同一个人可能在 train 与 test 两个文件里都出现过，
-        # 只看其中一个文件切出来的两边仍然是这个人写的。
-        key = 'all' if self.split_by_writer else split
-        return [os.path.join(self.root, n) for n in self.FILES.get(key, ())]
+        tables = self._data_tables()
+        if self.split_by_writer:
+            # 按书写者切的时候，所有的数据表都要看：
+            # 同一个人可能在几个文件里都出现过，
+            # 只看其中一个文件切出来的两边仍然是这个人写的。
+            return [p for p, _ in tables]
+        if split == 'all':
+            return [p for p, _ in tables]
+        return [p for p, s in tables if s == split]
 
-    def _writer_side(self, user_id):
+    def _writer_side(self, writer):
         """按书写者切：同一个人的字不会同时出现在训练与评测两边。"""
         try:
-            h = int(user_id)
+            h = int(writer)
         except ValueError:
             return 'train'
         return 'test' if h % 10 == 0 else 'train'
@@ -262,14 +306,16 @@ class SymbolCsvCorpus(Corpus):
             if not os.path.exists(path):
                 continue
             with open(path, 'r', encoding='utf-8', errors='replace', newline='') as f:
-                for row in csv.reader(f, delimiter=';'):
-                    if len(row) < 3 or row[0] == 'symbol_id':
+                for i, row in enumerate(csv.reader(f, delimiter=self.DELIMITER)):
+                    if i == 0 and not _is_index_cell(row):
                         continue
-                    symbol_id = row[0].strip()
-                    user_id = row[1].strip()
-                    if self.split_by_writer and self._writer_side(user_id) != split:
+                    if len(row) < 3:
                         continue
-                    label = table.get(symbol_id)
+                    ident = row[0].strip()
+                    writer = row[1].strip()
+                    if self.split_by_writer and self._writer_side(writer) != split:
+                        continue
+                    label = table.get(ident)
                     if not label:
                         continue
                     strokes = _parse_csv_strokes(row[2])
@@ -279,6 +325,55 @@ class SymbolCsvCorpus(Corpus):
 
     def source_files(self, split):
         return [p for p in self._paths(split) if os.path.exists(p)]
+
+
+def _is_index_cell(row):
+    """第一格是不是整数编号。表头那一格是名字，不是编号。"""
+    if not row:
+        return False
+    try:
+        int(row[0].strip())
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _looks_like_strokes(cell):
+    """这一格是不是笔画 JSON（一层是笔画，一层是点）。"""
+    body = cell.strip()
+    if not body.startswith('['):
+        return False
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(data, list)
+
+
+def _is_data_table(path, delimiter, rows_to_check):
+    """这份 csv 是不是数据表：数据行第三列是笔画 JSON。"""
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace', newline='') as f:
+            for i, row in enumerate(csv.reader(f, delimiter=delimiter)):
+                if i == 0 and not _is_index_cell(row):
+                    continue
+                if len(row) >= 3 and _looks_like_strokes(row[2]):
+                    return True
+                if i >= rows_to_check:
+                    break
+    except OSError:
+        return False
+    return False
+
+
+def _split_of_name(path):
+    """文件名像哪一套划分：'train' / 'test' / None（都不像）。"""
+    low = os.path.basename(path).lower()
+    if 'train' in low:
+        return 'train'
+    if 'test' in low:
+        return 'test'
+    return None
 
 
 def _parse_csv_strokes(body):
