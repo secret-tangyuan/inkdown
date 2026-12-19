@@ -34,7 +34,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: 查密钥、口令与大文件
-        run: python tools/check_sensitive.py --all
+        run: |
+          python tools/check_sensitive.py --all
+          # 全部历史：先提交后删掉的东西，工作区里看不见了
+          python tools/check_sensitive.py --history
       - name: 查提交信息与署名
         run: python tools/check_attribution.py
 
@@ -80,6 +83,7 @@ jobs:
         run: |
           mkdir -p models/out
           gh release download models-v1 \
+            --repo "${{ github.repository }}" \
             --pattern 'symbols.onnx' --pattern 'symbols.vocab.json' \
             --dir models/out --clobber
 

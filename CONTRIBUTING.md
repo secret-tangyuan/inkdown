@@ -56,6 +56,14 @@ Playwright 会直接复用端口上的服务器，量到的是主检出的代码
   ```bash
   git config core.hooksPath .githooks
   ```
+
+  密钥一旦进过历史，删文件也删不掉。推之前可以自己把全部历史查一遍
+  （CI 每次推送与 PR 都会跑同一道）：
+
+  ```bash
+  python tools/check_sensitive.py --all      # 当前这份树
+  python tools/check_sensitive.py --history  # 全部历史里的每一个提交
+  ```
 - 识别后端只负责把笔迹转写成式子；求值一律由 `packages/core` 用确定性代码完成。
 - 业务代码、界面代码里不许出现具体模型路径、文件名或推理框架 ——
   换模型 = 换 `packages/recognizer/src/backends` 的注册表条目 + 换权重文件。

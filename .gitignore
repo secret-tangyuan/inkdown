@@ -66,5 +66,15 @@ apps/mobile/android/keystore.properties
 *.keystore
 
 
+# 密钥、证书与环境变量文件：都不入库
+.env
+.env.*
+*.pem
+*.p12
+*.pfx
+# 打包产物：安装包与 APK 不入库（发布走 Release）
+*.apk
+*.msi
+
 # 本地工具的配置目录，不入库
 .claude/
