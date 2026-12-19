@@ -230,7 +230,8 @@ jobs:
           gh release view "$env:TAG" *> $null
           if ($LASTEXITCODE -ne 0) {
             # 另一个 job 可能正好也在建，失败就算了，它建出来也一样
-            gh release create "$env:TAG" --prerelease --title "$env:TAG" --generate-notes 2>&1 | Out-Null
+            # 正式发布：不加 --prerelease
+            gh release create "$env:TAG" --title "$env:TAG" --generate-notes 2>&1 | Out-Null
           }
           $files = @(
             'dist/InkDown-small-setup.exe',
@@ -442,7 +443,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release view "$TAG" > /dev/null 2>&1 \
-            || gh release create "$TAG" --prerelease --title "$TAG" --generate-notes \
+            || gh release create "$TAG" --title "$TAG" --generate-notes \
             || true
           files="dist/InkDown-small.apk dist/InkDown-full.apk"
           gh release upload "$TAG" $files --clobber
@@ -562,7 +563,7 @@ jobs:
           RESOURCES_TAG: ${{ env.RESOURCES_TAG }}
         run: |
           gh release view "$TAG" > /dev/null 2>&1 \
-            || gh release create "$TAG" --prerelease --title "$TAG" --generate-notes
+            || gh release create "$TAG" --title "$TAG" --generate-notes
           # 更新清单放在 resources-v1 上：那个地址是固定的，客户端按它查有没有新版
           NOTES=$(gh release view "$TAG" --json body --jq .body)
           python tools/write_update_manifest.py \
