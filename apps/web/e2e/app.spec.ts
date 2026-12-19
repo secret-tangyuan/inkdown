@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { useTool, withoutGuide, withoutVlm } from './support';
+import { useTool, waitFrame, withoutGuide, withoutVlm } from './support';
 
 /** 在画布上画一段折线，模拟手写输入。 */
 async function drawStroke(page: Page, points: [number, number][]): Promise<void> {
@@ -77,6 +77,8 @@ test('笔迹在书写过程中就出现，不必等抬笔', async ({ page }) => 
   await page.mouse.move(box.x + 100, box.y + 200);
   await page.mouse.down();
   await page.mouse.move(box.x + 160, box.y + 230, { steps: 8 });
+  // 笔还没抬：等它画出来再量，量的是"抬笔前就有墨迹"
+  await waitFrame(page);
   const painted = await inkPixels(page);
   await page.mouse.up();
   expect(painted).toBeGreaterThan(100);
@@ -139,18 +141,23 @@ test('识别（高级）里只给三个旋钮，改了会记住', async ({ page 
 
 test('粗细滑块改了立刻生效，不用关面板', async ({ page }) => {
   await page.goto('/');
+  // 这条只关心笔画的粗细：识别会把笔迹换成规整后的式子，量到的就不是笔画了
+  await withoutRecognition(page);
   await openToolSettings(page, 'pen');
   await page.locator('#tool-pop .slider').fill('0.11');
   await page.mouse.click(60, 300);
 
   await drawOne(page, 120, 220);
+  await waitFrame(page);
   const bold = await inkPixels(page);
   await page.click('#dock-pinned .tool[data-block="undo"]');
+  await waitFrame(page);
 
   await openToolSettings(page, 'pen');
   await page.locator('#tool-pop .slider').fill('0.02');
   await page.mouse.click(60, 300);
   await drawOne(page, 120, 220);
+  await waitFrame(page);
   const thin = await inkPixels(page);
 
   expect(bold).toBeGreaterThan(thin);

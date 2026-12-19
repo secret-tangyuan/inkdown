@@ -31,6 +31,18 @@ export async function withoutGuide(page: Page): Promise<void> {
 }
 
 /**
+ * 等应用把待画的那一帧画出来。
+ *
+ * 纸面是下一帧才更新的（改完东西立刻量墨迹，量到的是上一帧），
+ * 用例要量纸面就得先等它画完 —— 慢的机器上这一帧可能隔得很久。
+ */
+export async function waitFrame(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+}
+
+/**
  * 切到某个工具。
  *
  * dock 默认只留置顶的工具，没置顶的（点选、拖动、框选）不在上面：

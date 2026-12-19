@@ -487,34 +487,52 @@ export function mount(root: HTMLElement): void {
 
   function draw(): void {
     if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      const dpr = window.devicePixelRatio || 1;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-      // 纸面是无限画布：笔迹存的是世界坐标，画的时候整体平移
-      ctx.translate(view.x, view.y);
-      placements = [];
+    frame = requestAnimationFrame(paint);
+  }
 
-      const rows = computeRows();
-      const ref = referenceHeight(strokes);
-      if (settings.renderMode === 'replace') {
-        for (const row of rows) {
-          if (row.outcome) drawTypesetInPlace(row, row.outcome);
-          else renderStrokes(ctx, row.strokes, { color: settings.penColor, referenceHeight: ref });
-        }
-      } else {
-        renderStrokes(ctx, strokes, { color: settings.penColor, referenceHeight: ref });
-        for (const row of rows) {
-          if (row.outcome) drawTypesetBelow(row, row.outcome);
-        }
+  /**
+   * 立刻把待画的那一帧画出来。
+   *
+   * 落位（每个符号在纸面上的矩形）是画的时候才算出来的，
+   * 命中判定必须用最新的落位 —— 等下一帧就晚了：
+   * 用户刚改完一个符号就点下一个，命中的还是改之前的那个。
+   */
+  function flushDraw(): void {
+    if (!frame) return;
+    cancelAnimationFrame(frame);
+    paint();
+  }
+
+  function paint(): void {
+    frame = 0;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+    // 纸面是无限画布：笔迹存的是世界坐标，画的时候整体平移
+    ctx.translate(view.x, view.y);
+    placements = [];
+
+    const rows = computeRows();
+    const ref = referenceHeight(strokes);
+    // 正在画的这一笔：按它落下之后的字高算宽度，
+    // 不然抬笔前是一根细线、抬笔后才变粗，看着像粗细滑块没生效
+    const activeRef = active ? Math.max(ref, referenceHeight([active])) : ref;
+    if (settings.renderMode === 'replace') {
+      for (const row of rows) {
+        if (row.outcome) drawTypesetInPlace(row, row.outcome);
+        else renderStrokes(ctx, row.strokes, { color: settings.penColor, referenceHeight: ref });
       }
+    } else {
+      renderStrokes(ctx, strokes, { color: settings.penColor, referenceHeight: ref });
+      for (const row of rows) {
+        if (row.outcome) drawTypesetBelow(row, row.outcome);
+      }
+    }
 
-      drawRegions();
-      if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor });
-      if (mode === 'eraser') drawEraserCursor();
-      drawSelection();
-    });
+    drawRegions();
+    if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor, referenceHeight: activeRef });
+    if (mode === 'eraser') drawEraserCursor();
+    drawSelection();
   }
 
   /** 符号的展示写法：内部记号换成印刷体。 */
@@ -2543,6 +2561,9 @@ export function mount(root: HTMLElement): void {
 
   /** 点一下纸面：点中规整后的符号就打开修改浮层。 */
   function tapAt(point: { x: number; y: number }): void {
+    // 落位是画的时候才算的，先把待画的那一帧画出来：
+    // 刚插过一个符号就点下一个的话，落位还是插之前的，点到的符号会错
+    flushDraw();
     const hit = hitTest(point.x, point.y);
     if (hit) openEditor(hit);
     else closeEditor();
