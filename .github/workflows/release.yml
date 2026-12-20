@@ -93,10 +93,12 @@ jobs:
           if (-not $exe) {
             choco install nsis --no-progress -y
           }
-          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)
-          if (-not $makensis) {
-            $p = "${env:ProgramFiles(x86)}\NSIS"
-            if (Test-Path $p) { echo $p | Out-File -FilePath $env:GITHUB_PATH -Append }
+          # GITHUB_PATH 只在下一个步骤生效，这一步自己要用 makensis，
+          # 所以当前 shell 的 PATH 也要改。
+          $p = "${env:ProgramFiles(x86)}\NSIS"
+          if (Test-Path $p) {
+            $env:PATH = "$p;$env:PATH"
+            echo $p | Out-File -FilePath $env:GITHUB_PATH -Append
           }
           makensis /VERSION
 
