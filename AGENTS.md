@@ -1218,18 +1218,23 @@ git push origin master --tags
 
 **产物不走 Actions 的产物存储**：两个构建 job 直接把安装包挂到 Release 上，
 哈希另算一份小 JSON 传下去，发布完再删掉。
-一次发布六个包合计 2.4 GB，Actions 的存储配额扛不住 ——
+一次发布六个包合计两 GB 上下，Actions 的存储配额扛不住 ——
 上传阶段会报 "Artifact storage quota has been hit"，
-连五兆的小包都传不上去，构建看着是好的，日志里却像失败。
+连最小的那个包都传不上去，构建看着是好的，日志里却像失败。
 
-| 产物 | 命令 | 体积 | 模型从哪来 |
+| 产物 | 命令 | 量级 | 模型从哪来 |
 | --- | --- | --- | --- |
-| 桌面小包（自研安装器） | `npm run build:small --workspace @inkdown/desktop` | 约 8 MB | 第一次使用时下载 |
-| 桌面小包（MSI） | `npm run build:msi:small --workspace @inkdown/desktop` | 约 12 MB | 第一次使用时下载 |
-| 桌面完整包（自研安装器） | `npm run build --workspace @inkdown/desktop` | 约 620 MB | 随包安装 |
-| 桌面完整包（MSI） | `npm run build:msi --workspace @inkdown/desktop` | 约 620 MB | 随包安装 |
-| 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleDebug` | 约 62 MB | 第一次使用时下载 |
-| 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleDebug` | 约 626 MB | 随包安装 |
+| 桌面小包（自研安装器） | `npm run build:small --workspace @inkdown/desktop` | 十几 MB | 第一次使用时下载 |
+| 桌面小包（MSI） | `npm run build:msi:small --workspace @inkdown/desktop` | 十几 MB 以内 | 第一次使用时下载 |
+| 桌面完整包（自研安装器） | `npm run build --workspace @inkdown/desktop` | 六百多 MB | 随包安装 |
+| 桌面完整包（MSI） | `npm run build:msi --workspace @inkdown/desktop` | 六百多 MB | 随包安装 |
+| 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleRelease` | 二十几 MB | 第一次使用时下载 |
+| 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleRelease` | 六百多 MB | 随包安装 |
+
+体积会变（模型换量化版本、运行库换构建），别在这儿写死具体数字 ——
+要看准确值就量一次发布出来的产物。
+**桌面上限是 80 MB**（`SMALL_PACKAGE_MAX_MB`）：超了说明有东西不该进包，
+比如模型权重被误打进小包。
 
 自研的安装器（Windows）与 MSI 都是正式支持的安装器。两者都按文件逐个比：
 没变的文件不动（自研安装器靠逐文件哈希清单，MSI 靠 MsiFileHash 表），
@@ -1284,9 +1289,9 @@ gh release upload models-v1 models/out/vlm-v2-q4.gguf models/out/symbols.onnx mo
 
 CI 上的坑：
 
-- **Actions 的产物存储配额扛不住这次发布**：发布一次要传六个包（合计 2.4 GB），
+- **Actions 的产物存储配额扛不住这次发布**：发布一次要传六个包（合计两 GB 上下），
   走 Actions 的产物存储到上传阶段就报 "Artifact storage quota has been hit" ——
-  连五兆的小包都传不上去（配额是账号级的，删掉仓库里的旧产物也救不了）。
+  连最小的那个包都传不上去（配额是账号级的，删掉仓库里的旧产物也救不了）。
   构建本身是好的，日志里却像失败。
   **产物改成直接挂到 Release**：两个构建 job 各自 `gh release upload`，
   哈希另算一份小 JSON 挂在 Release 上传给收尾那一步，发布完删掉。
