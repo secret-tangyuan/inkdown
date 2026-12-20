@@ -40,6 +40,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
+# Windows 的默认输出编码是 cp1252，打印中文会抛 UnicodeEncodeError。
+# 这两个脚本要输出中文，编码得自己定下来。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
 # 本项目自己的包（workspace 成员，锁文件里没有 source）
 OWN_PACKAGES = {"inkdown-desktop", "inkdown-installer"}
 
@@ -258,10 +267,15 @@ def collect(
             wanted.add((name, version))
 
     index = crate_index()
+    if not index and fetch:
+        # 缓存整个是空的（干净的 CI 环境）：先让 cargo 把锁文件里的依赖拉下来，
+        # 再看还缺哪些。以前这里直接退出，CI 上第一次跑就撞上了。
+        if cargo_fetch(locks):
+            index = crate_index()
     if not index:
         raise SystemExit(
-            "本机 cargo 缓存里没有 crate（~/.cargo/registry/cache 是空的）。"
-            "先跑一次 cargo fetch 或 cargo build。"
+            "本机 cargo 缓存里没有 crate（~/.cargo/registry/cache 是空的），"
+            "cargo fetch 也没能拉下来。先跑一次 cargo fetch 或 cargo build。"
         )
 
     missing = [f"{n}-{v}" for (n, v) in sorted(wanted) if f"{n}-{v}" not in index]

@@ -32,6 +32,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
+# Windows 的默认输出编码是 cp1252，打印中文会抛 UnicodeEncodeError。
+# 这两个脚本要输出中文，编码得自己定下来。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
+
 # 许可文本的文件名：大小写不敏感
 LICENSE_FILE_RE = re.compile(r"^(license|licence|copying|notice)", re.IGNORECASE)
 
