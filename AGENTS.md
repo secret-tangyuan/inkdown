@@ -773,6 +773,18 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
 - **窄屏上宁可统一缩小，不要压扁**：七个 44px 的按钮在 390px 宽的屏上刚好放下；
   320px 上放不下就让它们统一退到 38px，别让 flex 把其中一个压成 33px ——
   一大一小参差不齐，比统一的小更难看。
+- **Windows 上打印中文会炸构建**：Python 的标准输出默认是 cp1252，
+  `print` 一个中文就抛 `UnicodeEncodeError`。中文 Windows 的默认编码是 UTF-8，
+  所以本机怎么跑都没事，CI（英文 Windows）上才炸 ——
+  2026-12-20 连续三次发布都栽在这类地方。
+  脚本里用 `tools/console.py` 的 `use_utf8()`（或工作流里设 `PYTHONIOENCODING=utf-8`），
+  新增会打印中文的脚本要一并处理。
+- **cargo 缓存空的时候要自己去 fetch**：许可文本收集脚本从本机 cargo 缓存里找 crate，
+  干净环境（CI）里缓存是空的 —— 以前直接报错退出，CI 上第一次跑就撞上。
+  现在空缓存会先 `cargo fetch` 再收（`collect_rust_licenses.py`）。
+- **`GITHUB_PATH` 只在下一个步骤生效**：CI 里装完工具（NSIS 那种），
+  把路径写进 `GITHUB_PATH` 只对后面的步骤有效；当前步骤自己要用它，
+  得同时改 `$env:PATH`。
 - **Gradle 会把输出目录里的陈旧产物清掉**：一个 job 里先编小包、再编完整包，
   第二次 `assembleDebug` 会把上一次留下的 `InkDown-small.apk` 当成陈旧文件删掉 ——
   上传那一步就报 "no matches found for InkDown-small.apk"，看着像路径写错了。
