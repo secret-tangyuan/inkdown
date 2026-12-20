@@ -1218,21 +1218,19 @@ git push origin master --tags
 
 **产物不走 Actions 的产物存储**：两个构建 job 直接把安装包挂到 Release 上，
 哈希另算一份小 JSON 传下去，发布完再删掉。
-一次发布六个包合计两 GB 上下，Actions 的存储配额扛不住 ——
+Actions 的存储配额扛不住这次发布 ——
 上传阶段会报 "Artifact storage quota has been hit"，
-连最小的那个包都传不上去，构建看着是好的，日志里却像失败。
+最小的那个包都传不上去，构建看着是好的，日志里却像失败。
 
-| 产物 | 命令 | 量级 | 模型从哪来 |
-| --- | --- | --- | --- |
-| 桌面小包（自研安装器） | `npm run build:small --workspace @inkdown/desktop` | 十几 MB | 第一次使用时下载 |
-| 桌面小包（MSI） | `npm run build:msi:small --workspace @inkdown/desktop` | 十几 MB 以内 | 第一次使用时下载 |
-| 桌面完整包（自研安装器） | `npm run build --workspace @inkdown/desktop` | 六百多 MB | 随包安装 |
-| 桌面完整包（MSI） | `npm run build:msi --workspace @inkdown/desktop` | 六百多 MB | 随包安装 |
-| 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleRelease` | 二十几 MB | 第一次使用时下载 |
-| 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleRelease` | 六百多 MB | 随包安装 |
+| 产物 | 命令 | 模型从哪来 |
+| --- | --- | --- |
+| 桌面小包（自研安装器） | `npm run build:small --workspace @inkdown/desktop` | 第一次使用时下载 |
+| 桌面小包（MSI） | `npm run build:msi:small --workspace @inkdown/desktop` | 第一次使用时下载 |
+| 桌面完整包（自研安装器） | `npm run build --workspace @inkdown/desktop` | 随包安装 |
+| 桌面完整包（MSI） | `npm run build:msi --workspace @inkdown/desktop` | 随包安装 |
+| 安卓小包 | `tools/prepare-mobile-inference.ps1 -SkipWeights` + `assembleRelease` | 第一次使用时下载 |
+| 安卓完整包 | `tools/prepare-mobile-inference.ps1` + `assembleRelease` | 随包安装 |
 
-体积会变（模型换量化版本、运行库换构建），别在这儿写死具体数字 ——
-要看准确值就量一次发布出来的产物。
 **桌面上限是 80 MB**（`SMALL_PACKAGE_MAX_MB`）：超了说明有东西不该进包，
 比如模型权重被误打进小包。
 
@@ -1247,7 +1245,7 @@ git push origin master --tags
   资源哈希清单按 `--full` 算：按小包算会得到空清单，安装时资源每次都重解压。
 - 安卓靠 `tools/prepare-mobile-inference.ps1 -SkipWeights`：只摆运行库，不摆权重。
   运行库必须内置（见「本地推理服务」里 Android 的 W^X 限制），
-  权重改成下载 —— 这就是安卓小包只有 62 MB 的原因。
+  权重改成下载 —— 这就是安卓小包不带权重的原因。
 - CI 里有一道体积断言：小包超过 80 MB 就构建失败（有东西不该进包）。
 
 **小包要下的东西**发布在 `resources-v1` 这个 release 上：`resources.json`（清单）
@@ -1289,9 +1287,9 @@ gh release upload models-v1 models/out/vlm-v2-q4.gguf models/out/symbols.onnx mo
 
 CI 上的坑：
 
-- **Actions 的产物存储配额扛不住这次发布**：发布一次要传六个包（合计两 GB 上下），
+- **Actions 的产物存储配额扛不住这次发布**：发布一次要传六个包，
   走 Actions 的产物存储到上传阶段就报 "Artifact storage quota has been hit" ——
-  连最小的那个包都传不上去（配额是账号级的，删掉仓库里的旧产物也救不了）。
+  最小的那个包都传不上去（配额是账号级的，删掉仓库里的旧产物也救不了）。
   构建本身是好的，日志里却像失败。
   **产物改成直接挂到 Release**：两个构建 job 各自 `gh release upload`，
   哈希另算一份小 JSON 挂在 Release 上传给收尾那一步，发布完删掉。
