@@ -40,14 +40,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
-# Windows 的默认输出编码是 cp1252，打印中文会抛 UnicodeEncodeError。
-# 这两个脚本要输出中文，编码得自己定下来。
-for _stream in (sys.stdout, sys.stderr):
-    if hasattr(_stream, "reconfigure"):
-        try:
-            _stream.reconfigure(encoding="utf-8", errors="replace")
-        except (OSError, ValueError):
-            pass
+# 输出编码：Windows 的默认编码是 cp1252，打印中文会抛 UnicodeEncodeError。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from console import use_utf8  # noqa: E402
+
+use_utf8()
+
 
 # 本项目自己的包（workspace 成员，锁文件里没有 source）
 OWN_PACKAGES = {"inkdown-desktop", "inkdown-installer"}

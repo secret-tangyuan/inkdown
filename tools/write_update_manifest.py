@@ -34,10 +34,17 @@ CI 里产物直接挂在 Release 上（不走 Actions 的产物存储，那个�
 """
 
 import argparse
+import sys
 import datetime
 import hashlib
 import json
 from pathlib import Path
+
+# 输出编码：Windows 的默认编码是 cp1252，打印中文会抛 UnicodeEncodeError。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from console import use_utf8  # noqa: E402
+
+use_utf8()
 
 # 产物名与给人看的名字。文件在 --dist 底下；CI 里会把产物改成这些名字。
 ARTIFACTS = [

@@ -22,6 +22,13 @@ import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
+
+# 输出编码：Windows 的默认编码是 cp1252，打印中文会抛 UnicodeEncodeError。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from console import use_utf8  # noqa: E402
+
+use_utf8()
 
 # （正则, 说明）。按这一行的说明报告给人看。
 PATTERNS = [

@@ -32,6 +32,12 @@ import sys
 import zipfile
 from pathlib import Path
 
+# 输出编码：Windows 的默认编码是 cp1252，打印中文会抛 UnicodeEncodeError。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from console import use_utf8  # noqa: E402
+
+use_utf8()
+
 # llama-server 在 Windows 上真正要的文件。
 # 发布包里还有一堆别的工具（bench、cli、rpc 之类），用不上就别带。
 RUNTIME_FILES = [

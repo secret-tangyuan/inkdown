@@ -43,6 +43,10 @@ env:
   RESOURCES_TAG: resources-v1
   # 小包的体积上限（MB）。超了说明有东西不该进包。
   SMALL_PACKAGE_MAX_MB: 80
+  # Windows 的默认输出编码是 cp1252，Python 脚本打印中文会抛
+  # UnicodeEncodeError，构建因此中断。统一在这里定成 UTF-8。
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: '1'
 
 jobs:
   desktop:

@@ -27,6 +27,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
+# 输出编码：Windows 的默认编码是 cp1252，打印中文会抛 UnicodeEncodeError。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from console import use_utf8  # noqa: E402
+
+use_utf8()
+
+
 
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
