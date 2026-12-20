@@ -133,3 +133,17 @@ test('设置里能列出识别模型', async ({ page }) => {
   await expect(page.locator('#settings-panel .option-item').first()).toBeVisible();
   await expect(page.locator('#settings-panel .segmented button').first()).toBeVisible();
 });
+
+test('某个符号认不准时，整行的答案照样给', async ({ page }) => {
+  // 端侧模型对手画的加号常常不自信（置信度很低）——
+  // 但那是"这一笔可能认错"，不是"整行算不出来"。
+  // 以前这里会用整行最低的置信度判成未知，答案变成「= ?」。
+  await page.goto('/');
+  await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
+  await waitRecognized(page);
+
+  await page.click('#btn-settings');
+  const detail = page.locator('#settings-panel .detail-body');
+  await expect(detail).toContainText('2');
+  await expect(detail).not.toContainText('= ?');
+});

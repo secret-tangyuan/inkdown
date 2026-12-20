@@ -66,10 +66,14 @@ export interface Interpretation {
   /** 这一行定义的变量值（给别的式子用） */
   defines: Record<string, number[]>;
   /**
-   * 这个结果要不要看识别的把握。
+   * 这个结果是不是「不唯一」的。
    *
-   * 解出来的答案可能不准（符号认错了），要提示用户核对；
-   * 而"两边相等"这种结论不依赖精度，不用提示。
+   * 方程的解可能不止一个、不等式给的是一个范围、多值变量有多个答案 ——
+   * 这些时候值得提醒用户注意。
+   * 普通的算式算出来就是一个数，没有这回事。
+   *
+   * 注意：这不是「符号认错了」的意思 ——
+   * 识别得准不准是识别层的事，由界面拿着置信度自己判断。
    */
   unsure?: boolean;
   /** 出了错：为什么算不出来 */
@@ -204,7 +208,13 @@ const equation: Interpreter = {
     return ok({
       id: 'equation',
       key,
-      result: solved.value.map((s, i) => `${s.variable}${i + 1}=${formatNumber(s.value)}`).join(','),
+      // 只有一个解时不编号：a+1=4 的答案是 a=3，不是 a1=3 ——
+      // 编号是给多解区分用的（x²=4 解成 x1=2,x2=-2）。
+      result: solved.value
+        .map((s, i) =>
+          solved.value.length > 1 ? `${s.variable}${i + 1}=${formatNumber(s.value)}` : `${s.variable}=${formatNumber(s.value)}`,
+        )
+        .join(','),
       answer: true,
       uses: {},
       defines: Object.fromEntries(solved.value.map((s) => [s.variable, [s.value]])),
@@ -308,7 +318,6 @@ const evaluateExpr: Interpreter = {
       answer: true,
       uses: bindings,
       defines: {},
-      unsure: true,
     });
   },
 };

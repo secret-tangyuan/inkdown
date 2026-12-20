@@ -179,6 +179,13 @@ interface LineOutcome {
   source: RecognizedLine;
   expression: string;
   result: string;
+  /**
+   * 真的算不出结果 —— 显示「= ?」。
+   *
+   * 与「识别得不够自信」是两回事：后者照样给结果，
+   * 只是提醒一句可能不准（见 lowConfidence）。
+   * 一个符号认错不该把整行的答案吞掉。
+   */
   unknown: boolean;
   error?: string;
   /**
@@ -190,6 +197,13 @@ interface LineOutcome {
   errorAt?: number;
   /** 拿不到置信度时是空的 */
   minConfidence?: number;
+  /**
+   * 识别得不够自信：结果照常给，但提示核对一下。
+   *
+   * 判据是整行最低的那个符号的置信度 —— 但那只是提示，
+   * 不是把结果换成「?」的理由。
+   */
+  lowConfidence?: boolean;
   /** 用户手动改过这一行 */
   edited: boolean;
   /** 结果接在式子右边放不下，落到下一行 */
@@ -1339,8 +1353,9 @@ export function mount(root: HTMLElement): void {
     // 分子分母上下叠着，扁平的那串记号拼不出原意
     const structured = line.layout && hasStructure(line.layout);
     const expression = structured ? formatLayout(line.layout!) : formatLexemes(line.tokens);
-    const base = { line, source, edited, expression, minConfidence, resultBelow: false, keepSize: 0, bindings: {} as Record<string, number[]> };
+    // 识别得不够自信：结果照常给，只是提醒一句可能不准
     const unsure = minConfidence !== undefined && minConfidence < UNKNOWN_CONFIDENCE;
+    const base = { line, source, edited, expression, minConfidence, lowConfidence: unsure, resultBelow: false, keepSize: 0, bindings: {} as Record<string, number[]> };
 
     // 竖式：几行是一道题，答案只出在最后一行
     if (line.column) {
@@ -1384,7 +1399,10 @@ export function mount(root: HTMLElement): void {
       ...base,
       expression: out.expression ?? expression,
       result: out.result,
-      unknown: out.unsure ? unsure : false,
+      // 置信度低只提示，不换掉结果：
+      // 解析成功就有一个确定的结果，把它换成「?」是倒退 ——
+      // 「1+1=2」里的加号认不准，不该让整行的答案消失。
+      unknown: false,
       ...(out.error ? { error: out.error } : {}),
       // 这一行是题的一部分（框里但不是最后一行），不单独出答案
       ...(out.answer && showAnswer ? {} : { noAnswer: true }),
@@ -1451,7 +1469,8 @@ export function mount(root: HTMLElement): void {
       }
       for (const step of explainSteps(parsed.value, { vars, fns: {} })) notes.push(step);
     }
-    if (o.unknown) notes.push('把握不大，建议核对一下写的内容');
+    if (o.unknown) notes.push('这个式子算不出结果');
+    else if (o.lowConfidence) notes.push('识别得不够自信，建议核对一下写的内容');
     notes.push(`由${detailNote.textContent || '识别引擎'}读出`);
     return notes;
   }

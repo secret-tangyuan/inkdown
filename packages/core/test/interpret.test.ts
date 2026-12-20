@@ -57,14 +57,21 @@ describe('解释器：同一串符号该怎么读', () => {
   it('两边算不出数时是方程，解出来', () => {
     const out = read('2 x = 6');
     expect(out.id).toBe('equation');
-    expect(out.result).toBe('x1=3');
+    // 只有一个解时不编号：编号是给多解区分用的
+    expect(out.result).toBe('x=3');
   });
 
   it('1+1=a 解出 a=2', () => {
     // 用户实际写的一行：左边是算式，右边是未知量
     const out = read('1 + 1 = a');
     expect(out.id).toBe('equation');
-    expect(out.result).toBe('a1=2');
+    expect(out.result).toBe('a=2');
+  });
+
+  it('多个解时才编号', () => {
+    const out = read('x ^ 2 = 4');
+    expect(out.id).toBe('equation');
+    expect(out.result).toBe('x1=2,x2=-2');
   });
 
   it('x = 2, 3 是解集：候选值', () => {
