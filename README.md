@@ -1,7 +1,7 @@
 <div align="center">
   <img src="apps/desktop/src-tauri/icons/128x128.png" alt="墨落笔" width="96" />
   <h1>墨落笔 InkDown</h1>
-  <p>手写算式识别计算器。落笔记式，下笔就行。</p>
+  <p>手写算式识别计算器。让思考，自由落笔。</p>
 </div>
 
 <div align="center">
@@ -24,8 +24,8 @@
 
 ## 这是什么
 
-在纸上写算式，停笔一秒，结果就落在**原来那个位置** —— 蓝色的式子是机器读到的，
-黑色的答案是算出来的。识别与求值全在本机完成：不上云、不上传。
+一张可以不断延展的数字草稿纸 —— 在纸上写算式，停笔一秒，结果就落在**原来那个位置** ——
+蓝色的式子是机器读到的，黑色的答案是算出来的。识别与求值本地优先。
 
 <div align="center">
   <img src="docs/screenshot-phone.png" alt="手机上的墨落笔" width="240" />
@@ -36,7 +36,7 @@
 - **模型在你机器上** —— 端侧符号模型 1.2 MB 随包带着，多模态模型 510 MB 第一次使用时取一次。
 - **纸面是无限画布** —— 写满了拖走接着写，已有笔迹跟着走。
 - **认错了能改** —— 点一下式子里的符号，换成别的、加一个、或者删掉。
-- **没有账号、没有云端接口** —— 笔迹不出本机。
+- **本地优先** —— 识别与求值优先在你的设备上完成。
 
 这一版把"写算式"扩到了"写题目"：
 
@@ -56,7 +56,7 @@
 | --- | --- | --- |
 | Windows x64 | `InkDown-small-setup.exe` | 只有应用本体；模型第一次使用时下载 |
 | Windows x64 | `InkDown-small.msi` | 同上，MSI 版 |
-| Windows x64 | `InkDown-full-setup.exe` | 内置推理服务与权重，装完即离线 |
+| Windows x64 | `InkDown-full-setup.exe` | 内置推理服务与权重 |
 | Windows x64 | `InkDown-full.msi` | 同上，MSI 版 |
 | Android arm64 | `InkDown-small.apk` | 同上，权重靠下载 |
 | Android arm64 | `InkDown-full.apk` | 同上，权重内置 |

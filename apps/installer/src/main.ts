@@ -186,7 +186,7 @@ async function setupInstall(): Promise<void> {
   if (!info.payloadFound) {
     addFact('没找到安装包内容（payload.zip）—— 这个安装器得跟安装包放在一起。');
   } else if (info.hasModels) {
-    addFact(`模型权重随安装包一起装，约 ${formatMb(info.payloadBytes)}，装完离线可用。`);
+    addFact(`模型权重随安装包一起装，约 ${formatMb(info.payloadBytes)}，装完即可使用。`);
   } else {
     addFact(`应用本体约 ${formatMb(info.payloadBytes)}；模型可以装完再补齐。`);
   }

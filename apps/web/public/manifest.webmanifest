@@ -1,7 +1,7 @@
 {
   "name": "墨落笔 · 手写计算器",
   "short_name": "墨落笔",
-  "description": "在纸上写算式，抬手就出结果。识别与求值在本机完成；模型权重首次使用时下载一次。",
+  "description": "在纸上写算式，抬手就出结果。识别与求值本地优先；模型权重首次使用时下载一次。",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

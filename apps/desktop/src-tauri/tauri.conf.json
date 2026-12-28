@@ -42,7 +42,7 @@
     "publisher": "inkdown",
     "homepage": "https://github.com/secret-tangyuan/inkdown",
     "shortDescription": "手写算式识别计算器",
-    "longDescription": "在纸上写算式，抬手就出结果。识别与求值在本机完成；模型权重首次使用时下载一次。",
+    "longDescription": "在纸上写算式，抬手就出结果。识别与求值本地优先；模型权重首次使用时下载一次。",
     "windows": {
       "webviewInstallMode": {
         "type": "skip"

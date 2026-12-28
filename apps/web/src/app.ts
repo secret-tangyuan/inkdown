@@ -2548,7 +2548,7 @@ export function mount(root: HTMLElement): void {
     aboutBody.className = 'block-body';
     const aboutText = document.createElement('p');
     aboutText.className = 'field-note';
-    aboutText.textContent = '墨落笔 0.1.0 · 笔迹识别与求值都在本机完成，不上传、不调云端接口。';
+    aboutText.textContent = '墨落笔 0.1.0 · 识别与求值本地优先，优先在你的设备上完成。';
     aboutBody.appendChild(aboutText);
     about.append(aboutHead, aboutBody);
     settingsBody.appendChild(about);
@@ -2973,7 +2973,7 @@ export function mount(root: HTMLElement): void {
 
     const note = document.createElement('p');
     note.className = 'field-note';
-    note.textContent = '识别与计算全在本机；模型只在下完之后才需要联网。下载完可以删掉腾地方。';
+    note.textContent = '识别与计算本地优先；模型只在下完之后才需要联网。下载完可以删掉腾地方。';
     body.appendChild(note);
 
     block.append(head, body);
