@@ -26,8 +26,8 @@ import {
   readBinding,
   type LayoutNode,
 } from '@inkdown/core';
-import { analyzePage, applyEdits, createRegistry, insertAt, removeAt, replaceAt, setTuning, slotsOf, textsOf } from '@inkdown/recognizer';
-import type { RecognizedLine, Recognizer, TokenEdits } from '@inkdown/recognizer';
+import { analyzePage, applyEdits, createRegistry, insertAt, pruneRowEdits, removeAt, replaceAt, setTuning, slotsOf, textsOf } from '@inkdown/recognizer';
+import type { RecognizedLine, Recognizer, RowEdit, TokenEdits } from '@inkdown/recognizer';
 import {
   BLOCKS,
   BLOCK_LABELS,
@@ -55,6 +55,7 @@ import { buildRecognizer, setScoreFloor } from './accept';
 import { createGuide, guideSeen } from './guide';
 import { onSplashDone } from './splash';
 import {
+  area as boxArea,
   computeProblems as computeProblemsIn,
   contextVars as contextVarsOf,
   firstValues,
@@ -345,11 +346,30 @@ export function mount(root: HTMLElement): void {
    *
    * 框里的行是一道题，框外同一竖带里的行是上下文 ——
    * 上下文里的等式（比如 x = 3）给题里的式子提供变量的值。
-   * 框选不进撤销栈：采集层的撤销栈只管笔画。
+   * 框、改分行的操作与笔画共用一条撤销路径（见 `opHistory` 与 `undoLast`）。
    */
   const regions: Box[] = [];
-  /** 正在拖的框 */
+  /** 正在拖的框（也可能是并/拆行的拖线手势） */
   let regionDrag: { id: number; x0: number; y0: number; x1: number; y1: number } | null = null;
+  /**
+   * 手动改分行的操作（并/拆）。
+   *
+   * 自动分行把两个式子并成一行、或把一个式子切成了两行时，用户在框选模式下拖一条线纠正。
+   * 操作本身交给 `analyzePage` 套到自动分行的结果上（分行只有那一处实现）。
+   */
+  let rowEdits: RowEdit[] = [];
+  /**
+   * 界面层的操作记录，与采集层的笔画撤销栈合成一条路径。
+   *
+   * `strokesAt` 记下操作那一刻采集层撤销栈的长度：
+   * 撤销时采集层的栈比它长，说明最后一步是笔画，否则就是这个界面操作。
+   */
+  const opHistory: (
+    | { kind: 'region-add'; box: Box; strokesAt: number }
+    | { kind: 'region-remove'; box: Box; strokesAt: number }
+    | { kind: 'regions-clear'; boxes: Box[]; strokesAt: number }
+    | { kind: 'row-edit'; edit: RowEdit; strokesAt: number }
+  )[] = [];
   let strokes: Stroke[] = [];
   let active: Stroke | null = null;
   let frame = 0;
@@ -402,6 +422,8 @@ export function mount(root: HTMLElement): void {
       strokes = next;
       active = null;
       hint.hidden = next.length > 0;
+      // 笔迹变了，引用的行可能没了：改分行的操作跟着作废
+      rowEdits = pruneRowEdits(analyzePage(strokes), rowEdits);
       // 笔迹变了，之前的结果就过期了：E2E 靠这两个数判断"结果是不是当前的"
       root.dataset.strokes = String(next.length);
       updateButtons();
@@ -417,16 +439,49 @@ export function mount(root: HTMLElement): void {
 
   function updateButtons(): void {
     const undo = toolbar.querySelector<HTMLButtonElement>('[data-block="undo"]');
-    if (undo) undo.disabled = !capture.canUndo;
+    if (undo) undo.disabled = !(capture.canUndo || opHistory.length > 0);
   }
   updateButtons();
+
+  /**
+   * 撤销上一步：笔画（采集层的栈）与界面操作（框、改分行）合成一条路径。
+   *
+   * 采集层的栈比上一条界面操作记录的 `strokesAt` 长，说明最后一步是笔画；
+   * 否则弹掉最后一条界面操作并回放它的反面。
+   */
+  function undoLast(): void {
+    const top = opHistory[opHistory.length - 1];
+    if (capture.canUndo && (!top || capture.historySize > top.strokesAt)) {
+      capture.undo();
+      updateButtons();
+      return;
+    }
+    if (!top) return;
+    opHistory.pop();
+    if (top.kind === 'region-add') {
+      const at = regions.indexOf(top.box);
+      if (at >= 0) regions.splice(at, 1);
+    } else if (top.kind === 'region-remove') {
+      regions.push(top.box);
+    } else if (top.kind === 'regions-clear') {
+      regions.push(...top.boxes);
+    } else {
+      const at = rowEdits.indexOf(top.edit);
+      if (at >= 0) rowEdits.splice(at, 1);
+    }
+    rebuildOutcomes();
+    draw();
+    renderDetails(computeRows());
+    updateButtons();
+  }
 
   // ---------- 行划分 ----------
 
   function computeRows(): RowView[] {
     // 分行用识别层那一份（`analyzePage`）：界面与后端看到的是同一批行，
     // 结果按行签名对回纸面，不再靠包围盒重叠去猜是哪一行。
-    const rows = analyzePage(strokes);
+    // 用户手动并/拆行的操作也交给它套上。
+    const rows = analyzePage(strokes, rowEdits);
     if (rows.length === 0) {
       return [{ bbox: strokesBox(), strokes: strokes.slice(), signature: signatureOf(strokes), outcome: outcomeCache.get(signatureOf(strokes)) }];
     }
@@ -1029,25 +1084,101 @@ export function mount(root: HTMLElement): void {
     draw();
   });
 
+  /** 点落在哪个框里（最里面的那个：面积最小的）；不在任何框里返回 undefined。 */
+  function innermostRegionAt(point: { x: number; y: number }): Box | undefined {
+    let best: Box | undefined;
+    for (const box of regions) {
+      if (point.x < box.x || point.x > box.x + box.w) continue;
+      if (point.y < box.y || point.y > box.y + box.h) continue;
+      if (!best || boxArea(box) < boxArea(best)) best = box;
+    }
+    return best;
+  }
+
+  /** 记一条改分行的操作并马上按新行重读。 */
+  function addRowEdit(edit: RowEdit): void {
+    rowEdits.push(edit);
+    opHistory.push({ kind: 'row-edit', edit, strokesAt: capture.historySize });
+    updateButtons();
+    void recognize();
+  }
+
   /**
-   * 落下一个题区。
+   * 框选模式下抬手：看拖出来的是什么。
    *
-   * 框里的行是一道题，框外同一竖带里的行是上下文。
-   * 框是世界坐标的，笔迹变了不消失 —— 重新与当前的行求交就行。
+   * - 点一下框里：删掉这个框（最里面的那个）；
+   * - 横着拖一条细长的线（在上下两行之间）：把这两行并成一行 ——
+   *   自动分行把一个式子切成两半时用它；
+   * - 竖着拖一条细长的线（穿过一行）：把这一行从那条线处拆成两行 ——
+   *   自动分行把两个式子并成一行时用它；
+   * - 其余的是一个框：框里的行是一道题，框外同一竖带里的行是上下文。
    */
   function commitRegion(drag: { x0: number; y0: number; x1: number; y1: number }): void {
-    const box: Box = {
-      x: Math.min(drag.x0, drag.x1),
-      y: Math.min(drag.y0, drag.y1),
-      w: Math.abs(drag.x1 - drag.x0),
-      h: Math.abs(drag.y1 - drag.y0),
-    };
-    // 误触：太小不算框
+    const x = Math.min(drag.x0, drag.x1);
+    const y = Math.min(drag.y0, drag.y1);
+    const w = Math.abs(drag.x1 - drag.x0);
+    const h = Math.abs(drag.y1 - drag.y0);
+    const box: Box = { x, y, w, h };
+
+    // 点一下：删掉点中的框
+    if (w < 10 && h < 10) {
+      const hit = innermostRegionAt({ x: drag.x1, y: drag.y1 });
+      if (!hit) {
+        draw();
+        return;
+      }
+      const at = regions.indexOf(hit);
+      if (at >= 0) regions.splice(at, 1);
+      opHistory.push({ kind: 'region-remove', box: hit, strokesAt: capture.historySize });
+      updateButtons();
+      rebuildOutcomes();
+      draw();
+      renderDetails(computeRows());
+      setStatus('已删除这个框', 'done');
+      return;
+    }
+    // 误触：太小不算
     if (box.w < 10 || box.h < 10) {
       draw();
       return;
     }
+
+    const rows = computeRows();
+    // 横着拖一条细长的线：并掉相邻的两行
+    if (w >= 3 * h) {
+      const rowH = Math.max(24, ...rows.map((r) => r.bbox.h));
+      const slack = Math.max(rowH * 1.2, 40);
+      const near = rows
+        .filter((r) => r.bbox.x < x + w && r.bbox.x + r.bbox.w > x)
+        .map((r) => ({
+          row: r,
+          dy: Math.max(0, Math.max(y - (r.bbox.y + r.bbox.h), r.bbox.y - (y + h))),
+        }))
+        .filter((r) => r.dy <= slack)
+        .sort((a, b) => a.dy - b.dy);
+      if (near.length >= 2) {
+        const ids = near.slice(0, 2).map((r) => r.row.signature);
+        addRowEdit({ kind: 'merge', ids });
+        setStatus('两行并成一行', 'done');
+        return;
+      }
+    }
+    // 竖着拖一条细长的线：把穿过的那一行拆开
+    if (h >= 3 * w) {
+      const lineX = x + w / 2;
+      const crossed = rows.filter(
+        (r) => r.bbox.y < y + h && r.bbox.y + r.bbox.h > y && r.bbox.x < lineX && r.bbox.x + r.bbox.w > lineX,
+      );
+      if (crossed.length === 1) {
+        addRowEdit({ kind: 'split', id: crossed[0]!.signature, x: lineX });
+        setStatus('这一行从线处拆成两行', 'done');
+        return;
+      }
+    }
+
     regions.push(box);
+    opHistory.push({ kind: 'region-add', box, strokesAt: capture.historySize });
+    updateButtons();
     rebuildOutcomes();
     draw();
     renderDetails(computeRows());
@@ -1220,7 +1351,7 @@ export function mount(root: HTMLElement): void {
     setStatus('识别中');
     try {
       if (!recognizer) recognizer = await createRecognizer();
-      const result = await recognizer.recognize(strokes);
+      const result = await recognizer.recognize(strokes, { rowEdits });
 
       lastResult = result;
       rebuildOutcomes();
@@ -1629,7 +1760,7 @@ export function mount(root: HTMLElement): void {
         host.appendChild(clearRegionsButton());
         const note = document.createElement('p');
         note.className = 'field-note';
-        note.textContent = '拖一个框：框里的式子是要算的题，框外的等式给它提供变量的值';
+        note.textContent = '拖一个框：框里的式子是要算的题，框外的等式给它提供变量的值。点框里一下删除它；横着拖一条线把上下两行并成一行，竖着拖一条线把一行拆成两行';
         host.appendChild(note);
       },
     },
@@ -1813,17 +1944,21 @@ export function mount(root: HTMLElement): void {
     refreshBlockBodies('region');
     if (next === 'select') setStatus('点一下规整后的符号就能改', 'done');
     if (next === 'pan') setStatus('拖动纸面可以移到任意位置', 'done');
-    if (next === 'region') setStatus('拖一个框：框里的式子是要算的题，框外的等式给它提供变量的值', 'done');
+    if (next === 'region') setStatus('拖一个框圈题区；点框删除，横线并行、竖线拆行', 'done');
   }
 
-  /** 清空题区：框选不进撤销栈，要撤销就再框一次或者清空。 */
+  /** 清空题区：可以撤销，撤销把清掉的框都还回来。 */
   function clearRegionsButton(): HTMLElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'mode-btn';
     btn.textContent = '清空题区';
     btn.addEventListener('click', () => {
+      if (regions.length) {
+        opHistory.push({ kind: 'regions-clear', boxes: regions.slice(), strokesAt: capture.historySize });
+      }
       regions.length = 0;
+      updateButtons();
       rebuildOutcomes();
       draw();
       renderDetails(computeRows());
@@ -2052,8 +2187,7 @@ export function mount(root: HTMLElement): void {
     btn.addEventListener('click', () => {
       noteUsage(id);
       if (id === 'undo') {
-        capture.undo();
-        updateButtons();
+        undoLast();
         return;
       }
       setMode(id === mode ? 'pen' : id);

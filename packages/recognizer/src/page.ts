@@ -115,11 +115,74 @@ export function signatureOf(strokes: readonly Stroke[]): string {
 }
 
 /**
+ * 手动改分行的操作。
+ *
+ * 自动分行会把相邻的行并成一行，也会把一个式子切成两行 ——
+ * 用户框一下、拖一条线来纠正。分行只有 `analyzePage` 这一处实现，
+ * 改行的操作也放在这里，界面与识别后端看到的是同一批行。
+ */
+export type RowEdit =
+  | { kind: 'merge'; ids: string[] }
+  | { kind: 'split'; id: string; x: number };
+
+function makeRow(strokes: Stroke[]): Row {
+  return { id: signatureOf(strokes), strokes, box: boxOf(strokes) };
+}
+
+/** 对当前的行套一条改行操作；套不上（引用的行已不存在、线没切到两边）返回 null。 */
+function applyOneEdit(rows: Row[], edit: RowEdit): Row[] | null {
+  if (edit.kind === 'merge') {
+    const ids = new Set(edit.ids);
+    const picked = rows.filter((r) => ids.has(r.id));
+    if (picked.length < 2) return null;
+    const rest = rows.filter((r) => !ids.has(r.id));
+    const strokes = picked.flatMap((r) => r.strokes);
+    return [...rest, makeRow(strokes)];
+  }
+  const row = rows.find((r) => r.id === edit.id);
+  if (!row) return null;
+  const left: Stroke[] = [];
+  const right: Stroke[] = [];
+  for (const s of row.strokes) {
+    const b = pointsBox(s.points);
+    const center = b.x + b.w / 2;
+    if (center < edit.x) left.push(s);
+    else right.push(s);
+  }
+  // 线没切到两边：什么也不改
+  if (left.length === 0 || right.length === 0) return null;
+  const rest = rows.filter((r) => r.id !== edit.id);
+  return [...rest, makeRow(left), makeRow(right)];
+}
+
+/** 把一组手动改分行的操作依次套到行上；引用的行已不存在（笔迹改了）时忽略。 */
+export function applyRowEdits(rows: readonly Row[], edits: readonly RowEdit[]): Row[] {
+  let current = rows.slice();
+  for (const edit of edits) {
+    current = applyOneEdit(current, edit) ?? current;
+  }
+  return current.sort((a, b) => a.box.y - b.box.y);
+}
+
+/** 只留下还套得上的改行操作：笔迹变了，引用的行没了就自动作废。 */
+export function pruneRowEdits(rows: readonly Row[], edits: readonly RowEdit[]): RowEdit[] {
+  let current = rows.slice();
+  const kept: RowEdit[] = [];
+  for (const edit of edits) {
+    const next = applyOneEdit(current, edit);
+    if (!next) continue;
+    current = next;
+    kept.push(edit);
+  }
+  return kept;
+}
+
+/**
  * 把笔画按纵向位置分成行。
  *
  * 行之间按纵向位置排序，保证输出顺序与书写顺序一致。
  */
-export function analyzePage(strokes: readonly Stroke[]): Row[] {
+export function analyzePage(strokes: readonly Stroke[], edits: readonly RowEdit[] = []): Row[] {
   if (strokes.length === 0) return [];
   // 分行的间隙阈值按标准字高算，坐标最后还回去
   const work = toStandardScale(strokes);
@@ -132,7 +195,7 @@ export function analyzePage(strokes: readonly Stroke[]): Row[] {
     .map((band, i) => ({ i, top: Math.min(...band.map((k) => boxes[k]!.y)) }))
     .sort((a, b) => a.top - b.top);
 
-  return order.map((o) => {
+  const rows = order.map((o) => {
     const rowStrokes = bands[o.i]!.map((k) => strokes[k]!);
     return {
       id: signatureOf(rowStrokes),
@@ -140,6 +203,7 @@ export function analyzePage(strokes: readonly Stroke[]): Row[] {
       box: boxOf(rowStrokes),
     };
   });
+  return edits.length ? applyRowEdits(rows, edits) : rows;
 }
 
 /** 一组笔画的包围盒（纸面坐标）。 */

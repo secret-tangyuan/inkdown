@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { groupStrokesByX } from '../src/segment.js';
-import { analyzePage } from '../src/page.js';
+import { analyzePage, pruneRowEdits } from '../src/page.js';
 import type { Stroke } from '@inkdown/ink';
 
 const stroke = (id: string, x0: number, y0: number, x1: number, y1: number): Stroke => ({
@@ -60,5 +60,39 @@ describe('按纵向位置分组笔画', () => {
     const rows = analyzePage([stroke('a', 10, 10, 40, 40), stroke('b', 80, 12, 120, 42)]);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.strokes).toHaveLength(2);
+  });
+});
+
+describe('手动改分行', () => {
+  const twoRows = [stroke('a', 10, 10, 40, 40), stroke('b', 10, 200, 40, 230)];
+
+  it('并：两行合成一行', () => {
+    const before = analyzePage(twoRows);
+    expect(before).toHaveLength(2);
+    const rows = analyzePage(twoRows, [{ kind: 'merge', ids: before.map((r) => r.id) }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.strokes).toHaveLength(2);
+    expect(rows[0]!.id).toBe('a|b');
+  });
+
+  it('拆：一行从线处拆成两行', () => {
+    const row = analyzePage([stroke('a', 10, 10, 40, 40), stroke('b', 90, 12, 120, 42)]);
+    expect(row).toHaveLength(1);
+    const rows = analyzePage([stroke('a', 10, 10, 40, 40), stroke('b', 90, 12, 120, 42)], [{ kind: 'split', id: row[0]!.id, x: 65 }]);
+    expect(rows.map((r) => r.id)).toEqual(['a', 'b']);
+  });
+
+  it('引用的行不在了就忽略', () => {
+    expect(analyzePage(twoRows, [{ kind: 'merge', ids: ['gone', 'also-gone'] }])).toHaveLength(2);
+    expect(analyzePage(twoRows, [{ kind: 'split', id: 'gone', x: 50 }])).toHaveLength(2);
+  });
+
+  it('笔迹变了，套不上的操作被丢掉', () => {
+    const before = analyzePage(twoRows);
+    const edits = [{ kind: 'merge', ids: before.map((r) => r.id) } as const];
+    expect(pruneRowEdits(before, edits)).toHaveLength(1);
+    // 去掉一笔：合并引用的行已经不在
+    const after = analyzePage([stroke('a', 10, 10, 40, 40)]);
+    expect(pruneRowEdits(after, edits)).toHaveLength(0);
   });
 });
