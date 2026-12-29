@@ -1,15 +1,19 @@
 import { pointsBox, type Box, type Stroke } from '@inkdown/ink';
+import type { LayoutNode } from '@inkdown/core';
 import {
   isBaseSize,
   isNumberLabel,
   isScriptMark,
+  isScriptSize,
   scriptPosition,
   NUMBER_GAP_RATIO,
   SCRIPT_GAP_RATIO,
+  SCRIPT_MAX_RATIO,
   type MarkInfo,
   type ScriptPair,
 } from './structures.js';
 import { boxesOverlap, containedInBar, findBarGroups, findRadical, unionBoxes } from './structures.js';
+import { isFlatMark } from './lines.js';
 import type { RowMetrics } from './metrics.js';
 
 /**
@@ -168,18 +172,24 @@ export function detectScripts(
   let i = 0;
 
   while (i < marks.length) {
-    if (!isScriptMark(marks[i]!, charHeight)) {
+    if (!isScriptRunPart(marks[i]!, charHeight)) {
       i++;
       continue;
     }
-    // 连续的角标算一个：x²ⁿ 里的两个小字是一个上标
+    // 连续的角标算一个：x²ⁿ 里的两个小字是一个上标；
+    // 上标里的负号（2⁻¹ 的 −）很扁，单看它不是角标字，但它是这一串的一部分
     let j = i;
-    while (j < marks.length && isScriptMark(marks[j]!, charHeight)) j++;
+    let scriptCount = 0;
+    while (j < marks.length && isScriptRunPart(marks[j]!, charHeight)) {
+      if (isScriptMark(marks[j]!, charHeight)) scriptCount++;
+      j++;
+    }
     const run = marks.slice(i, j);
     const baseIndex = i - 1;
     const base = baseIndex >= 0 ? marks[baseIndex]! : undefined;
 
-    if (base && isBaseSize(base.box, charHeight)) {
+    // 一整串只有横杠（负号、等号）不是角标：至少得有一个角标字
+    if (base && scriptCount > 0 && isBaseSize(base.box, charHeight)) {
       const gap = run[0]!.box.x - (base.box.x + base.box.w);
       const position = scriptPosition(run, base, metrics);
       if (position && gap >= -charHeight * 0.1 && gap <= charHeight * SCRIPT_GAP_RATIO) {
@@ -194,6 +204,67 @@ export function detectScripts(
   }
 
   return pairs;
+}
+
+/**
+ * 角标串里可以出现的一块。
+ *
+ * 正经的角标字，或者短横杠（上标里的负号）。
+ * 横杠只有夹在角标字旁边才成了这一串的一部分 ——
+ * 整个串在不在角标位置由 `scriptPosition` 判。
+ */
+function isScriptRunPart(mark: MarkInfo, charHeight: number): boolean {
+  if (isScriptMark(mark, charHeight)) return true;
+  return isFlatMark(mark.strokes, charHeight) && mark.box.w <= charHeight * SCRIPT_MAX_RATIO;
+}
+
+/**
+ * 把"抬起来的小块"折成上标。
+ *
+ * classifyGroup 只在一串普通符号里认角标；
+ * 上标本身是个分式时（2^(1/2)），它在 buildShapes 那一步已经成了结构节点 ——
+ * 这里在整行节点之间再找一遍：紧跟着基座、尺寸像角标、位置偏上的那一块折成角标。
+ */
+export function foldScriptChildren(children: readonly LayoutNode[], metrics: RowMetrics): LayoutNode[] {
+  const ch = metrics.charHeight;
+  if (ch <= 0) return children.slice();
+  const out: LayoutNode[] = [];
+  let i = 0;
+  while (i < children.length) {
+    const base = children[i]!;
+    const mark = children[i + 1];
+    const position = mark && isBaseSize(base.box, ch) && markLike(mark, ch)
+      ? scriptPosition(
+        [{ box: mark.box, label: '', strokes: [] }],
+        { box: base.box, label: '', strokes: [] },
+        metrics,
+      )
+      : null;
+    const gap = mark ? (mark.box.x - (base.box.x + base.box.w)) / ch : Infinity;
+    if (mark && position && gap >= -0.1 && gap <= SCRIPT_GAP_RATIO) {
+      // 角标的基座与内容都要是"一排"：单块叶子包成一行，与 classifyGroup 造的形状一致
+      const asRow = (node: LayoutNode): LayoutNode =>
+        node.kind === 'leaf' ? { kind: 'row', box: node.box, children: [node] } : node;
+      out.push({
+        kind: 'script',
+        box: unionBoxes([base.box, mark.box]),
+        base: asRow(base),
+        mark: asRow(mark),
+        position,
+      });
+      i += 2;
+      continue;
+    }
+    out.push(base);
+    i++;
+  }
+  return out;
+}
+
+/** 这一块像不像角标：尺寸在角标区间，且不是一根扁扁的横杠。 */
+function markLike(mark: LayoutNode, charHeight: number): boolean {
+  if (!isScriptSize(mark.box, charHeight)) return false;
+  return !(mark.kind === 'leaf' && mark.box.h <= charHeight * 0.15);
 }
 function extendBase(
   marks: readonly MarkInfo[],
