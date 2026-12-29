@@ -115,6 +115,7 @@ import trashIcon from '@tabler/icons/outline/trash.svg?raw';
 import pointerIcon from '@tabler/icons/outline/pointer.svg?raw';
 import handMoveIcon from '@tabler/icons/outline/hand-move.svg?raw';
 import borderStyleIcon from '@tabler/icons/outline/border-style.svg?raw';
+import noteIcon from '@tabler/icons/outline/note.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
@@ -253,6 +254,26 @@ interface Placement {
   text: string;
 }
 
+/** 注释：圈或划线的标记 */
+interface NoteMark {
+  id: string;
+  kind: 'circle' | 'underline';
+  box: Box;
+  /** 选中的结果文字 */
+  text: string;
+}
+
+/** 注释：箭头放下来的一份结果副本 */
+interface NoteCopy {
+  id: string;
+  text: string;
+  /** 箭头指到的地方（文字基线左端，世界坐标） */
+  at: { x: number; y: number };
+  /** 副本字号 */
+  size: number;
+  arrow: { from: { x: number; y: number }; to: { x: number; y: number } };
+}
+
 interface RowView {
   bbox: Box;
   strokes: Stroke[];
@@ -377,6 +398,19 @@ export function mount(root: HTMLElement): void {
    * 操作本身交给 `analyzePage` 套到自动分行的结果上（分行只有那一处实现）。
    */
   let rowEdits: RowEdit[] = [];
+  /** 注释：圈 / 划线标记与箭头副本 */
+  const noteMarks: NoteMark[] = [];
+  const noteCopies: NoteCopy[] = [];
+  /** 圈/划线选中了结果、等着画箭头时的"要复制的文字" */
+  let pendingNote: { text: string; rect: Box } | null = null;
+  let noteSeq = 0;
+  /** 注释模式下正在拖的手势 */
+  let noteDrag: { id: number; points: { x: number; y: number }[] } | null = null;
+  /** 上一次画出来的结果文字位置（注释圈选靠它认圈到了什么） */
+  let resultRects: { signature: string; text: string; rect: Box }[] = [];
+  /** 每个行签名挂着的副本，与已挂上的副本 id */
+  const rowCopies = new Map<string, NoteCopy[]>();
+  const attachedCopyIds = new Set<string>();
   let strokes: Stroke[] = [];
   /** 最近一次识别完时的笔迹数：E2E 靠它判断"结果是不是当前的" */
   let recognizedCount = 0;
@@ -389,6 +423,16 @@ export function mount(root: HTMLElement): void {
     if (!navigator.webdriver) return;
     root.dataset.strokes = String(strokes.length);
     root.dataset.recognized = String(recognizedCount);
+    // 注释圈选靠它认圈到了哪个结果：E2E 也拿它定位结果文字
+    root.dataset.results = JSON.stringify(
+      resultRects.map((r) => ({
+        text: r.text,
+        x: Math.round(r.rect.x),
+        y: Math.round(r.rect.y),
+        w: Math.round(r.rect.w),
+        h: Math.round(r.rect.h),
+      })),
+    );
   }
   let active: Stroke | null = null;
   let frame = 0;
@@ -545,13 +589,39 @@ export function mount(root: HTMLElement): void {
 
   // ---------- 行划分 ----------
 
+  /** 副本在纸面上的矩形：箭头端点处、基线左下对齐。 */
+  function copyRect(copy: NoteCopy): Box {
+    const w = Math.max(1, measureTypeset(ctx, copy.text, copy.size, { weight: 700 }));
+    return { x: copy.at.x, y: copy.at.y - copy.size, w, h: copy.size * 1.15 };
+  }
+
   function computeRows(): RowView[] {
     // 分行用识别层那一份（`analyzePage`）：界面与后端看到的是同一批行，
     // 结果按行签名对回纸面，不再靠包围盒重叠去猜是哪一行。
     // 用户手动并/拆行的操作也交给它套上。
     const rows = analyzePage(strokes, rowEdits);
+    // 箭头副本贴回同一高度的行：竖着有重叠、在行左边不远
+    rowCopies.clear();
+    attachedCopyIds.clear();
     if (rows.length === 0) {
-      return [{ bbox: strokesBox(), strokes: strokes.slice(), signature: signatureOf(strokes), outcome: outcomeCache.get(signatureOf(strokes)) }];
+      const sig = signatureOf(strokes);
+      return [{ bbox: strokesBox(), strokes: strokes.slice(), signature: sig, outcome: outcomeCache.get(sig) }];
+    }
+    for (const copy of noteCopies) {
+      const rect = copyRect(copy);
+      let best: (typeof rows)[number] | undefined;
+      for (const row of rows) {
+        const oy = Math.min(rect.y + rect.h, row.box.y + row.box.h) - Math.max(rect.y, row.box.y);
+        if (oy < Math.min(rect.h, row.box.h) * 0.5) continue;
+        const gap = row.box.x - (rect.x + rect.w);
+        if (gap < -rect.w * 0.5 || gap > Math.max(80, row.box.h * 1.8)) continue;
+        if (!best || Math.abs(row.box.y - rect.y) < Math.abs(best.box.y - rect.y)) best = row;
+      }
+      if (!best) continue;
+      const list = rowCopies.get(best.id) ?? [];
+      list.push(copy);
+      rowCopies.set(best.id, list);
+      attachedCopyIds.add(copy.id);
     }
     return rows.map((row) => {
       const view: RowView = { bbox: row.box, strokes: row.strokes, signature: row.id, outcome: undefined };
@@ -648,6 +718,7 @@ export function mount(root: HTMLElement): void {
     // 纸面是无限画布：笔迹存的是世界坐标，画的时候整体平移
     ctx.translate(view.x, view.y);
     placements = [];
+    resultRects = [];
 
     const rows = computeRows();
     const ref = referenceHeight(strokes);
@@ -667,11 +738,68 @@ export function mount(root: HTMLElement): void {
     }
 
     drawRegions();
+    drawNotes();
     if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor, referenceHeight: activeRef });
     if (mode === 'eraser') drawEraserCursor();
     drawSelection();
     syncTrigToggles();
     publishDebug();
+  }
+
+  /** 注释层：圈 / 划线的标记、箭头与副本文字。 */
+  function drawNotes(): void {
+    if (noteMarks.length || noteCopies.length || noteDrag?.points.length) {
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = PRINT_COLOR;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const mark of noteMarks) {
+        ctx.beginPath();
+        if (mark.kind === 'circle') {
+          const cx = mark.box.x + mark.box.w / 2;
+          const cy = mark.box.y + mark.box.h / 2;
+          ctx.ellipse(cx, cy, Math.max(2, mark.box.w / 2), Math.max(2, mark.box.h / 2), 0, 0, Math.PI * 2);
+        } else {
+          const y = mark.box.y + mark.box.h;
+          ctx.moveTo(mark.box.x, y);
+          ctx.lineTo(mark.box.x + mark.box.w, y);
+        }
+        ctx.stroke();
+      }
+      for (const copy of noteCopies) {
+        ctx.beginPath();
+        ctx.moveTo(copy.arrow.from.x, copy.arrow.from.y);
+        ctx.lineTo(copy.arrow.to.x, copy.arrow.to.y);
+        ctx.stroke();
+        const angle = Math.atan2(copy.arrow.to.y - copy.arrow.from.y, copy.arrow.to.x - copy.arrow.from.x);
+        const head = 13;
+        for (const d of [-0.45, 0.45]) {
+          ctx.beginPath();
+          ctx.moveTo(copy.arrow.to.x, copy.arrow.to.y);
+          ctx.lineTo(
+            copy.arrow.to.x - head * Math.cos(angle + d),
+            copy.arrow.to.y - head * Math.sin(angle + d),
+          );
+          ctx.stroke();
+        }
+        // 挂到行上的副本由那一行规整后的式子画，没挂上的单独画
+        if (!attachedCopyIds.has(copy.id)) {
+          drawTypeset(ctx, copy.text, copy.at.x, copy.at.y, copy.size, { color: PRINT_COLOR, weight: 700 });
+        }
+      }
+      ctx.restore();
+    }
+    if (noteDrag && noteDrag.points.length > 1) {
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = PRINT_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      noteDrag.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   /** 这一行三角函数的单位，没设过是弧度 */
@@ -1018,7 +1146,14 @@ export function mount(root: HTMLElement): void {
     // 答案太宽就缩字号，别顶出纸面
     const visibleRight = paperWidth() - view.x - 14;
     const resultSize = fitTypesetSize(ctx, resultText, answer, Math.max(48, visibleRight - at.x), { weight: 700 });
-    drawTypeset(ctx, resultText, at.x, at.y, resultSize, { color: INK_COLOR, weight: 700 });
+    const width = drawTypeset(ctx, resultText, at.x, at.y, resultSize, { color: INK_COLOR, weight: 700 });
+    if (o.result) {
+      resultRects.push({
+        signature: row.signature,
+        text: o.result,
+        rect: { x: at.x, y: at.y - resultSize * 0.85, w: width, h: resultSize * 1.1 },
+      });
+    }
   }
 
   /** 分数线与根号的钩：照原样画一条线，线宽跟着整行字高走。 */
@@ -1083,7 +1218,14 @@ export function mount(root: HTMLElement): void {
     const resultSize = size * 1.15;
     const text = `= ${o.unknown ? '?' : o.result}`;
     const pos = o.resultBelow ? { x: row.bbox.x, y: y + lineHeight() } : { x: at, y };
-    drawTypeset(ctx, text, pos.x, pos.y, resultSize, { color: INK_COLOR, weight: 700, baseline: 'top' });
+    const width = drawTypeset(ctx, text, pos.x, pos.y, resultSize, { color: INK_COLOR, weight: 700, baseline: 'top' });
+    if (o.result) {
+      resultRects.push({
+        signature: row.signature,
+        text: o.result,
+        rect: { x: pos.x, y: pos.y, w: width, h: resultSize * 1.1 },
+      });
+    }
   }
 
   /** 点选工具选中的符号描一圈。 */
@@ -1149,6 +1291,13 @@ export function mount(root: HTMLElement): void {
   }
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (mode === 'note') {
+      const point = canvasPoint(e);
+      noteDrag = { id: e.pointerId, points: [point] };
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      e.preventDefault();
+      return;
+    }
     if (mode === 'region') {
       const point = canvasPoint(e);
       regionDrag = { id: e.pointerId, x0: point.x, y0: point.y, x1: point.x, y1: point.y };
@@ -1175,6 +1324,11 @@ export function mount(root: HTMLElement): void {
       draw();
       return;
     }
+    if (noteDrag && e.pointerId === noteDrag.id) {
+      noteDrag.points.push(canvasPoint(e));
+      draw();
+      return;
+    }
     if (regionDrag && e.pointerId === regionDrag.id) {
       const point = canvasPoint(e);
       regionDrag.x1 = point.x;
@@ -1191,6 +1345,14 @@ export function mount(root: HTMLElement): void {
   });
 
   const endCanvasPointer = (e: PointerEvent): void => {
+    if (noteDrag && e.pointerId === noteDrag.id) {
+      const drag = noteDrag;
+      drag.points.push(canvasPoint(e));
+      noteDrag = null;
+      try { canvas.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      commitNoteGesture(drag.points);
+      return;
+    }
     if (regionDrag && e.pointerId === regionDrag.id) {
       const drag = regionDrag;
       regionDrag = null;
@@ -1218,6 +1380,96 @@ export function mount(root: HTMLElement): void {
     eraserPoint = null;
     draw();
   });
+
+  /**
+   * 注释模式下手势结束：圈 / 划线选中结果，或者画箭头放一份副本。
+   *
+   * 选中结果之后的下一条手势就是箭头：箭头指到哪儿，
+   * 哪儿就落一份结果的副本（与旁边写的式子一起算）。
+   */
+  function commitNoteGesture(points: readonly { x: number; y: number }[]): void {
+    if (points.length < 2) return;
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const x0 = Math.min(...xs);
+    const y0 = Math.min(...ys);
+    const box: Box = { x: x0, y: y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0 };
+    const from = points[0]!;
+    const to = points[points.length - 1]!;
+
+    if (pendingNote) {
+      const copy: NoteCopy = {
+        id: `note-${++noteSeq}`,
+        text: pendingNote.text,
+        at: { x: to.x, y: to.y },
+        size: clamp(pendingNote.rect.h * 0.95, 16, 48),
+        arrow: { from, to },
+      };
+      const text = pendingNote.text;
+      pendingNote = null;
+      noteCopies.push(copy);
+      timeline.push({
+        label: '放一份结果副本',
+        undo: () => {
+          const at = noteCopies.indexOf(copy);
+          if (at >= 0) noteCopies.splice(at, 1);
+        },
+        redo: () => {
+          if (!noteCopies.includes(copy)) noteCopies.push(copy);
+        },
+      });
+      updateButtons();
+      rebuildOutcomes();
+      draw();
+      renderDetails(computeRows());
+      setStatus(`已把「${text}」放到箭头处`, 'done');
+      return;
+    }
+
+    // 圈 / 划线：找圈到的结果文字（划线在字下面，容一点距离）
+    const pad = 24;
+    const area = { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 };
+    let best: { text: string; rect: Box } | null = null;
+    let bestScore = 0;
+    for (const res of resultRects) {
+      const ox = Math.min(area.x + area.w, res.rect.x + res.rect.w) - Math.max(area.x, res.rect.x);
+      const oy = Math.min(area.y + area.h, res.rect.y + res.rect.h) - Math.max(area.y, res.rect.y);
+      if (ox <= 0 || oy <= 0) continue;
+      const score = (ox * oy) / Math.max(1, res.rect.w * res.rect.h);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { text: res.text, rect: res.rect };
+      }
+    }
+    if (!best || bestScore < 0.05) {
+      setStatus('没有圈到结果：圈一下或划一下右边的答案', 'warn');
+      draw();
+      return;
+    }
+    const mark: NoteMark = {
+      id: `note-${++noteSeq}`,
+      kind: box.h >= best.rect.h * 0.6 ? 'circle' : 'underline',
+      box,
+      text: best.text,
+    };
+    noteMarks.push(mark);
+    pendingNote = { text: best.text, rect: best.rect };
+    timeline.push({
+      label: '圈选结果',
+      undo: () => {
+        const at = noteMarks.indexOf(mark);
+        if (at >= 0) noteMarks.splice(at, 1);
+        pendingNote = null;
+      },
+      redo: () => {
+        if (!noteMarks.includes(mark)) noteMarks.push(mark);
+        pendingNote = { text: best.text, rect: best.rect };
+      },
+    });
+    updateButtons();
+    draw();
+    setStatus(`已选中「${best.text}」：画个箭头把结果放到要用的地方`, 'done');
+  }
 
   /** 点落在哪个框里（最里面的那个：面积最小的）；不在任何框里返回 undefined。 */
   function innermostRegionAt(point: { x: number; y: number }): Box | undefined {
@@ -1408,8 +1660,16 @@ export function mount(root: HTMLElement): void {
   function findLine(row: RowView): RecognizedLine | undefined {
     // 行签名就是识别结果的 id —— 对不上再退回按包围盒重叠找
     const byId = lastResult?.lines.find((l) => l.id === row.signature);
-    if (byId) return byId;
-    return lastResult?.lines.find((l) => overlap(l.bbox, row.bbox) > 0.25);
+    const base = byId ?? lastResult?.lines.find((l) => overlap(l.bbox, row.bbox) > 0.25);
+    if (!base) return undefined;
+    const copies = rowCopies.get(row.signature) ?? rowCopies.get(base.id);
+    if (!copies || copies.length === 0) return base;
+    // 有上下结构的行不拼副本：结构树里没有副本的位置
+    if (base.layout && hasStructure(base.layout)) return base;
+    // 副本的数字接在行前面，和手写的符号一样进求值
+    const borrowed = copies.map((c) => ({ text: c.text, confidence: 1, bbox: copyRect(c) }));
+    const tokens = [...borrowed, ...base.tokens].sort((a, b) => a.bbox.x - b.bbox.x);
+    return { ...base, tokens, layout: undefined };
   }
 
   /** 上下文里的等式给题提供变量的值。 */
@@ -2052,6 +2312,19 @@ export function mount(root: HTMLElement): void {
         host.appendChild(note);
       },
     },
+    {
+      id: 'note',
+      title: BLOCK_LABELS.note,
+      icon: noteIcon,
+      hasSettings: false,
+      compact: () => {},
+      full: (host) => {
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.textContent = '圈一下或划一下右边的答案，再画个箭头：箭头指的地方会放一份结果，可以和旁边写的式子一起算';
+        host.appendChild(note);
+      },
+    },
   ];
 
   const blockOf = (id: BlockId): BlockDef => blocks.find((b) => b.id === id)!;
@@ -2217,6 +2490,7 @@ export function mount(root: HTMLElement): void {
     if (next === 'select') setStatus('点一下规整后的符号就能改', 'done');
     if (next === 'pan') setStatus('拖动纸面可以移到任意位置', 'done');
     if (next === 'region') setStatus('拖一个框圈题区；点框删除，横线并行、竖线拆行', 'done');
+    if (next === 'note') setStatus('圈或划线选结果，再画个箭头把结果放到箭头处', 'done');
     refreshHint();
     chip.hide();
   }
@@ -2421,7 +2695,7 @@ export function mount(root: HTMLElement): void {
   // ---------- dock ----------
 
   /** 纸面上的四种模式里，能当成工具用的那几个。 */
-  const MODE_TOOLS: BlockId[] = ['pen', 'eraser', 'select', 'pan', 'region'];
+  const MODE_TOOLS: BlockId[] = ['pen', 'eraser', 'select', 'pan', 'region', 'note'];
 
   function pinnedIds(): BlockId[] {
     return settings.pinned.filter((id) => BLOCKS.includes(id));
