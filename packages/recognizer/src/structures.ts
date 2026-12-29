@@ -118,7 +118,7 @@ const SCRIPT_OFFSET_RATIO = 0.2;
 const BASE_MIN_RATIO = 0.45;
 /** 上下标的角标大小区间（相对字高）。 */
 const SCRIPT_MIN_RATIO = 0.3;
-const SCRIPT_MAX_RATIO = 0.65;
+export const SCRIPT_MAX_RATIO = 0.65;
 /** 下标：角标的下沿要低于基线这个数（相对字高）。 */
 const SCRIPT_DROP_RATIO = 0.08;
 /** 上标：角标的上沿要高出基线这个数（相对字高）。 */
