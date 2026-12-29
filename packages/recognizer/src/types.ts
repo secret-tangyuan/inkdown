@@ -65,7 +65,7 @@ export interface RecognizedLine {
 
 /** 竖式：几行右对齐的数。 */
 export interface ColumnInfo {
-  op: '+' | '-';
+  op: '+' | '-' | '×' | '÷';
   /** 上数 */
   top: string;
   /** 下数 */
