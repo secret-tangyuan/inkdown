@@ -12,6 +12,8 @@ export function format(expr: Expr): string {
   switch (expr.kind) {
     case 'number':
       return formatNumber(expr.value);
+    case 'constant':
+      return expr.name === 'pi' ? 'π' : 'e';
     case 'variable':
       return expr.name;
     case 'unary': {

@@ -403,6 +403,8 @@ export function tokenize(text: string): RecognizedToken[] {
   const cleaned = text
     .replace(/```[a-z]*|```/g, '')
     .replace(/\\\s*/g, '\\')
+    // 循环节：\dot{3} 写成带组合点的数字（与 core 里循环小数的写法一致）
+    .replace(/\\dot\s*\{?\s*([0-9])\s*\}?/g, '$1\u0307')
     .trim();
   const parts = cleaned
     .split(/\s+/)
@@ -427,6 +429,8 @@ function toSymbol(part: string): string {
   if (SYMBOL_MAP[part] !== undefined) return SYMBOL_MAP[part];
   if (/^[0-9]+$/.test(part)) return part;
   if (/^[0-9]*\.[0-9]+$/.test(part)) return part;
+  // 带循环点的数字：0.3̇、1.2̇3̇4̇
+  if (/^[0-9]+(?:\.[0-9\u0307]+)?$/.test(part)) return part;
   if ('+-×/=()'.includes(part) && part.length === 1) return part;
   if (/^[a-zA-Z]$/.test(part)) return part;
   return '';

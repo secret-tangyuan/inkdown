@@ -27,6 +27,8 @@ function walk(expr: Expr, steps: string[], ctx: EvalContext): number {
   switch (expr.kind) {
     case 'number':
       return expr.value;
+    case 'constant':
+      return expr.name === 'pi' ? Math.PI : Math.E;
     case 'variable': {
       // 上下文里定了值的变量，中间值就是那个值：不是 NaN
       const v = ctx.vars[expr.name];

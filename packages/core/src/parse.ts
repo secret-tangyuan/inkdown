@@ -1,5 +1,6 @@
 import { err, ok, type Result } from './errors.js';
-import { isDigitChar, isOperator, isParen, lex, type Lexeme, type LexemeGroup } from './lex.js';
+import { COMBINING_DOT, isDigitChar, isOperator, isParen, lex, repeatingDecimal, type Lexeme, type LexemeGroup } from './lex.js';
+import { ratToNumber } from './algebra/rational.js';
 import type { BinaryOp, Expr, InequalityOp, UnaryOp } from './ir.js';
 
 const BINARY_OPS: Record<string, BinaryOp> = {
@@ -158,10 +159,10 @@ class Parser {
         left = { kind: 'binary', op: BINARY_OPS[t]!, left, right: right.value };
         continue;
       }
-      // 隐式乘法：2x、3xy 里的字母紧跟着前面的因子，它本身就是乘数
-      if (/^[a-zA-Z]$/.test(t)) {
+      // 隐式乘法：2x、3xy、2π 里的字母或常数紧跟着前面的因子，它本身就是乘数
+      if (/^[a-zA-Z]$/.test(t) || t === 'π') {
         this.pos++;
-        const right: Expr = { kind: 'variable', name: t };
+        const right: Expr = atomOf(t);
         left = { kind: 'binary', op: 'mul', left, right };
         continue;
       }
@@ -218,7 +219,7 @@ class Parser {
 
     if (isDigitChar(t[0] ?? '')) {
       this.pos++;
-      return ok({ kind: 'number', value: Number(t) });
+      return numberFromText(t);
     }
 
     if (isParen(t)) {
@@ -264,9 +265,9 @@ class Parser {
       return ok({ kind: 'call', name: t, args });
     }
 
-    if (/^[a-zA-Z]$/.test(t)) {
+    if (/^[a-zA-Z]$/.test(t) || t === 'π') {
       this.pos++;
-      return ok({ kind: 'variable', name: t });
+      return ok(atomOf(t));
     }
 
     if (isOperator(t)) {
@@ -281,6 +282,23 @@ class Parser {
 function textOf(item: ParseItem | undefined): string {
   if (!item || item.kind === 'expr') return '';
   return item.text;
+}
+
+/** 单个字母或常数记号：π 与 e 是常数，其余字母是变量。 */
+function atomOf(t: string): Expr {
+  if (t === 'π') return { kind: 'constant', name: 'pi' };
+  if (t === 'e') return { kind: 'constant', name: 'e' };
+  return { kind: 'variable', name: t };
+}
+
+/** 数字记号 → number 节点；循环小数（带组合点）另带精确分数。 */
+function numberFromText(t: string): Result<Expr> {
+  if (t.includes(COMBINING_DOT)) {
+    const exact = repeatingDecimal(t);
+    if (!exact.ok) return exact;
+    return ok({ kind: 'number', value: ratToNumber(exact.value), exact: exact.value });
+  }
+  return ok({ kind: 'number', value: Number(t) });
 }
 
 /** 解析一串词素（扁平路径）。 */

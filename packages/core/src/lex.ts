@@ -1,4 +1,5 @@
 import { err, ok, type Result } from './errors.js';
+import { rational, type Rational } from './algebra/rational.js';
 
 /** 识别层交给核心层的最小单位：一个符号及其置信度。 */
 export interface Lexeme {
@@ -22,6 +23,9 @@ export interface LexemeGroup {
 
 const OPERATORS = '+-×*/^';
 const PARENS = '()';
+
+/** 循环点：贴在数字上方的组合点（U+0307），如 0.3̇。 */
+export const COMBINING_DOT = '\u0307';
 
 export const isDigitChar = (c: string) => c >= '0' && c <= '9';
 export const isOperator = (c: string) => OPERATORS.includes(c);
@@ -47,6 +51,11 @@ export function normalizeLexeme(text: string): string {
   if (text === '\\tan') return 'tan';
   if (text === '\\log') return 'log';
   if (text === '\\ln') return 'ln';
+  // 圆周率：词表里的标签与直接写的符号归到同一个记号
+  if (text === '\\pi' || text === 'π') return 'π';
+  // 循环节：\dot{3} 写成带组合点的数字 3̇
+  const dot = /^\\dot\s*\{?\s*([0-9])\s*\}?$/.exec(text);
+  if (dot) return `${dot[1]}${COMBINING_DOT}`;
   // 不等号：写法有五六种，都归到同一个记号上
   if (text === '!=' || text === '\\neq' || text === '\\ne') return '≠';
   if (text === '\\le' || text === '\\leq' || text === '<=') return '≤';
@@ -86,6 +95,12 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
         for (const ch of t) {
           if (isDigitChar(ch)) { num += ch; took = true; continue; }
           if (ch === '.' && dots === 0) { num += '.'; dots += 1; took = true; continue; }
+          // 循环点贴在刚读进来的那个数字上
+          if (ch === COMBINING_DOT && num.length > 0 && isDigitChar(num[num.length - 1] ?? '')) {
+            num += ch;
+            took = true;
+            continue;
+          }
           break;
         }
         if (!took) break;
@@ -136,4 +151,44 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
     i++;
   }
   return ok(out);
+}
+
+/**
+ * 循环小数 → 精确分数。
+ *
+ * 文字里标了组合点的数字是循环节：0.3̇ = 3/9，0.1̇23̇ = 123/999（点在循环节首尾）。
+ * 点只标在小数部分的数字上；最后一个点之后不能再有数字。
+ */
+export function repeatingDecimal(text: string): Result<Rational> {
+  const dotAt = text.indexOf('.');
+  if (dotAt < 0) {
+    return err({ code: 'syntax', message: `循环小数的点要标在小数部分: ${text}` });
+  }
+  const intPart = text.slice(0, dotAt) || '0';
+  if (intPart.includes(COMBINING_DOT)) {
+    return err({ code: 'syntax', message: `循环小数的点要标在小数部分: ${text}` });
+  }
+  let digits = '';
+  const dotted: number[] = [];
+  for (const ch of text.slice(dotAt + 1)) {
+    if (ch === COMBINING_DOT) {
+      if (digits.length === 0) return err({ code: 'syntax', message: `循环点前面没有数字: ${text}` });
+      dotted.push(digits.length - 1);
+      continue;
+    }
+    digits += ch;
+  }
+  if (dotted.length === 0) return err({ code: 'syntax', message: `这不是循环小数: ${text}` });
+  const first = dotted[0]!;
+  const last = dotted[dotted.length - 1]!;
+  if (last < digits.length - 1) {
+    return err({ code: 'syntax', message: `循环小数的点要标在循环节的首尾: ${text}` });
+  }
+  const nonrep = digits.slice(0, first);
+  const rep = digits.slice(first, last + 1);
+  const tenM = 10n ** BigInt(nonrep.length);
+  const nineL = 10n ** BigInt(rep.length) - 1n;
+  const denom = tenM * nineL;
+  const numer = BigInt(intPart) * denom + (nonrep ? BigInt(nonrep) : 0n) * nineL + BigInt(rep);
+  return ok(rational(numer, denom));
 }
