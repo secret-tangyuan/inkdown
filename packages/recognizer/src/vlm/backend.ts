@@ -2,7 +2,7 @@ import { referenceHeight, type Stroke } from '@inkdown/ink';
 import { analyzePage, type Row } from '../page.js';
 import { LATEX_SYMBOLS } from '../symbols.js';
 import { interpreters, type InterpreterId } from '@inkdown/core';
-import type { RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
+import type { RecognizedLine, RecognizedToken, Recognizer, RecognizeOptions } from '../types.js';
 
 export interface VlmBackendOptions {
   /**
@@ -190,10 +190,10 @@ export async function createVlmRecognizer(options: VlmBackendOptions): Promise<R
 
   return {
     read: readRow,
-    async recognize(strokes: readonly Stroke[]): Promise<{ lines: RecognizedLine[] }> {
+    async recognize(strokes: readonly Stroke[], options?: RecognizeOptions): Promise<{ lines: RecognizedLine[] }> {
       const lines: RecognizedLine[] = [];
 
-      for (const row of analyzePage(strokes)) {
+      for (const row of analyzePage(strokes, options?.rowEdits)) {
         if (row.strokes.length === 0) continue;
         const line = await readRow(row);
         if (line.tokens.length === 0) continue;

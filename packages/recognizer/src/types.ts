@@ -1,7 +1,7 @@
 import type { Stroke } from '@inkdown/ink';
 import type { Box } from '@inkdown/ink';
 import type { InterpreterId, LayoutNode } from '@inkdown/core';
-import type { Row } from './page.js';
+import type { Row, RowEdit } from './page.js';
 
 export interface RecognizedToken {
   text: string;
@@ -88,6 +88,11 @@ export interface RecognitionResult {
   note?: string;
 }
 
+export interface RecognizeOptions {
+  /** 用户手动改分行的操作（并/拆） */
+  rowEdits?: readonly RowEdit[];
+}
+
 export interface Recognizer {
   /**
    * 读一整页：先分行，再逐行读。
@@ -96,7 +101,7 @@ export interface Recognizer {
    * 级联按行复核时走的是 `read`：只有没被接受的行才送备用后端，
    * 别的行根本不碰慢的那条路。
    */
-  recognize(strokes: readonly Stroke[]): Promise<RecognitionResult>;
+  recognize(strokes: readonly Stroke[], options?: RecognizeOptions): Promise<RecognitionResult>;
   /** 读一行。 */
   read(row: Row): Promise<RecognizedLine>;
 }

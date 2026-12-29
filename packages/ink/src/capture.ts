@@ -108,6 +108,11 @@ export class InkCapture {
     return this.history.length > 0;
   }
 
+  /** 撤销栈里存了几步。界面层的框选、改分行与笔画共用一条撤销路径时，靠它判断最后一步是不是笔画。 */
+  get historySize(): number {
+    return this.history.length;
+  }
+
   /** 清空纸面。清空本身也可以撤销。 */
   clear(): void {
     if (this.strokes.length === 0) return;
