@@ -38,7 +38,7 @@ export function solveEquation(expr: Expr): Result<Solution[]> {
     return err({ code: 'domain', message: '两边不等，这不是方程' });
   }
   if (variables.length > 1) {
-    return err({ code: 'domain', message: '这一轮只解一元方程' });
+    return err({ code: 'domain', message: '这个方程有多个未知数，解不出唯一的值' });
   }
 
   const name = variables[0]!;

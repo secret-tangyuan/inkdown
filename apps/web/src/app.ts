@@ -20,11 +20,15 @@ import {
   formatNumber,
   hasStructure,
   interpret,
+  interpretSystem,
   isTrigFn,
   normalizeLexeme,
   parse,
   parseLayout,
   readBinding,
+  varsIn,
+  type Expr,
+  type Interpretation,
   type LayoutNode,
   type TrigUnit,
 } from '@inkdown/core';
@@ -1327,6 +1331,70 @@ export function mount(root: HTMLElement): void {
     return contextVarsOf(lines);
   }
 
+  /** 一行（套上手动修改之后）解析出来的式子。 */
+  function parsedOfLine(line: RecognizedLine) {
+    const lexemes = line.tokens.map((t) => ({ text: t.text, confidence: t.confidence ?? 1 }));
+    const structured = line.layout && hasStructure(line.layout);
+    return structured ? parseLayout(line.layout!) : parse(lexemes);
+  }
+
+  /**
+   * 框里的方程组：两条以上不是赋值的方程、未知数不止一个时，把它们一起解。
+   *
+   * 不满足条件返回 null，照原来的路子一行一行读（单条多元方程会给出说明）。
+   */
+  function solveRegionSystem(problem: ProblemView<RowView>): Interpretation | null {
+    if (!problem.region) return null;
+    const eqs: Expr[] = [];
+    for (const row of problem.rows) {
+      const line = findLine(row);
+      if (!line) return null;
+      const applied = applyEdits(line.layout, line.tokens, tokenEdits.get(row.signature));
+      const parsed = parsedOfLine({ ...line, tokens: applied.tokens, layout: applied.layout });
+      if (!parsed.ok) return null;
+      const expr = parsed.value;
+      if (expr.kind !== 'equation') return null;
+      // 赋值（x = 3）是上下文给定值，不算方程
+      const bind = readBinding(expr);
+      if (bind.ok && bind.value) continue;
+      eqs.push(expr);
+    }
+    if (eqs.length < 2) return null;
+    const names = new Set(eqs.flatMap((e) => varsIn(e)));
+    if (names.size < 2) return null;
+    const read = interpretSystem(eqs);
+    return read.ok ? read.value : null;
+  }
+
+  /** 把方程组的解落到框里的行上：最后一行出答案，其余行只显示式子。 */
+  function applySystemOutcome(problem: ProblemView<RowView>, read: Interpretation): void {
+    for (const row of problem.rows) {
+      const line = findLine(row);
+      if (!line) continue;
+      const applied = applyEdits(line.layout, line.tokens, tokenEdits.get(row.signature));
+      const tokens = applied.tokens;
+      const layout = applied.layout;
+      const structured = layout && hasStructure(layout);
+      const expression = structured ? formatLayout(layout!) : formatLexemes(tokens);
+      const isExpression = row === problem.expression;
+      const outcome: LineOutcome = {
+        line: { ...line, tokens, layout },
+        source: line,
+        expression,
+        result: isExpression ? read.result : '',
+        unknown: false,
+        edited: applied.edited,
+        resultBelow: false,
+        keepSize: 0,
+        ...(isExpression && read.error ? { error: read.error } : {}),
+        ...(!isExpression ? { noAnswer: true } : {}),
+        ...(isExpression && read.defines && Object.keys(read.defines).length ? { defines: read.defines } : {}),
+      };
+      measureOutcome(outcome, row.bbox);
+      outcomeCache.set(row.signature, outcome);
+    }
+  }
+
   /** 重新按题算出每一行的结果。题区变了不用重跑识别，只要重算结果。 */
   function rebuildOutcomes(): void {
     if (!lastResult) return;
@@ -1372,15 +1440,25 @@ export function mount(root: HTMLElement): void {
         for (const child of problem.region.children) mergeVars(inner, results.get(child) ?? {});
       }
       const vars = mergeScope(outer, own.get(problem) ?? {}, inner);
-      build(problem.expression, vars, true);
-      rowVars.set(problem.expression.signature, vars);
-      rowShows.set(problem.expression.signature, true);
-      // 题里的其他行（框里但不是最后一行）：不单独出答案
-      for (const row of problem.rows) {
-        if (row === problem.expression) continue;
-        build(row, vars, false);
-        rowVars.set(row.signature, vars);
-        rowShows.set(row.signature, false);
+      // 框里的方程组：两条以上一次方程一起解
+      const system = solveRegionSystem(problem);
+      if (system) {
+        applySystemOutcome(problem, system);
+        for (const row of problem.rows) {
+          rowVars.set(row.signature, vars);
+          rowShows.set(row.signature, row === problem.expression);
+        }
+      } else {
+        build(problem.expression, vars, true);
+        rowVars.set(problem.expression.signature, vars);
+        rowShows.set(problem.expression.signature, true);
+        // 题里的其他行（框里但不是最后一行）：不单独出答案
+        for (const row of problem.rows) {
+          if (row === problem.expression) continue;
+          build(row, vars, false);
+          rowVars.set(row.signature, vars);
+          rowShows.set(row.signature, false);
+        }
       }
       // 这一层定下来的变量往上回流
       if (problem.region) {

@@ -4,6 +4,7 @@ import { evaluate } from './evaluate.js';
 import { format, formatNumber } from './format.js';
 import type { EvalContext, Expr, TrigUnit } from './ir.js';
 import { evaluateAll } from './multi.js';
+import { solveLinearSystem, rationalToDisplay } from './algebra/system.js';
 import { solveEquation, solveRelation } from './algebra/solve.js';
 import { substitute, varsIn } from './substitute.js';
 import { angleValue, solveTrigEquation } from './trig.js';
@@ -350,6 +351,50 @@ const evaluateExpr: Interpreter = {
     });
   },
 };
+
+/**
+ * 读一组方程（框在一起的方程组）。
+ *
+ * 唯一解写成 `x=2,y=1`；无解、无穷多解都给明确的话，不给数。
+ */
+export function interpretSystem(equations: readonly Expr[]): Result<Interpretation> {
+  const solved = solveLinearSystem(equations);
+  if (!solved.ok) return solved;
+  const out = solved.value;
+  if (out.kind === 'none') {
+    return ok({
+      id: 'equation',
+      key: '无解',
+      result: '',
+      answer: true,
+      uses: {},
+      defines: {},
+      error: '这个方程组无解',
+    });
+  }
+  if (out.kind === 'infinite') {
+    return ok({
+      id: 'equation',
+      key: '无穷多解',
+      result: '无穷多解',
+      answer: true,
+      uses: {},
+      defines: {},
+      unsure: true,
+    });
+  }
+  const values = out.values.map(rationalToDisplay);
+  const result = out.variables.map((name, i) => `${name}=${formatNumber(values[i]!)}`).join(',');
+  return ok({
+    id: 'equation',
+    key: result,
+    result,
+    answer: true,
+    uses: {},
+    defines: Object.fromEntries(out.variables.map((name, i) => [name, [values[i]!]])),
+    unsure: true,
+  });
+}
 
 /** 全部解释器，按优先顺序。 */
 const ALL: readonly Interpreter[] = [
