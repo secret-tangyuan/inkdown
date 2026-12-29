@@ -111,6 +111,8 @@ export function substituteExpr(expr: Expr, vars: Record<string, number[]>): Expr
       };
     case 'call':
       return { ...expr, args: expr.args.map((a) => substituteExpr(a, vars)) };
+    case 'degree':
+      return { ...expr, operand: substituteExpr(expr.operand, vars) };
     default:
       return expr;
   }
@@ -170,6 +172,9 @@ function collectVars(expr: Expr, out: Set<string>): void {
       return;
     case 'call':
       for (const a of expr.args) collectVars(a, out);
+      return;
+    case 'degree':
+      collectVars(expr.operand, out);
       return;
     default:
       return;

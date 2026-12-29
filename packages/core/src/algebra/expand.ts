@@ -73,6 +73,8 @@ export function foldNumericPowers(expr: Expr): Expr {
       return { ...expr, base: foldNumericPowers(expr.base) };
     case 'call':
       return { ...expr, args: expr.args.map(foldNumericPowers) };
+    case 'degree':
+      return { ...expr, operand: foldNumericPowers(expr.operand) };
     default:
       return expr;
   }
@@ -89,6 +91,8 @@ export function hasVariable(expr: Expr): boolean {
     case 'binary':
       return hasVariable(expr.left) || hasVariable(expr.right);
     case 'unary':
+      return hasVariable(expr.operand);
+    case 'degree':
       return hasVariable(expr.operand);
     case 'frac':
       return hasVariable(expr.numerator) || hasVariable(expr.denominator);
@@ -158,6 +162,8 @@ function expandSum(expr: Expr): Term[] {
       return [{ expr: { ...expr, base: sumOf(expandSum(expr.base)) }, sign: 1 }];
     case 'call':
       return [{ expr: { ...expr, args: expr.args.map((a) => sumOf(expandSum(a))) }, sign: 1 }];
+    case 'degree':
+      return [{ expr: { ...expr, operand: sumOf(expandSum(expr.operand)) }, sign: 1 }];
     default:
       return [{ expr, sign: 1 }];
   }

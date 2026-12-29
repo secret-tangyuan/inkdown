@@ -53,6 +53,8 @@ export function normalizeLexeme(text: string): string {
   if (text === '\\ln') return 'ln';
   // 圆周率：词表里的标签与直接写的符号归到同一个记号
   if (text === '\\pi' || text === 'π') return 'π';
+  // 度号：°、\degree、\circ 归到同一个记号
+  if (text === '°' || text === '\\degree' || text === '\\circ') return '°';
   // 循环节：\dot{3} 写成带组合点的数字 3̇
   const dot = /^\\dot\s*\{?\s*([0-9])\s*\}?$/.exec(text);
   if (dot) return `${dot[1]}${COMBINING_DOT}`;
@@ -147,6 +149,8 @@ export function lex(lexemes: Lexeme[]): Result<LexemeGroup[]> {
       continue;
     }
 
+    // 30^\circ 里的 ^ 也是度号的一部分：并进 ° 里
+    if (text === '°' && out[out.length - 1]?.text === '^') out.pop();
     out.push({ lexemes: [raw], text, confidence: raw.confidence, start: i });
     i++;
   }

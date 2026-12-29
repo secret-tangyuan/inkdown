@@ -15,4 +15,5 @@ export * from './algebra/index.js';
 export * from './multi.js';
 export * from './substitute.js';
 export * from './interpret.js';
+export * from './trig.js';
 export * from './grammar.js';

@@ -197,12 +197,18 @@ class Parser {
   private power(): Result<Expr> {
     const base = this.primary();
     if (!base.ok) return base;
+    let value: Expr = base.value;
+    // 度号是后缀：30°、(a+b)°。求值时换成弧度
+    while (textOf(this.peek()) === '°') {
+      this.pos++;
+      value = { kind: 'degree', operand: value };
+    }
     const g = this.peek();
-    if (textOf(g) !== '^') return base;
+    if (textOf(g) !== '^') return ok(value);
     this.pos++;
     const exponent = this.unary();
     if (!exponent.ok) return exponent;
-    return ok({ kind: 'binary', op: 'pow', left: base.value, right: exponent.value });
+    return ok({ kind: 'binary', op: 'pow', left: value, right: exponent.value });
   }
 
   private primary(): Result<Expr> {
@@ -239,7 +245,10 @@ class Parser {
       this.pos++;
       const close = this.peek();
       if (textOf(close) !== '(') {
-        return err({ code: 'syntax', message: `${t} 后面需要括号`, span: [this.pos, this.pos + 1] });
+        // 括号可以省：sin 30°、sin x
+        const arg = this.power();
+        if (!arg.ok) return arg;
+        return ok({ kind: 'call', name: t, args: [arg.value] });
       }
       this.pos++;
       const args: Expr[] = [];

@@ -107,7 +107,8 @@ export function stepGrammar(state: GrammarState, symbol: string): GrammarState |
 
   // 数字
   if (isDigitChar(sym[0] ?? '')) {
-    if (s.expect === 'operand') {
+    // lparen：函数名后面没写括号，直接跟参数（sin 30°）
+    if (s.expect === 'operand' || s.expect === 'lparen') {
       completeOperand(top, 'number');
       s.expect = 'operator';
       s.inNumber = true;
@@ -120,7 +121,7 @@ export function stepGrammar(state: GrammarState, symbol: string): GrammarState |
 
   // 小数点
   if (sym === '.') {
-    if (s.expect === 'operand') {
+    if (s.expect === 'operand' || s.expect === 'lparen') {
       completeOperand(top, 'number');
       s.expect = 'operator';
       s.inNumber = true;
@@ -135,7 +136,7 @@ export function stepGrammar(state: GrammarState, symbol: string): GrammarState |
 
   // 字母：变量、函数名，或者隐式相乘
   if (isLetter) {
-    if (s.expect === 'operand') {
+    if (s.expect === 'operand' || s.expect === 'lparen') {
       s.identifier = sym;
       s.identifierAt = 'operand';
       return s;
@@ -151,7 +152,7 @@ export function stepGrammar(state: GrammarState, symbol: string): GrammarState |
 
   // 圆周率 π：一个操作数；紧跟在数后面是隐式相乘（2π）
   if (sym === 'π') {
-    if (s.expect === 'operand') {
+    if (s.expect === 'operand' || s.expect === 'lparen') {
       completeOperand(top, 'expr');
       s.expect = 'operator';
       s.inNumber = false;
@@ -164,15 +165,22 @@ export function stepGrammar(state: GrammarState, symbol: string): GrammarState |
     return null;
   }
 
-  // 函数名（整体一个符号，如词表里的 \sin）：后面必须跟括号
+  // 度号：跟在操作数后面（30°），不改变"该接运算符了"
+  if (sym === '°') {
+    if (s.expect !== 'operator') return null;
+    s.inNumber = false;
+    return s;
+  }
+
+  // 函数名（整体一个符号，如词表里的 \sin）：后面跟括号，也可以不写括号
   if (FUNCTIONS.includes(sym)) {
-    if (s.expect !== 'operand') return null;
+    if (s.expect !== 'operand' && s.expect !== 'lparen') return null;
     s.expect = 'lparen';
     return s;
   }
   // 结构占位：分式与根号在文法里是一个操作数
   if (isStructureToken(sym)) {
-    if (s.expect === 'operand') {
+    if (s.expect === 'operand' || s.expect === 'lparen') {
       completeOperand(top, 'expr');
       s.expect = 'operator';
       s.inNumber = false;

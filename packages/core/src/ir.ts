@@ -22,6 +22,8 @@ export type Expr =
   | { kind: 'number'; value: number; exact?: Rational }
   /** 常数：圆周率 π 与自然对数的底 e */
   | { kind: 'constant'; name: 'pi' | 'e' }
+  /** 角度：30°。求值时换成弧度（30 × π / 180） */
+  | { kind: 'degree'; operand: Expr }
   | { kind: 'binary'; op: BinaryOp; left: Expr; right: Expr }
   | { kind: 'unary'; op: UnaryOp; operand: Expr }
   | { kind: 'variable'; name: string }
@@ -71,10 +73,20 @@ export type Expr =
 
 export type ExprBuilder = Expr;
 
+/** 三角函数用的角度单位：弧度或角度。 */
+export type TrigUnit = 'rad' | 'deg';
+
 /** 求值上下文：变量与函数绑定。函数求解阶段由此扩展为符号环境。 */
 export interface EvalContext {
   vars: Readonly<Record<string, number>>;
   fns: Readonly<Record<string, (...args: number[]) => number>>;
+  /**
+   * 三角函数按什么单位读：默认弧度。
+   *
+   * 角度制下 sin 30 就是 sin(30°)，12 个 30° 之外的大数照常按角度算；
+   * 明写度号的 30° 不看这个开关，永远是角度。
+   */
+  trigUnit?: TrigUnit;
 }
 
 export const emptyContext: EvalContext = { vars: {}, fns: {} };

@@ -14,6 +14,12 @@ export function evaluate(expr: Expr, context: EvalContext = emptyContext): Resul
     case 'constant':
       return ok(expr.name === 'pi' ? Math.PI : Math.E);
 
+    case 'degree': {
+      const inner = evaluate(expr.operand, context);
+      if (!inner.ok) return inner;
+      return ok((inner.value * Math.PI) / 180);
+    }
+
     case 'variable': {
       const v = context.vars[expr.name];
       if (v === undefined) {
@@ -92,15 +98,35 @@ export function evaluate(expr: Expr, context: EvalContext = emptyContext): Resul
     case 'call': {
       const fn = context.fns[expr.name] ?? BUILTIN_FNS[expr.name];
       if (!fn) return err({ code: 'unknown-symbol', message: `未知函数 ${expr.name}` });
+      // 角度制下 sin/cos/tan 的参数按度数读；明写度号的（30°）已经是弧度，不再换
+      const degMode = context.trigUnit === 'deg' && isTrig(expr.name);
       const args: number[] = [];
       for (const a of expr.args) {
         const v = evaluate(a, context);
         if (!v.ok) return v;
-        args.push(v.value);
+        args.push(degMode && !isDegreeMarked(a) ? (v.value * Math.PI) / 180 : v.value);
       }
       const out = fn(...args);
       if (Number.isNaN(out)) return err({ code: 'domain', message: `${expr.name} 无法计算` });
       return ok(out);
     }
+  }
+}
+
+function isTrig(name: string): boolean {
+  return name === 'sin' || name === 'cos' || name === 'tan';
+}
+
+/** 这个式子的值是靠度号换成的弧度（30°、-30°、30°+60°）。 */
+function isDegreeMarked(expr: Expr): boolean {
+  switch (expr.kind) {
+    case 'degree':
+      return true;
+    case 'unary':
+      return isDegreeMarked(expr.operand);
+    case 'binary':
+      return isDegreeMarked(expr.left) && isDegreeMarked(expr.right);
+    default:
+      return false;
   }
 }
