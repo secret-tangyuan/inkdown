@@ -20,11 +20,13 @@ import {
   formatNumber,
   hasStructure,
   interpret,
+  isTrigFn,
   normalizeLexeme,
   parse,
   parseLayout,
   readBinding,
   type LayoutNode,
+  type TrigUnit,
 } from '@inkdown/core';
 import { analyzePage, applyEdits, createRegistry, insertAt, pruneRowEdits, removeAt, replaceAt, setTuning, slotsOf, textsOf } from '@inkdown/recognizer';
 import type { RecognizedLine, Recognizer, RowEdit, TokenEdits } from '@inkdown/recognizer';
@@ -267,6 +269,7 @@ export function mount(root: HTMLElement): void {
   root.dataset.recognized = '0';
   const sheet = root.querySelector<HTMLElement>('.sheet')!;
   const canvas = root.querySelector<HTMLCanvasElement>('#ink')!;
+  const trigLayer = root.querySelector<HTMLElement>('#trig-layer')!;
   const hint = root.querySelector<HTMLElement>('#hint')!;
   const statusPill = root.querySelector<HTMLElement>('#status')!;
   const statusText = root.querySelector<HTMLElement>('#status-text')!;
@@ -392,6 +395,14 @@ export function mount(root: HTMLElement): void {
   let openBlock: BlockId | null = null;
   /** 手动修改：行的笔画签名 → 修改内容 */
   const tokenEdits = new Map<string, TokenEdits>();
+  /**
+   * 三角函数按什么单位算：弧度（默认）或角度。
+   *
+   * 每行各自记着，按行的笔画签名存 —— 函数旁的小按钮一键切换。
+   */
+  const trigUnits = new Map<string, TrigUnit>();
+  /** 三角函数旁切换单位的按钮（按 行签名:符号下标 复用） */
+  const trigButtons = new Map<string, HTMLButtonElement>();
   /** 点选工具当前选中的符号 */
   let selection: { signature: string; index: number } | null = null;
   /** 上一次绘制时各个符号落在纸面上的位置，点选靠它命中 */
@@ -602,6 +613,72 @@ export function mount(root: HTMLElement): void {
     if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor, referenceHeight: activeRef });
     if (mode === 'eraser') drawEraserCursor();
     drawSelection();
+    syncTrigToggles();
+  }
+
+  /** 这一行三角函数的单位，没设过是弧度 */
+  function trigUnitOf(signature: string): TrigUnit {
+    return trigUnits.get(signature) ?? 'rad';
+  }
+
+  /**
+   * 每个三角函数旁一个弧度/角度切换按钮。
+   *
+   * 按钮贴在函数符号上方，写着当前的单位；点一下换到另一个，整行按新单位重算。
+   */
+  function syncTrigToggles(): void {
+    const wanted = new Map<string, { signature: string; rect: Box }>();
+    for (const p of placements) {
+      if (!isTrigFn(normalizeLexeme(p.text))) continue;
+      wanted.set(`${p.signature}:${p.index}`, { signature: p.signature, rect: p.rect });
+    }
+    for (const [key, btn] of [...trigButtons]) {
+      if (!wanted.has(key)) {
+        btn.remove();
+        trigButtons.delete(key);
+      }
+    }
+    for (const [key, item] of wanted) {
+      let btn = trigButtons.get(key);
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'trig-toggle';
+        btn.dataset.signature = item.signature;
+        btn.title = '切换弧度 / 角度';
+        btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleTrigUnit(item.signature);
+        });
+        trigLayer.appendChild(btn);
+        trigButtons.set(key, btn);
+      }
+      const unit = trigUnitOf(item.signature);
+      btn.textContent = unit === 'deg' ? '角度' : '弧度';
+      btn.dataset.unit = unit;
+      btn.setAttribute('aria-label', `三角函数单位：${unit === 'deg' ? '角度' : '弧度'}，点一下切换`);
+      const left = item.rect.x + item.rect.w / 2 + view.x;
+      const top = item.rect.y + view.y - 2;
+      // 太靠上会被纸面裁掉：改放到函数下面
+      const below = top < 22;
+      btn.classList.toggle('below', below);
+      btn.style.left = `${left}px`;
+      btn.style.top = `${below ? item.rect.y + item.rect.h + view.y + 2 : top}px`;
+    }
+  }
+
+  /** 切换一行的三角单位：删掉旧结果，按新单位重算 */
+  function toggleTrigUnit(signature: string): void {
+    const next: TrigUnit = trigUnitOf(signature) === 'deg' ? 'rad' : 'deg';
+    trigUnits.set(signature, next);
+    outcomeCache.delete(signature);
+    rebuildOutcomes();
+    draw();
+    flushDraw();
+    renderDetails(computeRows());
+    setStatus(next === 'deg' ? '三角函数按角度算' : '三角函数按弧度算', 'done');
   }
 
   /** 符号的展示写法：内部记号换成印刷体。 */
@@ -1322,6 +1399,9 @@ export function mount(root: HTMLElement): void {
     for (const key of [...tokenEdits.keys()]) {
       if (!live.has(key)) tokenEdits.delete(key);
     }
+    for (const key of [...trigUnits.keys()]) {
+      if (!live.has(key)) trigUnits.delete(key);
+    }
   }
 
   // ---------- 识别 ----------
@@ -1464,6 +1544,7 @@ export function mount(root: HTMLElement): void {
       applied.edited,
       vars,
       showAnswer,
+      trigUnitOf(signature),
     );
     measureOutcome(outcome, row);
     return outcome;
@@ -1475,6 +1556,7 @@ export function mount(root: HTMLElement): void {
     edited: boolean,
     vars: Record<string, number[]>,
     showAnswer: boolean,
+    trigUnit: TrigUnit,
   ): LineOutcome {
     // 置信度拿不到时是空的，此时不能因为"没有把握"就把结果判成未知
     const known = line.tokens.map((t) => t.confidence).filter((c): c is number => c !== undefined);
@@ -1521,7 +1603,7 @@ export function mount(root: HTMLElement): void {
     // 是算式、是赋值、是方程还是不等式，规则都在 core 里一处。
     // 界面上不再认识 equation / inequality 这些形态。
     // 模型挑了一个解释器就用它挑的；挑错或没挑，core 按自己的顺序兜底。
-    const read = interpret(parsed.value, { vars, fns: {} }, line.kind);
+    const read = interpret(parsed.value, { vars, fns: {}, trigUnit }, line.kind);
     if (!read.ok) {
       return { ...base, result: '', unknown: false, error: read.error.message };
     }
@@ -1598,7 +1680,7 @@ export function mount(root: HTMLElement): void {
           if (vars[b.name] === undefined) vars[b.name] = b.value;
         }
       }
-      for (const step of explainSteps(parsed.value, { vars, fns: {} })) notes.push(step);
+      for (const step of explainSteps(parsed.value, { vars, fns: {}, trigUnit: trigUnitOf(o.source.id) })) notes.push(step);
     }
     if (o.unknown) notes.push('这个式子算不出结果');
     else if (o.lowConfidence) notes.push('识别得不够自信，建议核对一下写的内容');
@@ -2703,7 +2785,7 @@ export function mount(root: HTMLElement): void {
   // ---------- 点选修改 ----------
 
   /** 可选的符号：算术里会出现的全部。 */
-  const EDIT_SYMBOLS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', '×', '/', '=', '(', ')'];
+  const EDIT_SYMBOLS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', '×', '/', '=', '(', ')', 'sin', 'cos', 'tan', '°'];
   let editAction: EditAction = 'replace';
 
   /** 点选工具的修改浮层 */

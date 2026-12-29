@@ -667,7 +667,8 @@ body {
 /* 矮视口（横屏手机）：浮层压扁一点，整层才落在工具条上方，不盖住工具的小三角 */
 @media (max-height: 480px) {
   .edit-pop { gap: 7px; padding: 9px 12px 10px; }
-  .edit-key { height: 36px; font-size: 16px; }
+  .edit-grid { gap: 4px; }
+  .edit-key { height: 30px; font-size: 14px; }
   .edit-modes button { min-height: 32px; }
   .edit-delete { min-height: 36px; }
 }
@@ -1007,6 +1008,37 @@ body {
   background: currentColor;
   animation: statusPulse 1.1s ease-in-out infinite;
 }
+
+/* 三角函数旁的弧度/角度切换按钮：贴在函数符号上方，纸面滚动时跟着走 */
+.trig-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.trig-toggle {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--tool-line);
+  background: var(--tool-bg);
+  color: var(--print);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(23, 32, 46, 0.14);
+  touch-action: manipulation;
+}
+
+.trig-toggle.below { transform: translate(-50%, 0); }
+.trig-toggle[data-unit="deg"] { color: var(--ink); }
 
 .status-pill[data-state="done"] .status-dot { animation: none; }
 

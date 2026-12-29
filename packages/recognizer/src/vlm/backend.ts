@@ -405,13 +405,15 @@ export function tokenize(text: string): RecognizedToken[] {
     .replace(/\\\s*/g, '\\')
     // 循环节：\dot{3} 写成带组合点的数字（与 core 里循环小数的写法一致）
     .replace(/\\dot\s*\{?\s*([0-9])\s*\}?/g, '$1\u0307')
+    // 度号：^\circ、^{\circ} 写成 °
+    .replace(/\^\s*\{?\s*\\circ\s*\}?/g, '°')
     .trim();
   const parts = cleaned
     .split(/\s+/)
     // 运算符、括号、LaTeX 命令两边都切开，并把它们本身留下：
     // 提示词没要求模型用空格分开符号，紧凑的 `(1+2)`、`12\times22` 里
     // 只在分隔符前面切会留下 `(1`、`+2` 这种半截，整段被丢掉
-    .flatMap((chunk) => chunk.split(/(\\[a-zA-Z]+|\\.|[+\-*/=(),[\]])/))
+    .flatMap((chunk) => chunk.split(/(\\[a-zA-Z]+|\\.|[+\-*/=(),[\]°])/))
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -431,7 +433,7 @@ function toSymbol(part: string): string {
   if (/^[0-9]*\.[0-9]+$/.test(part)) return part;
   // 带循环点的数字：0.3̇、1.2̇3̇4̇
   if (/^[0-9]+(?:\.[0-9\u0307]+)?$/.test(part)) return part;
-  if ('+-×/=()'.includes(part) && part.length === 1) return part;
+  if ('+-×/=()°'.includes(part) && part.length === 1) return part;
   if (/^[a-zA-Z]$/.test(part)) return part;
   return '';
 }

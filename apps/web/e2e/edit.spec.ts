@@ -77,7 +77,7 @@ test('点一下规整后的符号，把它改成别的符号', async ({ page }) 
 
   await useTool(page, 'select');
   await tapWithSelect(page, 121, 210);
-  await expect(page.locator('#edit-pop .edit-key')).toHaveCount(18);
+  await expect(page.locator('#edit-pop .edit-key')).toHaveCount(22);
 
   await page.click('#edit-pop .edit-key[data-symbol="×"]');
   await expect(page.locator('#edit-pop')).toBeHidden();
@@ -205,7 +205,7 @@ test('横屏矮视口下修改浮层完整留在屏幕内', async ({ page }) => 
   expect(pop.x + pop.width).toBeLessThanOrEqual(740);
   // 整层都在工具条上方：工具的小三角不能被盖住
   expect(pop.y + pop.height).toBeLessThanOrEqual(bar.y);
-  await expect(page.locator('#edit-pop .edit-key')).toHaveCount(18);
+  await expect(page.locator('#edit-pop .edit-key')).toHaveCount(22);
 });
 
 test('小屏上修改浮层不压到工具条，按键够大', async ({ page }) => {
