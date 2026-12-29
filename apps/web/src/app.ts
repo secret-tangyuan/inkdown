@@ -15,7 +15,10 @@ import {
 } from '@inkdown/ink';
 import {
   columnSteps,
+  describePoints,
   explainSteps,
+  fitLine,
+  fitQuadratic,
   formatLayout,
   formatLexemes,
   formatNumber,
@@ -23,14 +26,18 @@ import {
   interpret,
   interpretSystem,
   isTrigFn,
+  lineRelation,
   normalizeLexeme,
   parse,
   parseLayout,
+  parseRelation,
+  quadraticRelation,
   readBinding,
   varsIn,
   type Expr,
   type Interpretation,
   type LayoutNode,
+  type Relation,
   type TrigUnit,
 } from '@inkdown/core';
 import { analyzePage, applyEdits, createRegistry, insertAt, pruneRowEdits, removeAt, replaceAt, setTuning, slotsOf, textsOf } from '@inkdown/recognizer';
@@ -89,6 +96,14 @@ import {
 import { REF_SIZE, fitInk, inkHeight, inkWidth, isFlat, type FitLimits, type InkMetrics } from './overlay';
 import { centerOn, toWorld, type Viewport } from './viewport';
 import { describePhase as describeInferencePhase } from './inference-state';
+import {
+  createGraphModule,
+  drawGraphModule,
+  graphHit,
+  liesOnRelation,
+  toMathPoints,
+  type GraphModule,
+} from './graph';
 import { canInstallInPlace, currentPlatform, formatSize, isNewer, pickDownload } from './update';
 import type { InferenceStatus, ResourceStatus, UpdateDownload, UpdateStatus } from './types';
 
@@ -112,6 +127,7 @@ import pointerIcon from '@tabler/icons/outline/pointer.svg?raw';
 import handMoveIcon from '@tabler/icons/outline/hand-move.svg?raw';
 import borderStyleIcon from '@tabler/icons/outline/border-style.svg?raw';
 import noteIcon from '@tabler/icons/outline/note.svg?raw';
+import chartLineIcon from '@tabler/icons/outline/chart-line.svg?raw';
 
 const LOW_CONFIDENCE = 0.6;
 const UNKNOWN_CONFIDENCE = 0.45;
@@ -178,7 +194,7 @@ const PRINT_COLOR = '#2A4EC4';
 const DANGER_COLOR = '#c0392b';
 
 /** 纸面上的模式，互斥 */
-type Mode = 'pen' | 'eraser' | 'select' | 'pan' | 'region' | 'note';
+type Mode = 'pen' | 'eraser' | 'select' | 'pan' | 'region' | 'note' | 'graph';
 type EditAction = 'replace' | 'before' | 'after';
 
 interface LineOutcome {
@@ -268,6 +284,15 @@ interface NoteCopy {
   /** 副本字号 */
   size: number;
   arrow: { from: { x: number; y: number }; to: { x: number; y: number } };
+}
+
+/** 函数图象模块里可回退的部分（撤销一条拟合/解析式用） */
+interface GraphSnapshot {
+  relation?: Relation;
+  label?: string;
+  source?: GraphModule['source'];
+  freehand?: { x: number; y: number }[];
+  rowSignature?: string;
 }
 
 interface RowView {
@@ -399,6 +424,7 @@ export function mount(root: HTMLElement): void {
     | { kind: 'regions-clear'; boxes: Box[]; strokesAt: number }
     | { kind: 'row-edit'; edit: RowEdit; strokesAt: number }
     | { kind: 'note-add'; mark?: NoteMark; copy?: NoteCopy; strokesAt: number }
+    | { kind: 'graph-change'; module: GraphModule; before: GraphSnapshot | null; strokesAt: number }
   )[] = [];
   /** 注释：圈 / 划线标记与箭头副本 */
   const noteMarks: NoteMark[] = [];
@@ -413,6 +439,16 @@ export function mount(root: HTMLElement): void {
   /** 每个行签名挂着的副本，与已挂上的副本 id */
   const rowCopies = new Map<string, NoteCopy[]>();
   const attachedCopyIds = new Set<string>();
+  /** 函数图象模块：坐标轴与曲线 */
+  const graphs: GraphModule[] = [];
+  let graphSeq = 0;
+  /** 函数模式下正在拖的手势 */
+  let graphDrag: { id: number; points: { x: number; y: number }[] } | null = null;
+  /** 十字的第一笔（等第二笔交叉成坐标轴） */
+  let pendingGraphAxis: { a: { x: number; y: number }; b: { x: number; y: number }; horizontal: boolean } | null = null;
+  /** 看不懂的曲线，等用户挑「二次函数 / 其他函数」 */
+  let pendingGraphChoice: { moduleId: string; points: { x: number; y: number }[] } | null = null;
+  const graphChoiceEls = new Map<string, HTMLElement>();
   let strokes: Stroke[] = [];
   let active: Stroke | null = null;
   let frame = 0;
@@ -525,6 +561,14 @@ export function mount(root: HTMLElement): void {
         const at = noteCopies.indexOf(top.copy);
         if (at >= 0) noteCopies.splice(at, 1);
       }
+    } else if (top.kind === 'graph-change') {
+      if (top.before === null) {
+        const at = graphs.indexOf(top.module);
+        if (at >= 0) graphs.splice(at, 1);
+        if (pendingGraphChoice?.moduleId === top.module.id) pendingGraphChoice = null;
+      } else {
+        applyGraphSnapshot(top.module, top.before);
+      }
     } else {
       const at = rowEdits.indexOf(top.edit);
       if (at >= 0) rowEdits.splice(at, 1);
@@ -536,6 +580,26 @@ export function mount(root: HTMLElement): void {
   }
 
   // ---------- 行划分 ----------
+
+  /** 函数图象模块的当前状态快照（可回退的部分） */
+  function snapshotGraph(m: GraphModule): GraphSnapshot {
+    return {
+      relation: m.relation,
+      label: m.label,
+      source: m.source,
+      freehand: m.freehand ? m.freehand.slice() : undefined,
+      rowSignature: m.rowSignature,
+    };
+  }
+
+  function applyGraphSnapshot(m: GraphModule, snap: GraphSnapshot): void {
+    delete m.relation;
+    delete m.label;
+    delete m.source;
+    delete m.freehand;
+    delete m.rowSignature;
+    Object.assign(m, snap);
+  }
 
   /** 副本在纸面上的矩形：箭头端点处、基线左下对齐。 */
   function copyRect(copy: NoteCopy): Box {
@@ -686,6 +750,7 @@ export function mount(root: HTMLElement): void {
     }
 
     drawRegions();
+    drawGraphs(rows);
     drawNotes();
     if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor, referenceHeight: activeRef });
     if (mode === 'eraser') drawEraserCursor();
@@ -701,6 +766,182 @@ export function mount(root: HTMLElement): void {
         h: Math.round(r.rect.h),
       })),
     );
+  }
+
+  /** 函数层：坐标轴模块、曲线与手势预览。 */
+  function drawGraphs(rows: readonly RowView[]): void {
+    syncGraphRelations(rows);
+    ctx.save();
+    for (const m of graphs) {
+      drawGraphModule(ctx, m, { axis: '#8a94a3', curve: PRINT_COLOR, label: PRINT_COLOR });
+    }
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = PRINT_COLOR;
+    ctx.lineWidth = 1.5;
+    if (pendingGraphAxis) {
+      ctx.beginPath();
+      ctx.moveTo(pendingGraphAxis.a.x, pendingGraphAxis.a.y);
+      ctx.lineTo(pendingGraphAxis.b.x, pendingGraphAxis.b.y);
+      ctx.stroke();
+    }
+    if (graphDrag && graphDrag.points.length > 1) {
+      ctx.beginPath();
+      graphDrag.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.stroke();
+    }
+    ctx.restore();
+    syncGraphChoice();
+    root.dataset.graphs = JSON.stringify(
+      graphs.map((m) => ({
+        id: m.id,
+        label: m.label ?? '',
+        source: m.source ?? '',
+        relation: !!m.relation,
+        freehand: !!m.freehand,
+        x: Math.round(m.origin.x),
+        y: Math.round(m.origin.y),
+        bx: Math.round(m.box.x),
+        by: Math.round(m.box.y),
+        bw: Math.round(m.box.w),
+        bh: Math.round(m.box.h),
+      })),
+    );
+  }
+
+  /**
+   * 纸面上手写的解析式（y = x、x = y 等）挂到最近的函数图象模块上。
+   *
+   * 写了新解析式就是模块的解析式；那一行被擦掉后解析式也跟着失效。
+   */
+  function syncGraphRelations(rows: readonly RowView[]): void {
+    if (graphs.length === 0) return;
+    const live = new Set(rows.map((r) => r.signature));
+    for (const m of graphs) {
+      if (m.source === 'relation' && m.rowSignature && !live.has(m.rowSignature)) {
+        delete m.relation;
+        delete m.label;
+        delete m.source;
+        delete m.rowSignature;
+      }
+    }
+    for (const row of rows) {
+      const line = findLine(row);
+      if (!line) continue;
+      const parsed = parsedOfLine(line);
+      if (!parsed.ok) continue;
+      const rel = parseRelation(parsed.value);
+      if (!rel) continue;
+      const target = nearestGraph(row.bbox);
+      if (!target) continue;
+      const structured = line.layout && hasStructure(line.layout);
+      const text = structured ? formatLayout(line.layout!) : formatLexemes(line.tokens);
+      if (target.source === 'relation' && target.rowSignature === row.signature && target.label === text) continue;
+      target.relation = rel;
+      target.label = text;
+      target.source = 'relation';
+      target.rowSignature = row.signature;
+      delete target.freehand;
+    }
+  }
+
+  function nearestGraph(box: Box): GraphModule | undefined {
+    let best: GraphModule | undefined;
+    let bestDist = Infinity;
+    for (const m of graphs) {
+      const pad = 140;
+      const near =
+        box.x <= m.box.x + m.box.w + pad &&
+        box.x + box.w >= m.box.x - pad &&
+        box.y <= m.box.y + m.box.h + pad &&
+        box.y + box.h >= m.box.y - pad;
+      if (!near) continue;
+      const d = Math.hypot(box.x + box.w / 2 - m.origin.x, box.y + box.h / 2 - m.origin.y);
+      if (d < bestDist) { bestDist = d; best = m; }
+    }
+    return best;
+  }
+
+  /** 看不懂的曲线：在模块旁边放一个「二次函数 / 其他函数」的小选择。 */
+  function syncGraphChoice(): void {
+    if (pendingGraphChoice && !graphs.some((m) => m.id === pendingGraphChoice!.moduleId)) {
+      pendingGraphChoice = null;
+    }
+    const wanted = pendingGraphChoice
+      ? graphs.find((m) => m.id === pendingGraphChoice!.moduleId)
+      : undefined;
+    for (const [id, el] of [...graphChoiceEls]) {
+      if (!wanted || wanted.id !== id) {
+        el.remove();
+        graphChoiceEls.delete(id);
+      }
+    }
+    if (!wanted) return;
+    let el = graphChoiceEls.get(wanted.id);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'graph-choice';
+      el.dataset.graph = wanted.id;
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      const make = (choice: 'quadratic' | 'other', text: string): HTMLButtonElement => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'graph-choice-btn';
+        btn.dataset.choice = choice;
+        btn.textContent = text;
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          applyGraphChoice(choice);
+        });
+        return btn;
+      };
+      el.appendChild(make('quadratic', '二次函数'));
+      el.appendChild(make('other', '其他函数'));
+      trigLayer.appendChild(el);
+      graphChoiceEls.set(wanted.id, el);
+    }
+    el.style.left = `${Math.max(4, wanted.box.x + view.x)}px`;
+    el.style.top = `${Math.max(4, wanted.box.y + view.y - 42)}px`;
+  }
+
+  /** 用户挑了「二次函数」或「其他函数」。 */
+  function applyGraphChoice(choice: 'quadratic' | 'other'): void {
+    const pending = pendingGraphChoice;
+    if (!pending) return;
+    const module = graphs.find((m) => m.id === pending.moduleId);
+    pendingGraphChoice = null;
+    if (!module) {
+      syncGraphChoice();
+      draw();
+      return;
+    }
+    const before = snapshotGraph(module);
+    if (choice === 'quadratic') {
+      const fit = fitQuadratic(toMathPoints(module, pending.points));
+      if (!fit) {
+        setStatus('这条曲线拟合不出二次函数，换个画法试试', 'warn');
+        draw();
+        return;
+      }
+      const { relation, label } = quadraticRelation(fit.a, fit.b, fit.c);
+      module.relation = relation;
+      module.label = label;
+      module.source = 'fit-quadratic';
+      delete module.freehand;
+      delete module.rowSignature;
+    } else {
+      module.freehand = pending.points.slice();
+      module.label = '其他函数';
+      module.source = 'free';
+      delete module.relation;
+      delete module.rowSignature;
+    }
+    opHistory.push({ kind: 'graph-change', module, before, strokesAt: capture.historySize });
+    updateButtons();
+    draw();
+    flushDraw();
+    if (choice === 'quadratic') setStatus(`已校准成二次函数 ${module.label ?? ''}`, 'done');
+    else setStatus('已保留这条曲线', 'done');
   }
 
   /** 注释层：圈 / 划线的标记、箭头与副本文字。 */
@@ -1248,6 +1489,13 @@ export function mount(root: HTMLElement): void {
   }
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (mode === 'graph') {
+      const point = canvasPoint(e);
+      graphDrag = { id: e.pointerId, points: [point] };
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      e.preventDefault();
+      return;
+    }
     if (mode === 'note') {
       const point = canvasPoint(e);
       noteDrag = { id: e.pointerId, points: [point] };
@@ -1286,6 +1534,11 @@ export function mount(root: HTMLElement): void {
       draw();
       return;
     }
+    if (graphDrag && e.pointerId === graphDrag.id) {
+      graphDrag.points.push(canvasPoint(e));
+      draw();
+      return;
+    }
     if (regionDrag && e.pointerId === regionDrag.id) {
       const point = canvasPoint(e);
       regionDrag.x1 = point.x;
@@ -1308,6 +1561,14 @@ export function mount(root: HTMLElement): void {
       noteDrag = null;
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
       commitNoteGesture(drag.points);
+      return;
+    }
+    if (graphDrag && e.pointerId === graphDrag.id) {
+      const drag = graphDrag;
+      drag.points.push(canvasPoint(e));
+      graphDrag = null;
+      try { canvas.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+      commitGraphGesture(drag.points);
       return;
     }
     if (regionDrag && e.pointerId === regionDrag.id) {
@@ -1337,6 +1598,138 @@ export function mount(root: HTMLElement): void {
     eraserPoint = null;
     draw();
   });
+
+  /**
+   * 函数模式下手势结束：画十字呼出坐标轴，或在坐标轴模块里画一条线。
+   *
+   * 第一笔是横线或竖线时先记着，第二笔垂直交叉就生成坐标轴模块；
+   * 在模块里画的线：贴着已有解析式就自动贴合，直线校准成 y = ax + b，
+   * 其它曲线让用户挑「二次函数」还是「其他函数」。
+   */
+  function commitGraphGesture(points: readonly { x: number; y: number }[]): void {
+    if (points.length < 2) return;
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const x0 = Math.min(...xs);
+    const x1 = Math.max(...xs);
+    const y0 = Math.min(...ys);
+    const y1 = Math.max(...ys);
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const mid = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    const first = points[0]!;
+    const last = points[points.length - 1]!;
+
+    // 落在已有模块里：画的是曲线
+    const target = graphs.find(
+      (m) => graphHit(m, mid, 8) || graphHit(m, first, 8) || graphHit(m, last, 8),
+    );
+    if (target) {
+      commitGraphCurve(target, points);
+      return;
+    }
+    if (w < 24 && h < 24) {
+      setStatus('先画一条横线、再画一条竖线交叉，就能呼出坐标轴');
+      draw();
+      return;
+    }
+    const horizontal = w >= 24 && h <= Math.max(18, w * 0.4);
+    const vertical = h >= 24 && w <= Math.max(18, h * 0.4);
+    if (!horizontal && !vertical) {
+      setStatus('画一个十字（一横一竖交叉）呼出坐标轴；在坐标轴里画线会校准成函数', 'warn');
+      draw();
+      return;
+    }
+    const seg = { a: first, b: last, horizontal };
+    if (!pendingGraphAxis) {
+      pendingGraphAxis = seg;
+      setStatus(horizontal ? '再画一条竖线穿过它，就能呼出坐标轴' : '再画一条横线穿过它，就能呼出坐标轴', 'done');
+      draw();
+      return;
+    }
+    if (pendingGraphAxis.horizontal === seg.horizontal) {
+      pendingGraphAxis = seg;
+      draw();
+      return;
+    }
+    const hSeg = pendingGraphAxis.horizontal ? pendingGraphAxis : seg;
+    const vSeg = pendingGraphAxis.horizontal ? seg : pendingGraphAxis;
+    // 两条线要交叉：横线的 y 落在竖线范围内，竖线的 x 落在横线范围内
+    const hy = (hSeg.a.y + hSeg.b.y) / 2;
+    const hx0 = Math.min(hSeg.a.x, hSeg.b.x);
+    const hx1 = Math.max(hSeg.a.x, hSeg.b.x);
+    const vx = (vSeg.a.x + vSeg.b.x) / 2;
+    const vy0 = Math.min(vSeg.a.y, vSeg.b.y);
+    const vy1 = Math.max(vSeg.a.y, vSeg.b.y);
+    const tol = 12;
+    if (vx < hx0 - tol || vx > hx1 + tol || hy < vy0 - tol || hy > vy1 + tol) {
+      pendingGraphAxis = seg;
+      setStatus('两条线要交叉才会变成坐标轴', 'warn');
+      draw();
+      return;
+    }
+    const module = createGraphModule(
+      `graph-${++graphSeq}`,
+      { a: hSeg.a, b: hSeg.b },
+      { a: vSeg.a, b: vSeg.b },
+    );
+    graphs.push(module);
+    pendingGraphAxis = null;
+    opHistory.push({ kind: 'graph-change', module, before: null, strokesAt: capture.historySize });
+    updateButtons();
+    draw();
+    flushDraw();
+    setStatus('坐标轴放好了：在轴上随手画线校准，或写个 y = ... 解析式', 'done');
+  }
+
+  /** 在已有的坐标轴模块里画了一条线。 */
+  function commitGraphCurve(
+    module: GraphModule,
+    points: readonly { x: number; y: number }[],
+  ): void {
+    if (points.length < 2) return;
+    pendingGraphChoice = null;
+    // 模块已有解析式、又是沿着它画的：自动贴合（重画成解析式曲线）
+    if (module.relation && module.source !== 'free' && liesOnRelation(module, module.relation, points)) {
+      draw();
+      flushDraw();
+      setStatus(`已贴合解析式 ${module.label ?? ''}`, 'done');
+      return;
+    }
+    const kind = describePoints(points);
+    if (!kind.ok) {
+      setStatus('这一笔太短了', 'warn');
+      draw();
+      return;
+    }
+    const before = snapshotGraph(module);
+    const math = toMathPoints(module, points);
+    if (kind.value === 'line') {
+      const fit = fitLine(math);
+      if (!fit) {
+        setStatus('这条线校准不了，画一条不竖直的试试', 'warn');
+        draw();
+        return;
+      }
+      const { relation, label } = lineRelation(fit.a, fit.b);
+      module.relation = relation;
+      module.label = label;
+      module.source = 'fit-line';
+      delete module.freehand;
+      delete module.rowSignature;
+      opHistory.push({ kind: 'graph-change', module, before, strokesAt: capture.historySize });
+      updateButtons();
+      draw();
+      flushDraw();
+      setStatus(`已校准成直线 ${label}`, 'done');
+      return;
+    }
+    // 认不出的曲线：让用户挑二次函数还是其他函数
+    pendingGraphChoice = { moduleId: module.id, points: points.slice() };
+    draw();
+    flushDraw();
+    setStatus('认不出这条曲线：选「二次函数」校准，或「其他函数」保留原样');
+  }
 
   /**
    * 注释模式下手势结束：圈 / 划线选中结果，或者画箭头放一份副本。
@@ -2210,6 +2603,20 @@ export function mount(root: HTMLElement): void {
         host.appendChild(note);
       },
     },
+    {
+      id: 'graph',
+      title: BLOCK_LABELS.graph,
+      icon: chartLineIcon,
+      hasSettings: false,
+      compact: () => {},
+      full: (host) => {
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.textContent =
+          '在空白处画一横一竖交叉，呼出坐标轴；在坐标轴里画直线会校准成 y = ax + b，画曲线会让你选二次函数还是其他函数；旁边写 y = x 这样的解析式，再沿着它画一笔就自动贴合';
+        host.appendChild(note);
+      },
+    },
   ];
 
   const blockOf = (id: BlockId): BlockDef => blocks.find((b) => b.id === id)!;
@@ -2366,6 +2773,9 @@ export function mount(root: HTMLElement): void {
     tapStart = null;
     canvas.style.cursor = next === 'eraser' ? 'none' : next === 'pan' ? 'grab' : next === 'select' ? 'pointer' : 'crosshair';
     regionDrag = null;
+    graphDrag = null;
+    pendingGraphAxis = null;
+    pendingGraphChoice = null;
     draw();
     // 当前工具变了，dock 右组可能要多一个（没置顶时的那个例外）
     renderDock();
@@ -2376,6 +2786,7 @@ export function mount(root: HTMLElement): void {
     if (next === 'pan') setStatus('拖动纸面可以移到任意位置', 'done');
     if (next === 'region') setStatus('拖一个框圈题区；点框删除，横线并行、竖线拆行', 'done');
     if (next === 'note') setStatus('圈或划线选结果，再画个箭头把结果放到箭头处', 'done');
+    if (next === 'graph') setStatus('画一个十字（一横一竖交叉）呼出坐标轴，再在轴里画线', 'done');
   }
 
   /** 清空题区：可以撤销，撤销把清掉的框都还回来。 */
@@ -2567,7 +2978,7 @@ export function mount(root: HTMLElement): void {
   // ---------- dock ----------
 
   /** 纸面上的四种模式里，能当成工具用的那几个。 */
-  const MODE_TOOLS: BlockId[] = ['pen', 'eraser', 'select', 'pan', 'region', 'note'];
+  const MODE_TOOLS: BlockId[] = ['pen', 'eraser', 'select', 'pan', 'region', 'note', 'graph'];
 
   function pinnedIds(): BlockId[] {
     return settings.pinned.filter((id) => BLOCKS.includes(id));
