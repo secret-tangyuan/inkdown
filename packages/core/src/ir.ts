@@ -5,6 +5,8 @@
  * 几何与函数求解共用同一套入口，因此 IR 在此保持可扩展的代数形态。
  */
 
+import type { Rational } from './algebra/rational.js';
+
 export type BinaryOp = 'add' | 'sub' | 'mul' | 'div' | 'pow';
 export type UnaryOp = 'neg' | 'pos';
 
@@ -16,7 +18,10 @@ export const BINARY_SYMBOL: Record<BinaryOp, string> = {
 };
 
 export type Expr =
-  | { kind: 'number'; value: number }
+  /** 数：value 是浮点值；循环小数另带精确分数 exact（0.3̇ 记作 1/3） */
+  | { kind: 'number'; value: number; exact?: Rational }
+  /** 常数：圆周率 π 与自然对数的底 e */
+  | { kind: 'constant'; name: 'pi' | 'e' }
   | { kind: 'binary'; op: BinaryOp; left: Expr; right: Expr }
   | { kind: 'unary'; op: UnaryOp; operand: Expr }
   | { kind: 'variable'; name: string }

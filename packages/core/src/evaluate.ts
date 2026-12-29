@@ -11,6 +11,9 @@ export function evaluate(expr: Expr, context: EvalContext = emptyContext): Resul
     case 'number':
       return ok(expr.value);
 
+    case 'constant':
+      return ok(expr.name === 'pi' ? Math.PI : Math.E);
+
     case 'variable': {
       const v = context.vars[expr.name];
       if (v === undefined) {
