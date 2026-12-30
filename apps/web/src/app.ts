@@ -604,6 +604,8 @@ export function mount(root: HTMLElement): void {
     }
     rebuildOutcomes();
     draw();
+    // 立刻重画：撤销后马上读纸面状态（E2E 的 dataset 与命中区）不该看到上一帧
+    flushDraw();
     renderDetails(computeRows());
     updateButtons();
   }
