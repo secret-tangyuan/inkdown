@@ -17,3 +17,4 @@ export * from './substitute.js';
 export * from './interpret.js';
 export * from './trig.js';
 export * from './grammar.js';
+export * from './plot.js';
