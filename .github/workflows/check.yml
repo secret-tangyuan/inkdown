@@ -23,6 +23,11 @@ env:
   # UnicodeEncodeError，检查因此中断。统一在这里定成 UTF-8。
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: '1'
+  # 端侧符号模型从 models-v1 release 取，取下来的必须与发布时是同一份。
+  # 换模型时改这两行（连同重传 release）—— 文件变了而哈希没跟着改，
+  # 端到端那一步会在下载之后拦下「模型与期望不符」。
+  SYMBOLS_ONNX_SHA256: 8098dbf1d95e8c424ada670ad452dd0dbeae221434f765b48b615da301f7f366
+  SYMBOLS_VOCAB_SHA256: a0a9bdd4dade2749316a1e57795dce08d4a02cfbfc5c0be0456f31f80155351d
 
 jobs:
   sensitive:
@@ -92,6 +97,21 @@ jobs:
             --repo "${{ github.repository }}" \
             --pattern 'symbols.onnx' --pattern 'symbols.vocab.json' \
             --dir models/out --clobber
+
+      # 模型与仓库期望的哈希对不上就失败：别拿一份没量过的权重去跑端到端。
+      - name: 核对端侧符号模型的哈希
+        working-directory: models/out
+        run: |
+          if ! printf '%s  %s\n%s  %s\n' \
+            "$SYMBOLS_ONNX_SHA256" symbols.onnx \
+            "$SYMBOLS_VOCAB_SHA256" symbols.vocab.json | sha256sum -c -; then
+            echo "::error::models-v1 上的模型与仓库期望的不是同一份，请重新上传"
+            echo "期望: symbols.onnx         $SYMBOLS_ONNX_SHA256"
+            echo "期望: symbols.vocab.json   $SYMBOLS_VOCAB_SHA256"
+            echo "实际: symbols.onnx         $(sha256sum symbols.onnx | cut -d' ' -f1)"
+            echo "实际: symbols.vocab.json   $(sha256sum symbols.vocab.json | cut -d' ' -f1)"
+            exit 1
+          fi
 
       # 用例跑的是系统装的 Chrome（runner 镜像里已经有了），
       # --with-deps 装的是它要用的系统库，不是浏览器。
