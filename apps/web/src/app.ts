@@ -27,6 +27,7 @@ import {
   interpretSystem,
   isTrigFn,
   lineRelation,
+  xLineRelation,
   normalizeLexeme,
   parse,
   parseLayout,
@@ -2101,7 +2102,7 @@ export function mount(root: HTMLElement): void {
         draw();
         return;
       }
-      const { relation, label } = lineRelation(fit.a, fit.b);
+      const { relation, label } = fit.vertical ? xLineRelation(fit.k, fit.c) : lineRelation(fit.a, fit.b);
       module.relation = relation;
       module.label = label;
       module.source = 'fit-line';
