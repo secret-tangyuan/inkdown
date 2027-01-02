@@ -1,6 +1,6 @@
 import type { Expr } from '../ir.js';
 import { divideExact, Poly } from './poly.js';
-import { ratIsZero, ratToNumber, rational, type Rational } from './rational.js';
+import { ratIsZero, ratToNumber, rationalOfDecimal, rational, type Rational } from './rational.js';
 
 /**
  * 代数化简。
@@ -59,8 +59,11 @@ function simplifyChildren(expr: Expr): Expr {
  */
 export function toPoly(expr: Expr): Poly | null {
   switch (expr.kind) {
-    case 'number':
-      return Poly.constant(rational(expr.value));
+    case 'number': {
+      // 循环小数带着精确分数；普通小数按十进制写法还原（0.5 是 1/2，不能四舍五入成 1）
+      const exact = expr.exact ?? rationalOfDecimal(expr.value);
+      return exact ? Poly.constant(exact) : null;
+    }
     case 'variable':
       return Poly.variable(expr.name);
     case 'unary': {

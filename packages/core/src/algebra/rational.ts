@@ -100,3 +100,28 @@ export function ratToNumber(a: Rational): number {
 export function ratToString(a: Rational): string {
   return a.d === 1n ? `${a.n}` : `${a.n}/${a.d}`;
 }
+
+/**
+ * 把浮点数按它的十进制写法还原成精确分数（0.5 → 1/2，0.3 → 3/10）。
+ *
+ * 先按 12 位有效数字收一下：0.1 + 0.2 这种浮点噪声不该变成一长串小数的分数。
+ * 不是有限数（Infinity、NaN）返回 null。
+ */
+export function rationalOfDecimal(value: number): Rational | null {
+  if (!Number.isFinite(value)) return null;
+  if (Number.isInteger(value)) return rational(value);
+  const text = String(Number(value.toPrecision(12)));
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
+  if (!m) return null;
+  const sign = m[1] === '-' ? -1n : 1n;
+  const intPart = m[2] ?? '0';
+  const frac = m[3] ?? '';
+  const exp = m[4] ? Number(m[4]) : 0;
+  let digits = intPart + frac;
+  let scale = frac.length - exp;
+  if (scale < 0) {
+    digits += '0'.repeat(-scale);
+    scale = 0;
+  }
+  return rational(sign * BigInt(digits), 10n ** BigInt(scale));
+}

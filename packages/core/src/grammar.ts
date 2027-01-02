@@ -149,6 +149,21 @@ export function stepGrammar(state: GrammarState, symbol: string): GrammarState |
     return null;
   }
 
+  // 圆周率 π：一个操作数；紧跟在数后面是隐式相乘（2π）
+  if (sym === 'π') {
+    if (s.expect === 'operand') {
+      completeOperand(top, 'expr');
+      s.expect = 'operator';
+      s.inNumber = false;
+      return s;
+    }
+    if (s.expect === 'operator') {
+      completeOperand(top, 'expr');
+      return s;
+    }
+    return null;
+  }
+
   // 函数名（整体一个符号，如词表里的 \sin）：后面必须跟括号
   if (FUNCTIONS.includes(sym)) {
     if (s.expect !== 'operand') return null;
@@ -333,8 +348,8 @@ export function grammarCost(state: GrammarState, symbol: string): GrammarStep {
   }
   // 可疑：这一步虽然走得通，但走法有点勉强
   const isLetter = /^[a-zA-Z]$/.test(sym);
-  if (isLetter && state.expect === 'operator') {
-    // 隐式相乘：2x。求值层不认 "2xy"，写法也少见
+  if ((isLetter || sym === 'π') && state.expect === 'operator') {
+    // 隐式相乘：2x、2π。求值层不认 "2xy"，写法也少见
     return { state: next, cost: GRAMMAR_SUSPICIOUS };
   }
   // 一元正负号：合法的，但整行以它开头多半是没写完。

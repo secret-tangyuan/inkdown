@@ -84,6 +84,7 @@ export function hasVariable(expr: Expr): boolean {
     case 'variable':
       return true;
     case 'number':
+    case 'constant':
       return false;
     case 'binary':
       return hasVariable(expr.left) || hasVariable(expr.right);
