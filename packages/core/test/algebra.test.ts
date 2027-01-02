@@ -89,10 +89,10 @@ describe('解方程', () => {
     if (!out.ok) expect(out.error.message).toContain('一元一次与二次');
   });
 
-  it('多个未知量这轮不解', () => {
+  it('多个未知量单个方程解不出唯一的值', () => {
     const out = solveEquation(parsed('x + y = 3'));
     expect(out.ok).toBe(false);
-    if (!out.ok) expect(out.error.message).toContain('一元');
+    if (!out.ok) expect(out.error.message).toContain('多个未知数');
   });
 
   it('恒等式解不出值', () => {
