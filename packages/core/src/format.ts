@@ -14,6 +14,11 @@ export function format(expr: Expr): string {
       return formatNumber(expr.value);
     case 'constant':
       return expr.name === 'pi' ? 'π' : 'e';
+    case 'degree': {
+      const inner = format(expr.operand);
+      const text = needsParens(expr.operand) ? `(${inner})` : inner;
+      return `${text}°`;
+    }
     case 'variable':
       return expr.name;
     case 'unary': {

@@ -27,6 +27,7 @@ export type ValueSet = readonly number[];
 export interface MultiEvalContext {
   vars: Readonly<Record<string, ValueSet>>;
   fns: EvalContext['fns'];
+  trigUnit?: EvalContext['trigUnit'];
 }
 
 /** 把单值上下文变成多值上下文：每个变量只有一个候选。 */
@@ -90,7 +91,11 @@ export function evaluateAll(
   for (const combo of combos) {
     const single: Record<string, number> = {};
     for (const [name, value] of Object.entries(combo)) single[name] = value;
-    const out = evaluate(expr, { vars: single, fns: context.fns });
+    const out = evaluate(expr, {
+      vars: single,
+      fns: context.fns,
+      ...(context.trigUnit ? { trigUnit: context.trigUnit } : {}),
+    });
     if (!out.ok) {
       if (firstError === null) firstError = out.error.message;
       continue;
@@ -124,7 +129,11 @@ export function evaluateCombos(
   for (const combo of combos) {
     const single: Record<string, number> = {};
     for (const [name, value] of Object.entries(combo)) single[name] = value;
-    const r = evaluate(expr, { vars: single, fns: context.fns });
+    const r = evaluate(expr, {
+      vars: single,
+      fns: context.fns,
+      ...(context.trigUnit ? { trigUnit: context.trigUnit } : {}),
+    });
     if (!r.ok) continue;
     out.push({ combo, value: r.value });
   }

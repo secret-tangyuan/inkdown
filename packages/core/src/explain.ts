@@ -29,6 +29,12 @@ function walk(expr: Expr, steps: string[], ctx: EvalContext): number {
       return expr.value;
     case 'constant':
       return expr.name === 'pi' ? Math.PI : Math.E;
+    case 'degree': {
+      const inner = walk(expr.operand, steps, ctx);
+      const value = (inner * Math.PI) / 180;
+      steps.push(`${formatNumber(inner)}° = ${formatNumber(value)}（弧度）`);
+      return value;
+    }
     case 'variable': {
       // 上下文里定了值的变量，中间值就是那个值：不是 NaN
       const v = ctx.vars[expr.name];

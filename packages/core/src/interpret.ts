@@ -2,10 +2,11 @@ import { err, ok, type Result } from './errors.js';
 import { checkEquation, checkInequality, readAssignment } from './equation.js';
 import { evaluate } from './evaluate.js';
 import { format, formatNumber } from './format.js';
-import type { EvalContext, Expr } from './ir.js';
+import type { EvalContext, Expr, TrigUnit } from './ir.js';
 import { evaluateAll } from './multi.js';
 import { solveEquation, solveRelation } from './algebra/solve.js';
 import { substitute, varsIn } from './substitute.js';
+import { angleValue, solveTrigEquation } from './trig.js';
 
 /**
  * 解释器：这一行式子该怎么读。
@@ -42,6 +43,8 @@ export interface InterpretContext {
   vars: Record<string, number[]>;
   /** 函数绑定 */
   fns?: EvalContext['fns'];
+  /** 三角函数按弧度还是角度读，默认弧度 */
+  trigUnit?: TrigUnit;
 }
 
 /** 读出来的意思。 */
@@ -97,7 +100,11 @@ function singleContext(context: InterpretContext): EvalContext {
   for (const [name, list] of Object.entries(context.vars)) {
     if (list.length) vars[name] = list[0]!;
   }
-  return { vars, fns: context.fns ?? {} };
+  return {
+    vars,
+    fns: context.fns ?? {},
+    ...(context.trigUnit ? { trigUnit: context.trigUnit } : {}),
+  };
 }
 
 /** 候选值写成一串：x=2|x=-2。 */
@@ -197,8 +204,26 @@ const equation: Interpreter = {
   id: 'equation',
   label: '方程',
   applies: (expr) => expr.kind === 'equation',
-  run: (expr) => {
+  run: (expr, context) => {
     if (expr.kind !== 'equation') return err({ code: 'syntax', message: '这不是方程' });
+    // 三角方程（sin x = 1/2）先走固定比值表：解出来的角按当前单位写
+    const unit = context.trigUnit ?? 'rad';
+    const trig = solveTrigEquation(expr, unit);
+    if (!trig.ok) return trig;
+    if (trig.value) {
+      const solved = trig.value;
+      return ok({
+        id: 'equation',
+        key: `${solved.variable}=${solved.text}`,
+        result: `${solved.variable}${solved.approximate ? '≈' : '='}${solved.text}`,
+        answer: true,
+        uses: {},
+        // 角度制下定下来的就是度数（sin x = 1/2 定下 x = 30）——
+        // 下面一行 sin x 在角度制里直接拿 30 去算
+        defines: { [solved.variable]: [angleValue(solved.rad, unit)] },
+        unsure: true,
+      });
+    }
     const solved = solveEquation(expr);
     if (!solved.ok) return solved;
     // 解出来的是"变量 = 值"，与赋值同一种说法
@@ -292,7 +317,11 @@ const evaluateExpr: Interpreter = {
     // 有多值变量时逐个组合算：x 可以是 2，也可以是 3
     const multi = used.some((name) => (context.vars[name]?.length ?? 0) > 1);
     if (multi) {
-      const all = evaluateAll(expr, { vars: context.vars, fns: context.fns ?? {} });
+      const all = evaluateAll(expr, {
+        vars: context.vars,
+        fns: context.fns ?? {},
+        ...(context.trigUnit ? { trigUnit: context.trigUnit } : {}),
+      });
       if (!all.ok) return all;
       const values = all.value;
       return ok({

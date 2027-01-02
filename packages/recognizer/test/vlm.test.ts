@@ -14,6 +14,11 @@ describe('多模态输出的符号切分', () => {
     expect(texts('24 \\div 6')).toEqual(['24', '/', '6']);
   });
 
+  it('三角函数与度号要能识别', () => {
+    expect(texts('\\sin 30^\\circ')).toEqual(['sin', '30', '°']);
+    expect(texts('\\cos 60\\degree')).toEqual(['cos', '60', '°']);
+  });
+
   it('左右括号不产生多余符号', () => {
     expect(texts('\\left( 1 + 2 \\right)')).toEqual(['(', '1', '+', '2', ')']);
   });
