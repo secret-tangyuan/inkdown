@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { useTool, waitRecognized, waitRecognizing, withoutGuide, withoutVlm } from './support';
+import { useTool, waitFrame, waitRecognized, waitRecognizing, withoutGuide, withoutVlm } from './support';
 
 test.beforeEach(async ({ page }) => {
   await withoutVlm(page);
@@ -265,6 +265,8 @@ test('覆盖原位：规整后的符号贴合原来写的位置', async ({ page 
   await page.goto('/');
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
+  // 纸面是下一帧才画的：等这一帧画完再量，不然量到的是识别前的旧画面
+  await waitFrame(page);
 
   // 只看式子这一段（结果"= 2"接在右边），量规整后墨迹的包围盒
   const ink = await page.evaluate(() => {

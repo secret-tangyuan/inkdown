@@ -1436,9 +1436,16 @@ export function mount(root: HTMLElement): void {
     recognizing = true;
     const started = performance.now();
     setStatus('识别中');
+    let batch: Stroke[] | null = null;
     try {
       if (!recognizer) recognizer = await createRecognizer();
-      const result = await recognizer.recognize(strokes, { rowEdits });
+      // 这次识别认的是哪一批笔迹：识别是异步的，算完时用户可能又写了新的一笔
+      batch = strokes;
+      const result = await recognizer.recognize(batch, { rowEdits });
+
+      // 算的过程中笔迹又变了：这份结果对应的是旧笔迹，不能盖到新笔迹上；
+      // 也别报"已识别"（否则等结果的一方会以为算的是最新这笔）。新笔迹的识别随后会跑
+      if (strokes !== batch) return;
 
       lastResult = result;
       rebuildOutcomes();
@@ -1449,13 +1456,14 @@ export function mount(root: HTMLElement): void {
       renderDetails(computeRows());
       setStatus(`识别完成 · ${formatElapsed(elapsed)}`, result.note ? 'warn' : 'done');
       // 这一批笔迹的结果出来了：E2E 靠它判断结果是不是当前的
-      recognizedCount = strokes.length;
+      recognizedCount = batch.length;
       publishDebug();
     } catch (error) {
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
       setStatus(`识别失败 · ${formatElapsed(elapsed)}`, 'error');
-      recognizedCount = strokes.length;
+      // 失败的若已是旧笔迹，留给新笔迹那一轮去报；失败的正是当前这批才记数
+      if (!batch || strokes === batch) recognizedCount = strokes.length;
       publishDebug();
       console.error('识别失败', error);
     } finally {
