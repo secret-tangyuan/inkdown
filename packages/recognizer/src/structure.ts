@@ -184,23 +184,34 @@ export function detectScripts(
       if (isScriptMark(marks[j]!, charHeight)) scriptCount++;
       j++;
     }
-    const run = marks.slice(i, j);
-    const baseIndex = i - 1;
-    const base = baseIndex >= 0 ? marks[baseIndex]! : undefined;
-
     // 一整串只有横杠（负号、等号）不是角标：至少得有一个角标字
-    if (base && scriptCount > 0 && isBaseSize(base.box, charHeight)) {
-      const gap = run[0]!.box.x - (base.box.x + base.box.w);
-      const position = scriptPosition(run, base, metrics);
-      if (position && gap >= -charHeight * 0.1 && gap <= charHeight * SCRIPT_GAP_RATIO) {
-        pairs.push({
-          base: extendBase(marks, baseIndex, charHeight),
-          mark: Array.from({ length: j - i }, (_, k) => i + k),
-          position,
-        });
+    // 先按整串判；判不上就从尾部去掉不是角标字的块（普通高度的减号）再判。
+    // 上标后面紧跟一个普通减号时（2³ − 4），整串位置判据不成立，
+    // 但上标本身不该跟着丢 —— 减号不是这一串的一部分
+    let end = j;
+    let paired = false;
+    while (scriptCount > 0) {
+      const run = marks.slice(i, end);
+      const baseIndex = i - 1;
+      const base = baseIndex >= 0 ? marks[baseIndex]! : undefined;
+      if (base && isBaseSize(base.box, charHeight)) {
+        const gap = run[0]!.box.x - (base.box.x + base.box.w);
+        const position = scriptPosition(run, base, metrics);
+        if (position && gap >= -charHeight * 0.1 && gap <= charHeight * SCRIPT_GAP_RATIO) {
+          pairs.push({
+            base: extendBase(marks, baseIndex, charHeight),
+            mark: Array.from({ length: end - i }, (_, k) => i + k),
+            position,
+          });
+          paired = true;
+          break;
+        }
       }
+      if (end <= i + 1 || isScriptMark(marks[end - 1]!, charHeight)) break;
+      end--;
     }
-    i = j;
+    // 配上了就跳过这一段；没配上只前进一块，让后面的角标块还有机会单独成对
+    i = paired ? end : i + 1;
   }
 
   return pairs;
