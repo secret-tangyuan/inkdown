@@ -143,7 +143,8 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
     // 竖式：几行右对齐、上下叠着，x 投影切不开。
     // 直接按检测出的行分块识别 —— 不经过 buildShapes：
     // 除号的横杠夹着上下两点，先认形状会被当成分数线。
-    // 只是"上下摞着"而没有运算符的（比如分式）不算竖式，照旧往下走 buildLayout。
+    // 只是"上下摞着"而没有运算符的（比如分式）不算竖式，照旧往下走 buildLayout，
+    // 不经过下面的求解器（列检测器判成竖式骨架的行整行交回老路）。
     const column = scripted ? null : detectColumnLayout(row.strokes, metrics.charHeight);
     if (column) {
       const built = await buildColumn(column, metrics, classify, options.refineSegmentation === false);
@@ -157,7 +158,7 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
         };
       }
     }
-    if (!scripted && options.solver !== false) {
+    if (!column && !scripted && options.solver !== false) {
       const scene = buildScene(row);
       const resolved = await resolveScene(scene, {
         classify: classifyCandidates,
