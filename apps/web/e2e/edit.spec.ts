@@ -171,7 +171,10 @@ test('长减号规整后盖住原来那么长', async ({ page }) => {
   await waitRecognized(page);
 
   // 减号写在页面 y=210（画布内 y=160），x 110–170
-  const runs = await inkRuns(page, 100, 182, 145, 175);
+  // 扫描区右边界取 176：减号原墨迹到 170、规整后的字形墨迹不超出 172，
+  // 而第二个「1」的字形左缘最坏约 180.6（贴着 182 偶尔会扫进来变成 2 段），
+  // 两边各留一点余量
+  const runs = await inkRuns(page, 100, 176, 145, 175);
   expect(runs).toHaveLength(1);
   expect(runs[0]![1] - runs[0]![0]).toBeGreaterThanOrEqual(54);
 });
