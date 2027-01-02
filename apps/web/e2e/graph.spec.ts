@@ -28,6 +28,11 @@ const equals = (x: number, y: number): [number, number][][] => [
   [[x, y], [x + 26, y]],
   [[x, y + 14], [x + 26, y + 14]],
 ];
+/** 数字 3：两段弧。 */
+const three = (x: number, y: number): [number, number][][] => [
+  [[x, y], [x + 14, y - 3], [x + 24, y + 8], [x + 14, y + 18]],
+  [[x + 14, y + 18], [x + 24, y + 28], [x + 10, y + 40]],
+];
 
 /** 切到函数模式：没置顶，从工具柜里切过去。 */
 async function useGraphMode(page: Page): Promise<void> {
@@ -254,4 +259,40 @@ test('解析式绑定后撤掉那一行，手画的线还在', async ({ page }) 
   expect(restored.source).toBe('fit-line');
   expect(restored.relation).toBe(true);
   expect(restored.label).toBe(drawnLabel);
+});
+
+test('写在坐标轴旁边的 x = 3 是赋值，不会被当成解析式挂上去', async ({ page }) => {
+  await page.goto('/');
+  const canvas = (await page.locator('#ink').boundingBox())!;
+  await useGraphMode(page);
+  await drawCross(page, canvas, 200, 270);
+
+  // 坐标轴上方写 x = 3：这是给变量赋值，不是解析式
+  await useTool(page, 'pen');
+  await write(page, [
+    ...xMark(canvas.x + 150, canvas.y + 70),
+    ...equals(canvas.x + 190, canvas.y + 85),
+    ...three(canvas.x + 235, canvas.y + 60),
+  ]);
+  await waitRecognized(page);
+  const after = (await graphs(page))[0]!;
+  expect(after.source).toBe('');
+  expect(after.relation).toBe(false);
+  expect(after.label).toBe('');
+
+  // 确认读到的确实是 x = 3 —— 而不是没认出来才没绑上
+  await page.click('#btn-settings');
+  await expect(page.locator('#settings-panel .detail-title').first()).toContainText(/x\s*=\s*3/);
+  await page.click('#btn-settings-close');
+
+  // 下方再写一行 y = x：照常绑到模块上
+  await write(page, [
+    ...yMark(canvas.x + 150, canvas.y + 400),
+    ...equals(canvas.x + 190, canvas.y + 415),
+    ...xMark(canvas.x + 235, canvas.y + 400),
+  ]);
+  await waitRecognized(page);
+  const bound = (await graphs(page))[0]!;
+  expect(bound.source).toBe('relation');
+  expect(bound.label).toMatch(/y\s*=\s*x/);
 });

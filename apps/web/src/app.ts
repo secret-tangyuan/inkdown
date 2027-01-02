@@ -947,6 +947,9 @@ export function mount(root: HTMLElement): void {
       if (!parsed.ok) continue;
       const rel = parseRelation(parsed.value);
       if (!rel) continue;
+      // 右边没有变量的（x = 3、y = 2）更像是给变量赋值，不是解析式：别挂到坐标轴上。
+      // 想画竖线 x = 3，手画一条竖线就会校准成 x = c。
+      if (varsIn(rel.expr).length === 0) continue;
       const structured = line.layout && hasStructure(line.layout);
       const text = structured ? formatLayout(line.layout!) : formatLexemes(line.tokens);
       relations.push({ signature: row.signature, rel, text, bbox: row.bbox });
