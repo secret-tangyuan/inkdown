@@ -1290,6 +1290,11 @@ python tools/pack_resources.py --out dist/resources --upload resources-v1
 gh release upload models-v1 models/out/vlm-v2-q4.gguf models/out/symbols.onnx models/out/symbols.vocab.json --clobber
 ```
 
+**换了端侧模型要同步改 workflow 里的哈希**：`.github/workflows/check.yml` 顶部的
+`SYMBOLS_ONNX_SHA256` 与 `SYMBOLS_VOCAB_SHA256` 是 CI 对 `models-v1` 上
+`symbols.onnx` 与 `symbols.vocab.json` 的期望值，端到端那步下载后会核对 ——
+对不上就失败，CI 会拦下"模型与期望不符"（别只重传 release 却忘了改这两个哈希）。
+
 视觉投影器与 llama 运行库是公开权重，CI 直接从官方地址取。
 
 CI 上的坑：
