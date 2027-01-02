@@ -1846,7 +1846,7 @@ export function mount(root: HTMLElement): void {
       const parts = bound.map(([name, list]) => `${name}=${list.map(formatNumber).join(' 或 ')}`);
       notes.push(`题区里 ${parts.join('，')}，已代入`);
     }
-    // 竖式乘除：写出逐列过程
+    // 竖式：写出逐列过程（加减乘除都有）
     if (o.line.column && o.line.column.last) {
       for (const step of columnSteps(o.line.column.op, o.line.column.top, o.line.column.bottom)) {
         notes.push(step);
