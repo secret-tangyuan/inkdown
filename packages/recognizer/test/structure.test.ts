@@ -105,6 +105,49 @@ describe('上下标的判据', () => {
     expect(pairs).toHaveLength(0);
   });
 
+  it('上标后面跟普通减号，减号不算进上标', () => {
+    // "2³ − 4"：减号跟正文一样高，不是上标的一部分
+    const pairs = detectScripts(
+      [
+        mark(0, 0, 30, 60, '2'),
+        mark(34, -5, 18, 26, '3'),
+        mark(70, 42, 24, 2, '-', [stroke('minus', 70, 43, 94, 43)]),
+        mark(105, 0, 26, 60, '4'),
+      ],
+      line(60, 60),
+    );
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.position).toBe('sup');
+    expect(pairs[0]!.base).toEqual([0]);
+    expect(pairs[0]!.mark).toEqual([1]);
+  });
+
+  it('抬高的减号跟着小数字一起算上标（2⁻¹）', () => {
+    const pairs = detectScripts(
+      [
+        mark(0, 0, 30, 60, '2'),
+        mark(36, -2, 16, 2, '-', [stroke('minus', 36, -1, 52, -1)]),
+        mark(56, -5, 12, 24, '1'),
+      ],
+      line(60, 60),
+    );
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]!.position).toBe('sup');
+    expect(pairs[0]!.base).toEqual([0]);
+    expect(pairs[0]!.mark).toEqual([1, 2]);
+  });
+
+  it('基座后面只有一根扁横杠，不是角标', () => {
+    const pairs = detectScripts(
+      [
+        mark(0, 0, 30, 60, '1'),
+        mark(36, 42, 24, 2, '-', [stroke('minus', 36, 43, 60, 43)]),
+      ],
+      line(60, 60),
+    );
+    expect(pairs).toHaveLength(0);
+  });
+
   it('基座往前吞掉紧挨着的数位', () => {
     // "12³"：基座是 1 与 2 两个数位，不是只有��� 2
     const pairs = detectScripts(

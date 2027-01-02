@@ -11,7 +11,8 @@ import type { ScoreWeights } from '../score.js';
 import { resolveScene, type Glyph } from '../resolve.js';
 import { getTuning } from '../tuning.js';
 import { rowMetrics, type RowMetrics } from '../metrics.js';
-import { buildShapes, detectScripts, type Group } from '../structure.js';
+import { buildShapes, detectScripts, foldScriptChildren, type Group } from '../structure.js';
+import { isFlatMark } from '../lines.js';
 import { detectColumnLayout, type ColumnLayout } from '../column.js';
 import { attachColumns } from '../region.js';
 import { refineSegments, type Segment, type SymbolClassifier, type SyntaxInfo } from '../decode.js';
@@ -345,8 +346,11 @@ async function buildLayout(
     tokens.push(...body.tokens);
   }
 
-  const box = unionBoxes(children.map((c) => c.box));
-  return { node: { kind: 'row', box, children }, tokens, column: column0 };
+  // 上标是个结构（2 的 2 分之 1 次方）时，classifyGroup 只认普通符号里的角标 ——
+  // 在整行节点之间再折一遍：抬起来的小块折成角标
+  const folded = foldScriptChildren(children, metrics);
+  const box = unionBoxes(folded.map((c) => c.box));
+  return { node: { kind: 'row', box, children: folded }, tokens, column: column0 };
 }
 
 /**
@@ -438,7 +442,10 @@ async function classifyGroup(
     }
 
     const baseLeaves = pair.base.map(leafOf);
-    const markLeaves = pair.mark.map(leafOf);
+    // 角标里的扁横线是负号：孤立的一根小横线常被认成点，几何上它就是减号
+    const markLabelOf = (k: number): string =>
+      isFlatMark(results[k]!.segment.strokes, metrics.charHeight) ? '-' : results[k]!.guess.label;
+    const markLeaves = pair.mark.map((k) => ({ ...leafOf(k), text: markLabelOf(k) }));
     const baseNode: LayoutNode = {
       kind: 'row',
       box: unionBoxes(baseLeaves.map((n) => n.box)),
@@ -458,7 +465,8 @@ async function classifyGroup(
     });
     for (const k of [...pair.base, ...pair.mark]) {
       const { segment, guess } = results[k]!;
-      tokens.push({ text: guess.label, confidence: guess.confidence, bbox: segment.box });
+      const text = pair.mark.includes(k) ? markLabelOf(k) : guess.label;
+      tokens.push({ text, confidence: guess.confidence, bbox: segment.box });
     }
     i = pair.mark[pair.mark.length - 1]! + 1;
   }
