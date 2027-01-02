@@ -140,10 +140,25 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
     // 但符号 −1.0、结构签名 −2.9 —— 结构签名退步，划不来。
     // 求解器自己也会认角标（几何没认出来的那种行），只是带角标的行不走它。
     const scripted = hasScript(row.strokes, metrics);
-    // 竖式也是结构：几行右对齐、上下叠着，x 投影切不开。
-    // 求解器是横排的行 —— 竖式走老路（列检测器认得出骨架）。
+    // 竖式：几行右对齐、上下叠着，x 投影切不开。
+    // 直接按检测出的行分块识别 —— 不经过 buildShapes：
+    // 除号的横杠夹着上下两点，先认形状会被当成分数线。
+    // 只是"上下摞着"而没有运算符的（比如分式）不算竖式，照旧往下走 buildLayout，
+    // 不经过下面的求解器（列检测器判成竖式骨架的行整行交回老路）。
     const column = scripted ? null : detectColumnLayout(row.strokes, metrics.charHeight);
-    if (!scripted && !column && options.solver !== false) {
+    if (column) {
+      const built = await buildColumn(column, metrics, classify, options.refineSegmentation === false);
+      if (built.column) {
+        return {
+          id: row.id,
+          tokens: built.tokens,
+          bbox: row.box,
+          layout: built.node,
+          column: built.column,
+        };
+      }
+    }
+    if (!column && !scripted && options.solver !== false) {
       const scene = buildScene(row);
       const resolved = await resolveScene(scene, {
         classify: classifyCandidates,
@@ -376,12 +391,16 @@ async function buildColumn(
     texts.push(built.tokens.map((t) => t.text));
   }
 
-  const opIndex = texts.findIndex((row) => row[0] === '+' || row[0] === '-');
+  const opIndex = texts.findIndex(
+    (row) => row[0] === '+' || row[0] === '-' || row[0] === '×' || row[0] === '/' || row[0] === '÷',
+  );
   if (opIndex < 1) {
     return { node: { kind: 'column', box: column.box, rows }, tokens };
   }
 
-  const op = texts[opIndex]![0] as '+' | '-';
+  // 词表里的除号是 \div，到内部记号成了 '/'；竖式里它就是除法
+  const rawOp = texts[opIndex]![0]!;
+  const op = (rawOp === '/' ? '÷' : rawOp) as '+' | '-' | '×' | '÷';
   const top = texts[opIndex - 1]!.join('');
   const bottom = texts[opIndex]!.slice(1).join('');
   const result = columnCompute(op, top, bottom);
