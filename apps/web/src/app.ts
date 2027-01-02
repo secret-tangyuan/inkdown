@@ -100,6 +100,7 @@ import { describePhase as describeInferencePhase } from './inference-state';
 import {
   createGraphModule,
   drawGraphModule,
+  graphDistance,
   graphHit,
   liesOnRelation,
   toMathPoints,
@@ -297,6 +298,7 @@ interface GraphSnapshot {
   source?: GraphModule['source'];
   freehand?: { x: number; y: number }[];
   rowSignature?: string;
+  own?: GraphModule['own'];
 }
 
 interface RowView {
@@ -447,7 +449,8 @@ export function mount(root: HTMLElement): void {
   let pendingGraphAxis: { a: { x: number; y: number }; b: { x: number; y: number }; horizontal: boolean } | null = null;
   /** 看不懂的曲线，等用户挑「二次函数 / 其他函数」 */
   let pendingGraphChoice: { moduleId: string; points: { x: number; y: number }[] } | null = null;
-  const graphChoiceEls = new Map<string, HTMLElement>();
+  /** 选中的坐标轴模块（Delete / 弹出条里的「删除」删它） */
+  let selectedGraphId: string | null = null;
   let strokes: Stroke[] = [];
   /** 最近一次识别完时的笔迹数：E2E 靠它判断"结果是不是当前的" */
   let recognizedCount = 0;
@@ -608,7 +611,10 @@ export function mount(root: HTMLElement): void {
       ? '在空白处画一条箭头，把结果抄过去（点一下空白取消）'
       : '圈住一个结果，再画箭头把结果抄到别处；点标记或副本可以删除';
   }
-  function graphHint(): string | null { return null; }
+  function graphHint(): string | null {
+    if (pendingGraphAxis) return '再画一条垂直的线，十字的交点就是原点（点一下空白取消）';
+    return '画一横一竖两条线呼出坐标轴；在坐标轴里画线会校准成函数；点坐标轴可以删除';
+  }
   function geoHint(): string | null { return null; }
   function refreshHint(): void {
     modeHint.set(mode === 'note' ? noteHint() : mode === 'graph' ? graphHint() : mode === 'geo' ? geoHint() : null);
@@ -650,6 +656,8 @@ export function mount(root: HTMLElement): void {
 
   function afterStep(e: TimelineEntry): void {
     // 必须同步重画：以前撤销后立刻读界面状态会读到上一帧
+    refreshGraphRelations();
+    syncGraphChip();
     flushDraw();
     renderDetails(computeRows());
     updateButtons();
@@ -704,6 +712,7 @@ export function mount(root: HTMLElement): void {
       source: m.source,
       freehand: m.freehand ? m.freehand.slice() : undefined,
       rowSignature: m.rowSignature,
+      own: m.own ? { ...m.own, freehand: m.own.freehand?.slice() } : undefined,
     };
   }
 
@@ -713,7 +722,9 @@ export function mount(root: HTMLElement): void {
     delete m.source;
     delete m.freehand;
     delete m.rowSignature;
+    delete m.own;
     Object.assign(m, snap);
+    if (snap.own) m.own = { ...snap.own, freehand: snap.own.freehand?.slice() };
   }
 
   function computeRows(): RowView[] {
@@ -872,7 +883,7 @@ export function mount(root: HTMLElement): void {
     }
 
     drawRegions();
-    drawGraphs(rows);
+    drawGraphs();
     drawNotes();
     if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor, referenceHeight: activeRef });
     if (mode === 'eraser') drawEraserCursor();
@@ -881,12 +892,18 @@ export function mount(root: HTMLElement): void {
     publishDebug();
   }
 
-  /** 函数层：坐标轴模块、曲线与手势预览。 */
-  function drawGraphs(rows: readonly RowView[]): void {
-    syncGraphRelations(rows);
+  /** 函数层：坐标轴模块、曲线与手势预览。只画，不改状态。 */
+  function drawGraphs(): void {
     ctx.save();
     for (const m of graphs) {
-      drawGraphModule(ctx, m, { axis: '#8a94a3', curve: PRINT_COLOR, label: PRINT_COLOR });
+      drawGraphModule(ctx, m, {
+        axis: '#8a94a3',
+        curve: PRINT_COLOR,
+        label: PRINT_COLOR,
+        view,
+        active: mode === 'graph',
+        selected: m.id === selectedGraphId,
+      });
     }
     ctx.setLineDash([6, 5]);
     ctx.strokeStyle = PRINT_COLOR;
@@ -903,25 +920,26 @@ export function mount(root: HTMLElement): void {
       ctx.stroke();
     }
     ctx.restore();
-    syncGraphChoice();
   }
 
+  /** 解析式挂到模块上的最大矩形距离 */
+  const GRAPH_BIND_DISTANCE = 140;
+
   /**
-   * 纸面上手写的解析式（y = x、x = y 等）挂到最近的函数图象模块上。
+   * 把纸面上手写的解析式挂到最近的函数图象模块上。
    *
-   * 写了新解析式就是模块的解析式；那一行被擦掉后解析式也跟着失效。
+   * 状态更新只在这里做，不在绘制里：识别结果出来、题区重算、新建模块、
+   * 撤销/重做之后调用。解析式与用户自己画的曲线分两层：
+   * 绑定解析式时先把当前显示的曲线存进 `own`，那一行没了就恢复 `own`。
    */
-  function syncGraphRelations(rows: readonly RowView[]): void {
+  function refreshGraphRelations(): void {
     if (graphs.length === 0) return;
+    const rows = computeRows();
     const live = new Set(rows.map((r) => r.signature));
     for (const m of graphs) {
-      if (m.source === 'relation' && m.rowSignature && !live.has(m.rowSignature)) {
-        delete m.relation;
-        delete m.label;
-        delete m.source;
-        delete m.rowSignature;
-      }
+      if (m.source === 'relation' && m.rowSignature && !live.has(m.rowSignature)) restoreOwn(m);
     }
+    const relations: { signature: string; rel: Relation; text: string; bbox: Box }[] = [];
     for (const row of rows) {
       const line = findLine(row);
       if (!line) continue;
@@ -929,77 +947,145 @@ export function mount(root: HTMLElement): void {
       if (!parsed.ok) continue;
       const rel = parseRelation(parsed.value);
       if (!rel) continue;
-      const target = nearestGraph(row.bbox);
-      if (!target) continue;
       const structured = line.layout && hasStructure(line.layout);
       const text = structured ? formatLayout(line.layout!) : formatLexemes(line.tokens);
-      if (target.source === 'relation' && target.rowSignature === row.signature && target.label === text) continue;
-      target.relation = rel;
-      target.label = text;
-      target.source = 'relation';
-      target.rowSignature = row.signature;
-      delete target.freehand;
+      relations.push({ signature: row.signature, rel, text, bbox: row.bbox });
+    }
+    if (relations.length === 0) return;
+
+    // 已经绑着、而且那一行还在的模块：保持绑定，不被别的行抢走
+    const boundModules = new Set<GraphModule>();
+    const boundRows = new Set<string>();
+    for (const m of graphs) {
+      if (m.source !== 'relation' || !m.rowSignature) continue;
+      const match = relations.find((r) => r.signature === m.rowSignature);
+      if (!match) continue;
+      bindRelation(m, match.rel, match.text, match.signature);
+      boundModules.add(m);
+      boundRows.add(match.signature);
+    }
+
+    // 其余解析式行：各找最近的空闲模块，多个行争同一个模块时近的那一行胜出
+    const candidates: { r: (typeof relations)[number]; m: GraphModule; d: number }[] = [];
+    for (const r of relations) {
+      if (boundRows.has(r.signature)) continue;
+      const m = nearestGraph(r.bbox, boundModules);
+      if (!m) continue;
+      candidates.push({ r, m, d: graphDistance(m, r.bbox) });
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    for (const { m, r } of candidates) {
+      if (boundModules.has(m) || boundRows.has(r.signature)) continue;
+      bindRelation(m, r.rel, r.text, r.signature);
+      boundModules.add(m);
+      boundRows.add(r.signature);
     }
   }
 
-  function nearestGraph(box: Box): GraphModule | undefined {
+  /** 绑定解析式：当前显示的不是解析式就先存进 `own`，免得手画的曲线被悄悄覆盖 */
+  function bindRelation(m: GraphModule, rel: Relation, label: string, rowSignature: string): void {
+    if (m.source && m.source !== 'relation' && (m.relation || m.freehand)) {
+      m.own = {
+        ...(m.relation ? { relation: m.relation } : {}),
+        label: m.label ?? '',
+        source: m.source,
+        ...(m.freehand ? { freehand: m.freehand.slice() } : {}),
+      };
+    }
+    m.relation = rel;
+    m.label = label;
+    m.source = 'relation';
+    m.rowSignature = rowSignature;
+    delete m.freehand;
+  }
+
+  /** 解析式那一行没了：恢复用户自己的曲线（没有就清空） */
+  function restoreOwn(m: GraphModule): void {
+    const own = m.own;
+    delete m.relation;
+    delete m.label;
+    delete m.source;
+    delete m.freehand;
+    delete m.rowSignature;
+    delete m.own;
+    if (!own) return;
+    if (own.relation) m.relation = own.relation;
+    m.label = own.label;
+    m.source = own.source;
+    if (own.freehand) m.freehand = own.freehand.slice();
+  }
+
+  /** 离一行最近、且不太远的函数图象模块（矩形距离 ≤ 140）。 */
+  function nearestGraph(box: Box, exclude?: ReadonlySet<GraphModule>): GraphModule | undefined {
     let best: GraphModule | undefined;
-    let bestDist = Infinity;
+    let bestDist = GRAPH_BIND_DISTANCE + 1;
     for (const m of graphs) {
-      const pad = 140;
-      const near =
-        box.x <= m.box.x + m.box.w + pad &&
-        box.x + box.w >= m.box.x - pad &&
-        box.y <= m.box.y + m.box.h + pad &&
-        box.y + box.h >= m.box.y - pad;
-      if (!near) continue;
-      const d = Math.hypot(box.x + box.w / 2 - m.origin.x, box.y + box.h / 2 - m.origin.y);
-      if (d < bestDist) { bestDist = d; best = m; }
+      if (exclude?.has(m)) continue;
+      const d = graphDistance(m, box);
+      if (d <= GRAPH_BIND_DISTANCE && d < bestDist) { bestDist = d; best = m; }
     }
     return best;
   }
 
-  /** 看不懂的曲线：在模块旁边放一个「二次函数 / 其他函数」的小选择。 */
-  function syncGraphChoice(): void {
-    if (pendingGraphChoice && !graphs.some((m) => m.id === pendingGraphChoice!.moduleId)) {
+  /** 选中模块或待选曲线时，在它旁边弹操作条（选择 / 删除）。 */
+  function syncGraphChip(): void {
+    if (mode !== 'graph') {
+      chip.hide();
+      return;
+    }
+    if (pendingGraphChoice) {
+      const m = graphs.find((x) => x.id === pendingGraphChoice!.moduleId);
+      if (m) {
+        chip.show(
+          m.box,
+          [
+            { id: 'quadratic', label: '二次函数', onClick: () => applyGraphChoice('quadratic') },
+            { id: 'other', label: '其他函数', onClick: () => applyGraphChoice('other') },
+          ],
+          view,
+        );
+        return;
+      }
       pendingGraphChoice = null;
     }
-    const wanted = pendingGraphChoice
-      ? graphs.find((m) => m.id === pendingGraphChoice!.moduleId)
-      : undefined;
-    for (const [id, el] of [...graphChoiceEls]) {
-      if (!wanted || wanted.id !== id) {
-        el.remove();
-        graphChoiceEls.delete(id);
-      }
+    const selected = selectedGraphId ? graphs.find((m) => m.id === selectedGraphId) : undefined;
+    if (selected) {
+      chip.show(
+        selected.box,
+        [{ id: 'delete', label: '删除', danger: true, onClick: () => deleteGraph(selected.id) }],
+        view,
+      );
+      return;
     }
-    if (!wanted) return;
-    let el = graphChoiceEls.get(wanted.id);
-    if (!el) {
-      el = document.createElement('div');
-      el.className = 'graph-choice';
-      el.dataset.graph = wanted.id;
-      el.addEventListener('pointerdown', (e) => e.stopPropagation());
-      const make = (choice: 'quadratic' | 'other', text: string): HTMLButtonElement => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'graph-choice-btn';
-        btn.dataset.choice = choice;
-        btn.textContent = text;
-        btn.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          applyGraphChoice(choice);
-        });
-        return btn;
-      };
-      el.appendChild(make('quadratic', '二次函数'));
-      el.appendChild(make('other', '其他函数'));
-      trigLayer.appendChild(el);
-      graphChoiceEls.set(wanted.id, el);
-    }
-    el.style.left = `${Math.max(4, wanted.box.x + view.x)}px`;
-    el.style.top = `${Math.max(4, wanted.box.y + view.y - 42)}px`;
+    selectedGraphId = null;
+    chip.hide();
+  }
+
+  /** 删除一个坐标轴模块（可以撤销）。 */
+  function deleteGraph(id: string): void {
+    const at = graphs.findIndex((m) => m.id === id);
+    if (at < 0) return;
+    const module = graphs[at]!;
+    graphs.splice(at, 1);
+    if (selectedGraphId === id) selectedGraphId = null;
+    if (pendingGraphChoice?.moduleId === id) pendingGraphChoice = null;
+    timeline.push({
+      label: '删除坐标轴',
+      undo: () => {
+        if (!graphs.includes(module)) graphs.splice(Math.min(at, graphs.length), 0, module);
+      },
+      redo: () => {
+        const i = graphs.indexOf(module);
+        if (i >= 0) graphs.splice(i, 1);
+        if (selectedGraphId === id) selectedGraphId = null;
+        if (pendingGraphChoice?.moduleId === id) pendingGraphChoice = null;
+      },
+    });
+    updateButtons();
+    syncGraphChip();
+    draw();
+    flushDraw();
+    setStatus('坐标轴已删除', 'done');
   }
 
   /** 用户挑了「二次函数」或「其他函数」。 */
@@ -1008,31 +1094,40 @@ export function mount(root: HTMLElement): void {
     if (!pending) return;
     const module = graphs.find((m) => m.id === pending.moduleId);
     pendingGraphChoice = null;
+    syncGraphChip();
     if (!module) {
-      syncGraphChoice();
       draw();
+      flushDraw();
       return;
     }
     const before = snapshotGraph(module);
+    let rmsNote = '';
     if (choice === 'quadratic') {
-      const fit = fitQuadratic(toMathPoints(module, pending.points));
+      const math = toMathPoints(module, pending.points);
+      const fit = fitQuadratic(math);
       if (!fit) {
         setStatus('这条曲线拟合不出二次函数，换个画法试试', 'warn');
         draw();
+        flushDraw();
         return;
       }
+      const ys = math.map((p) => p.y);
+      const ySpan = Math.max(...ys) - Math.min(...ys);
+      if (fit.rms > ySpan * 0.12) rmsNote = '这条曲线不太像二次函数，可以选「其他函数」保留原样';
       const { relation, label } = quadraticRelation(fit.a, fit.b, fit.c);
       module.relation = relation;
       module.label = label;
       module.source = 'fit-quadratic';
       delete module.freehand;
       delete module.rowSignature;
+      delete module.own;
     } else {
       module.freehand = pending.points.slice();
       module.label = '其他函数';
       module.source = 'free';
       delete module.relation;
       delete module.rowSignature;
+      delete module.own;
     }
     const after = snapshotGraph(module);
     timeline.push({
@@ -1043,8 +1138,10 @@ export function mount(root: HTMLElement): void {
     updateButtons();
     draw();
     flushDraw();
-    if (choice === 'quadratic') setStatus(`已校准成二次函数 ${module.label ?? ''}`, 'done');
-    else setStatus('已保留这条曲线', 'done');
+    if (choice === 'quadratic') {
+      const text = `已校准成二次函数 ${module.label ?? ''}`;
+      setStatus(rmsNote ? `${text}（${rmsNote}）` : text, rmsNote ? 'warn' : 'done');
+    } else setStatus('已保留这条曲线', 'done');
   }
 
   /** 注释层：圈 / 划线的标记、箭头与副本文字，以及注释模式下的可见反馈。 */
@@ -1982,14 +2079,15 @@ export function mount(root: HTMLElement): void {
   }
 
   /**
-   * 函数模式下手势结束：画十字呼出坐标轴，或在坐标轴模块里画一条线。
+   * 函数模式下手势结束：画十字呼出坐标轴、点选/删除模块，或在模块里画一条线。
    *
+   * 手势包围盒对角线不到 24px 是点按，不是画线：点在模块里选中它，点在外面取消。
    * 第一笔是横线或竖线时先记着，第二笔垂直交叉就生成坐标轴模块；
-   * 在模块里画的线：贴着已有解析式就自动贴合，直线校准成 y = ax + b，
+   * 在模块里画的线：贴着已有解析式就自动贴合，直线校准成 y = ax + b（竖直线 x = k·y + c），
    * 其它曲线让用户挑「二次函数」还是「其他函数」。
    */
   function commitGraphGesture(points: readonly { x: number; y: number }[]): void {
-    if (points.length < 2) return;
+    if (points.length === 0) return;
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
     const x0 = Math.min(...xs);
@@ -2002,17 +2100,36 @@ export function mount(root: HTMLElement): void {
     const first = points[0]!;
     const last = points[points.length - 1]!;
 
+    // 点一下不是画线：对角线太短就按点按算
+    if (Math.hypot(w, h) < 24) {
+      const hit = graphs.find((m) => graphHit(m, last, 0));
+      pendingGraphChoice = null;
+      pendingGraphAxis = null;
+      if (hit) {
+        selectedGraphId = hit.id;
+        setStatus('已选中坐标轴，按 Delete 或点「删除」删掉它', 'done');
+      } else {
+        selectedGraphId = null;
+      }
+      refreshHint();
+      syncGraphChip();
+      draw();
+      flushDraw();
+      return;
+    }
+
+    // 一画线就不是点选了
+    if (selectedGraphId) {
+      selectedGraphId = null;
+      syncGraphChip();
+    }
+
     // 落在已有模块里：画的是曲线
     const target = graphs.find(
       (m) => graphHit(m, mid, 8) || graphHit(m, first, 8) || graphHit(m, last, 8),
     );
     if (target) {
       commitGraphCurve(target, points);
-      return;
-    }
-    if (w < 24 && h < 24) {
-      setStatus('先画一条横线、再画一条竖线交叉，就能呼出坐标轴');
-      draw();
       return;
     }
     const horizontal = w >= 24 && h <= Math.max(18, w * 0.4);
@@ -2026,11 +2143,13 @@ export function mount(root: HTMLElement): void {
     if (!pendingGraphAxis) {
       pendingGraphAxis = seg;
       setStatus(horizontal ? '再画一条竖线穿过它，就能呼出坐标轴' : '再画一条横线穿过它，就能呼出坐标轴', 'done');
+      refreshHint();
       draw();
       return;
     }
     if (pendingGraphAxis.horizontal === seg.horizontal) {
       pendingGraphAxis = seg;
+      refreshHint();
       draw();
       return;
     }
@@ -2047,6 +2166,7 @@ export function mount(root: HTMLElement): void {
     if (vx < hx0 - tol || vx > hx1 + tol || hy < vy0 - tol || hy > vy1 + tol) {
       pendingGraphAxis = seg;
       setStatus('两条线要交叉才会变成坐标轴', 'warn');
+      refreshHint();
       draw();
       return;
     }
@@ -2068,6 +2188,9 @@ export function mount(root: HTMLElement): void {
       },
     });
     updateButtons();
+    refreshGraphRelations();
+    refreshHint();
+    syncGraphChip();
     draw();
     flushDraw();
     setStatus('坐标轴放好了：在轴上随手画线校准，或写个 y = ... 解析式', 'done');
@@ -2080,6 +2203,7 @@ export function mount(root: HTMLElement): void {
   ): void {
     if (points.length < 2) return;
     pendingGraphChoice = null;
+    syncGraphChip();
     // 模块已有解析式、又是沿着它画的：自动贴合（重画成解析式曲线）
     if (module.relation && module.source !== 'free' && liesOnRelation(module, module.relation, points)) {
       draw();
@@ -2108,6 +2232,7 @@ export function mount(root: HTMLElement): void {
       module.source = 'fit-line';
       delete module.freehand;
       delete module.rowSignature;
+      delete module.own;
       const after = snapshotGraph(module);
       timeline.push({
         label: '校准成直线',
@@ -2122,6 +2247,7 @@ export function mount(root: HTMLElement): void {
     }
     // 认不出的曲线：让用户挑二次函数还是其他函数
     pendingGraphChoice = { moduleId: module.id, points: points.slice() };
+    syncGraphChip();
     draw();
     flushDraw();
     setStatus('认不出这条曲线：选「二次函数」校准，或「其他函数」保留原样');
@@ -2549,6 +2675,7 @@ export function mount(root: HTMLElement): void {
   /** 重新按题算出每一行的结果。题区变了不用重跑识别，只要重算结果。 */
   function rebuildOutcomes(): void {
     if (!lastResult) return;
+    refreshGraphRelations();
     let rows = computeRows();
     buildOutcomesFor(rows);
     // 笔迹改了之后，圈与副本跟着走：原行没了就删掉、结果变了就更文本。
@@ -2665,6 +2792,7 @@ export function mount(root: HTMLElement): void {
       rowCopies.clear();
       attachedCopyIds.clear();
       refreshHint();
+      refreshGraphRelations();
       renderDetails([]);
       setStatus(null);
       recognizedCount = 0;
@@ -2691,6 +2819,7 @@ export function mount(root: HTMLElement): void {
       if (strokes !== batch) return;
 
       lastResult = result;
+      refreshGraphRelations();
       rebuildOutcomes();
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
@@ -3161,10 +3290,11 @@ export function mount(root: HTMLElement): void {
       hasSettings: false,
       compact: () => {},
       full: (host) => {
+        host.appendChild(clearGraphsButton());
         const note = document.createElement('p');
         note.className = 'field-note';
         note.textContent =
-          '在空白处画一横一竖交叉，呼出坐标轴；在坐标轴里画直线会校准成 y = ax + b，画曲线会让你选二次函数还是其他函数；旁边写 y = x 这样的解析式，再沿着它画一笔就自动贴合';
+          '在空白处画一横一竖交叉，呼出坐标轴；在坐标轴里画直线会校准成 y = ax + b，画竖线会校准成 x = ...，画曲线会让你选二次函数还是其他函数；旁边写 y = x 这样的解析式会挂到最近的坐标轴上；点一下坐标轴可以删除';
         host.appendChild(note);
       },
     },
@@ -3310,6 +3440,61 @@ export function mount(root: HTMLElement): void {
     return field;
   }
 
+  /** 清空图象：清掉所有坐标轴模块，可以撤销。 */
+  function clearGraphsButton(): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mode-btn';
+    btn.textContent = '清空图象';
+    btn.addEventListener('click', () => {
+      if (graphs.length) {
+        const saved = graphs.slice();
+        graphs.length = 0;
+        selectedGraphId = null;
+        pendingGraphChoice = null;
+        pendingGraphAxis = null;
+        timeline.push({
+          label: '清空图象',
+          undo: () => {
+            for (const m of saved) if (!graphs.includes(m)) graphs.push(m);
+          },
+          redo: () => {
+            graphs.length = 0;
+            selectedGraphId = null;
+            pendingGraphChoice = null;
+            pendingGraphAxis = null;
+          },
+        });
+      }
+      updateButtons();
+      refreshHint();
+      syncGraphChip();
+      draw();
+      flushDraw();
+      setStatus('图象已清空', 'done');
+    });
+    return btn;
+  }
+
+  // 函数图象的键盘动作：Esc 取消待画十字/选择，Delete 删除选中的模块
+  onEscape(() => {
+    if (mode !== 'graph') return false;
+    if (!pendingGraphAxis && !pendingGraphChoice && !selectedGraphId) return false;
+    pendingGraphAxis = null;
+    pendingGraphChoice = null;
+    selectedGraphId = null;
+    refreshHint();
+    syncGraphChip();
+    draw();
+    flushDraw();
+    return true;
+  });
+  onDelete(() => {
+    if (mode !== 'graph' || !selectedGraphId) return false;
+    deleteGraph(selectedGraphId);
+    return true;
+  });
+
   /**
    * 切换纸面模式。
    *
@@ -3337,6 +3522,7 @@ export function mount(root: HTMLElement): void {
     graphDrag = null;
     pendingGraphAxis = null;
     pendingGraphChoice = null;
+    selectedGraphId = null;
     draw();
     // 当前工具变了，dock 右组可能要多一个（没置顶时的那个例外）
     renderDock();

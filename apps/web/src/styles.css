@@ -1118,28 +1118,6 @@ body {
 .trig-toggle.below { transform: translate(-50%, 0); }
 .trig-toggle[data-unit="deg"] { color: var(--ink); }
 
-.graph-choice {
-  position: absolute;
-  display: flex;
-  gap: 6px;
-  z-index: 5;
-  pointer-events: auto;
-}
-
-.graph-choice-btn {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--tool-line);
-  background: var(--tool-bg);
-  color: var(--print);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-  cursor: pointer;
-  box-shadow: var(--shadow);
-}
-
 .status-pill[data-state="done"] .status-dot { animation: none; }
 
 @keyframes statusPulse {

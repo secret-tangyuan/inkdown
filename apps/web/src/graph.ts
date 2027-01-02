@@ -32,7 +32,8 @@ export interface GraphModule {
    * 手画的线也就不会被悄悄覆盖掉。
    */
   own?: {
-    relation: Relation;
+    /** 「其他函数」没有解析式，只有原笔迹折线 */
+    relation?: Relation;
     label: string;
     source: 'fit-line' | 'fit-quadratic' | 'free';
     freehand?: Vec2[];

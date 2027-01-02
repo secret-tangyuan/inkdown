@@ -38,6 +38,14 @@ async function useGraphMode(page: Page): Promise<void> {
   await expect(page.locator('#status-text')).toContainText('画一个十字');
 }
 
+/** 把「重做」钉到 dock 上：它默认不置顶，得从工具柜里拿出来。 */
+async function pinRedo(page: Page): Promise<void> {
+  await page.click('#btn-toolbox');
+  await page.click('#toolbox-grid .toolbox-tile[data-block="redo"] .pin-btn');
+  await page.click('#btn-toolbox-close');
+  await expect(page.locator('#dock-pinned .tool[data-block="redo"]')).toBeVisible();
+}
+
 /** 拖一条线（函数手势）。 */
 async function drag(page: Page, x0: number, y0: number, x1: number, y1: number): Promise<void> {
   await page.mouse.move(x0, y0);
@@ -55,10 +63,17 @@ async function trace(page: Page, points: [number, number][]): Promise<void> {
 }
 
 interface GraphInfo {
+  id: string;
   label: string;
   source: string;
   relation: boolean;
   freehand: boolean;
+  x: number;
+  y: number;
+  bx: number;
+  by: number;
+  bw: number;
+  bh: number;
 }
 
 async function graphs(page: Page): Promise<GraphInfo[]> {
@@ -133,9 +148,9 @@ test('看不懂的曲线让用户选二次函数或其他函数，选完可撤�
     arc.push([canvas.x + x, canvas.y + worldY]);
   }
   await trace(page, arc);
-  await expect(page.locator('.graph-choice')).toBeVisible();
-  const quadraticBtn = page.locator('.graph-choice [data-choice="quadratic"]');
-  const otherBtn = page.locator('.graph-choice [data-choice="other"]');
+  await expect(page.locator('.action-chip')).toBeVisible();
+  const quadraticBtn = page.locator('.action-chip [data-action="quadratic"]');
+  const otherBtn = page.locator('.action-chip [data-action="other"]');
   await expect(quadraticBtn).toBeVisible();
   await quadraticBtn.click();
   await expect(page.locator('#status-text')).toContainText('已校准成二次函数');
@@ -152,9 +167,91 @@ test('看不懂的曲线让用户选二次函数或其他函数，选完可撤�
 
   // 再画一次，这次选「其他函数」：保留原笔迹
   await trace(page, arc);
+  await expect(otherBtn).toBeVisible();
   await otherBtn.click();
   const kept = (await graphs(page))[0]!;
   expect(kept.source).toBe('free');
   expect(kept.freehand).toBe(true);
   expect(kept.relation).toBe(false);
+});
+
+test('拖动纸面到负坐标后仍能画十字呼出坐标轴', async ({ page }) => {
+  await page.goto('/');
+  const canvas = (await page.locator('#ink').boundingBox())!;
+  // 先用拖动工具把纸面往右下挪：屏幕上的点落到世界坐标的负半轴
+  await useTool(page, 'pan');
+  await drag(page, canvas.x + 60, canvas.y + 120, canvas.x + 300, canvas.y + 360);
+  await useGraphMode(page);
+  await drawCross(page, canvas, 200, 250);
+  const module = (await graphs(page))[0]!;
+  expect(module.bx).toBeLessThan(0);
+  expect(module.by).toBeLessThan(0);
+  expect(module.x).toBeLessThan(0);
+});
+
+test('在坐标轴里画竖直线会校准成 x = ...', async ({ page }) => {
+  await page.goto('/');
+  const canvas = (await page.locator('#ink').boundingBox())!;
+  await useGraphMode(page);
+  await drawCross(page, canvas, 200, 260);
+  await drag(page, canvas.x + 170, canvas.y + 200, canvas.x + 170, canvas.y + 320);
+  await expect(page.locator('#status-text')).toContainText('已校准成直线');
+  const module = (await graphs(page))[0]!;
+  expect(module.source).toBe('fit-line');
+  expect(module.relation).toBe(true);
+  expect(module.label).toMatch(/^x = /);
+});
+
+test('点一下坐标轴选中，弹出删除；删掉后能撤销、重做', async ({ page }) => {
+  await page.goto('/');
+  await pinRedo(page);
+  const canvas = (await page.locator('#ink').boundingBox())!;
+  await useGraphMode(page);
+  await drawCross(page, canvas, 200, 260);
+  expect(await graphs(page)).toHaveLength(1);
+
+  await page.mouse.click(canvas.x + 200, canvas.y + 260);
+  const del = page.locator('.action-chip [data-action="delete"]');
+  await expect(del).toBeVisible();
+  await del.click();
+  await expect.poll(async () => (await graphs(page)).length).toBe(0);
+
+  await page.click('#dock-pinned .tool[data-block="undo"]');
+  await expect.poll(async () => (await graphs(page)).length).toBe(1);
+  await page.click('#dock-pinned .tool[data-block="redo"]');
+  await expect.poll(async () => (await graphs(page)).length).toBe(0);
+});
+
+test('解析式绑定后撤掉那一行，手画的线还在', async ({ page }) => {
+  await page.goto('/');
+  const canvas = (await page.locator('#ink').boundingBox())!;
+  await useGraphMode(page);
+  await drawCross(page, canvas, 200, 260);
+  await drag(page, canvas.x + 140, canvas.y + 310, canvas.x + 260, canvas.y + 210);
+  await expect(page.locator('#status-text')).toContainText('已校准成直线');
+  const drawn = (await graphs(page))[0]!;
+  expect(drawn.source).toBe('fit-line');
+  const drawnLabel = drawn.label;
+
+  // 在坐标轴上方写 y = x：解析式绑到模块上，手画的直线存进 own
+  await useTool(page, 'pen');
+  await write(page, [
+    ...yMark(canvas.x + 150, canvas.y + 70),
+    ...equals(canvas.x + 190, canvas.y + 85),
+    ...xMark(canvas.x + 235, canvas.y + 70),
+  ]);
+  await waitRecognized(page);
+  const bound = (await graphs(page))[0]!;
+  expect(bound.source).toBe('relation');
+  expect(bound.label).toMatch(/y\s*=\s*x/);
+
+  // 撤销写下的 6 笔（y、=、x 各两笔）：解析式那一行没了，手画的直线回来
+  const undo = page.locator('#dock-pinned .tool[data-block="undo"]');
+  for (let i = 0; i < 6; i++) await undo.click();
+  await expect.poll(() => page.locator('#app').getAttribute('data-strokes')).toBe('0');
+  await waitRecognized(page);
+  const restored = (await graphs(page))[0]!;
+  expect(restored.source).toBe('fit-line');
+  expect(restored.relation).toBe(true);
+  expect(restored.label).toBe(drawnLabel);
 });
