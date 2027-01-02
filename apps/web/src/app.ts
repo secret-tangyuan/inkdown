@@ -36,7 +36,6 @@ import {
   readBinding,
   varsIn,
   type Expr,
-  type GeoPrimitive,
   type Interpretation,
   type LayoutNode,
   type Relation,
@@ -107,6 +106,7 @@ import {
   toMathPoints,
   type GraphModule,
 } from './graph';
+import { GeoModel, type GeoSnapshot } from './geo';
 import { canInstallInPlace, currentPlatform, formatSize, isNewer, pickDownload } from './update';
 import type { InferenceStatus, ResourceStatus, UpdateDownload, UpdateStatus } from './types';
 import { Timeline, type TimelineEntry } from './undo';
@@ -303,10 +303,6 @@ interface GraphSnapshot {
   own?: GraphModule['own'];
 }
 
-/** 几何图元：点与线段（沿用 core 的 GeoPrimitive 契约） */
-type GeoPoint = Extract<GeoPrimitive, { kind: 'point' }>;
-type GeoSegment = Extract<GeoPrimitive, { kind: 'segment' }>;
-
 interface RowView {
   bbox: Box;
   strokes: Stroke[];
@@ -458,15 +454,24 @@ export function mount(root: HTMLElement): void {
   /** 选中的坐标轴模块（Delete / 弹出条里的「删除」删它） */
   let selectedGraphId: string | null = null;
   /** 几何图元：点与线段 */
-  const geoPoints: GeoPoint[] = [];
-  const geoSegments: GeoSegment[] = [];
-  let geoSeq = 0;
-  /** 几何模式下正在拖的手势（从一个点拖向另一个点） */
+  const geo = new GeoModel();
+  /** 选中的点或线段：在旁边弹「移动 / 删除」 */
+  let selectedGeo: { kind: 'point' | 'segment'; id: string } | null = null;
+  /** 点过「移动」之后，下一次拖动移动的是这个点 */
+  let geoMoving: string | null = null;
+  /** 几何模式下正在拖的手势（连线或移动点） */
   let geoDrag: {
     id: number;
     fromId: string | null;
+    segmentId: string | null;
     start: { x: number; y: number };
     points: { x: number; y: number }[];
+    /** 正在移动的点 id；空表示连线手势 */
+    moving: string | null;
+    /** 移动开始前的快照：落点无效要退回原位 */
+    movingBefore?: GeoSnapshot;
+    /** 按下的位置相对被移动点的偏移，拖动时点不跳 */
+    movingOffset: { x: number; y: number };
   } | null = null;
   let strokes: Stroke[] = [];
   /** 最近一次识别完时的笔迹数：E2E 靠它判断"结果是不是当前的" */
@@ -522,10 +527,10 @@ export function mount(root: HTMLElement): void {
       })),
     );
     root.dataset.geo = JSON.stringify({
-      points: geoPoints.length,
-      segments: geoSegments.length,
-      pointList: geoPoints.map((p) => [Math.round(p.at.x), Math.round(p.at.y)]),
-      segmentList: geoSegments.map((s) => [s.from, s.to]),
+      points: geo.points.length,
+      segments: geo.segments.length,
+      pointList: geo.points.map((p) => [Math.round(p.x), Math.round(p.y)]),
+      segmentList: geo.segments.map((s) => [s.from, s.to]),
     });
   }
   let active: Stroke | null = null;
@@ -638,7 +643,12 @@ export function mount(root: HTMLElement): void {
     if (pendingGraphAxis) return '再画一条垂直的线，十字的交点就是原点（点一下空白取消）';
     return '画一横一竖两条线呼出坐标轴；在坐标轴里画线会校准成函数；点坐标轴可以删除';
   }
-  function geoHint(): string | null { return null; }
+  function geoHint(): string | null {
+    if (mode !== 'geo') return null;
+    return geoMoving
+      ? '拖动这个点到新的位置（Esc 取消）'
+      : '点一下空白放一个点；从一个点拖到另一个点连成线段；点一点或线段可以移动、删除';
+  }
   function refreshHint(): void {
     modeHint.set(mode === 'note' ? noteHint() : mode === 'graph' ? graphHint() : mode === 'geo' ? geoHint() : null);
   }
@@ -1171,161 +1181,350 @@ export function mount(root: HTMLElement): void {
     } else setStatus('已保留这条曲线', 'done');
   }
 
-  /** 几何层：点、线段与拖动预览。 */
-  function drawGeo(): void {
-    if (geoPoints.length || geoSegments.length || geoDrag) {
-      ctx.save();
-      ctx.strokeStyle = INK_COLOR;
-      ctx.fillStyle = INK_COLOR;
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      for (const seg of geoSegments) {
-        const a = geoPoints.find((p) => p.id === seg.from);
-        const b = geoPoints.find((p) => p.id === seg.to);
-        if (!a || !b) continue;
-        ctx.beginPath();
-        ctx.moveTo(a.at.x, a.at.y);
-        ctx.lineTo(b.at.x, b.at.y);
-        ctx.stroke();
-      }
-      for (const point of geoPoints) {
-        ctx.beginPath();
-        ctx.arc(point.at.x, point.at.y, 5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (geoDrag && geoDrag.points.length > 1) {
-        const current = geoDrag.points[geoDrag.points.length - 1]!;
-        const snap = geoPointAt(current);
-        const end = snap ? snap.at : current;
-        ctx.setLineDash([6, 5]);
-        ctx.strokeStyle = PRINT_COLOR;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(geoDrag.start.x, geoDrag.start.y);
-        ctx.lineTo(end.x, end.y);
-        ctx.stroke();
-      }
-      ctx.restore();
+  /**
+   * 几何命中半径：跟着字高走，写大字时不用点得那么准。
+   * 没有笔迹时没有字高可依，取 24px。
+   */
+  function geoRadius(): number {
+    if (!strokes.length) return 24;
+    return clamp(referenceHeight(strokes) * 0.4, 22, 40);
+  }
+
+  /** 选中对象的包围盒（世界坐标）：小按钮条贴在它旁边。 */
+  function geoChipAnchor(): Box | null {
+    const sel = selectedGeo;
+    if (!sel) return null;
+    if (sel.kind === 'point') {
+      const p = geo.points.find((item) => item.id === sel.id);
+      if (!p) return null;
+      return { x: p.x - 10, y: p.y - 10, w: 20, h: 20 };
+    }
+    const seg = geo.segments.find((item) => item.id === sel.id);
+    if (!seg) return null;
+    const a = geo.points.find((p) => p.id === seg.from);
+    const b = geo.points.find((p) => p.id === seg.to);
+    if (!a || !b) return null;
+    return {
+      x: Math.min(a.x, b.x),
+      y: Math.min(a.y, b.y),
+      w: Math.abs(a.x - b.x),
+      h: Math.abs(a.y - b.y),
+    };
+  }
+
+  /** 按当前选中状态显示或收起小按钮条。 */
+  function syncGeoChip(): void {
+    if (mode !== 'geo' || geoMoving || !selectedGeo) {
+      chip.hide();
+      return;
+    }
+    const anchor = geoChipAnchor();
+    if (!anchor || !selectedGeo) {
+      chip.hide();
+      return;
+    }
+    const sel = selectedGeo;
+    if (sel.kind === 'point') {
+      chip.show(
+        anchor,
+        [
+          { id: 'move', label: '移动', onClick: () => beginGeoMove(sel.id) },
+          { id: 'delete', label: '删除', danger: true, onClick: () => deleteGeoPoint(sel.id) },
+        ],
+        view,
+      );
+    } else {
+      chip.show(anchor, [{ id: 'delete', label: '删除', danger: true, onClick: () => deleteGeoSegment(sel.id) }], view);
     }
   }
 
-  /** 命中半径内的那个点（吸附用）。 */
-  function geoPointAt(p: { x: number; y: number }): GeoPoint | undefined {
-    let best: GeoPoint | undefined;
-    let bestD = 24;
-    for (const point of geoPoints) {
-      const d = Math.hypot(point.at.x - p.x, point.at.y - p.y);
-      if (d <= bestD) {
-        bestD = d;
-        best = point;
-      }
-    }
-    return best;
+  function clearGeoSelection(): void {
+    if (!selectedGeo) return;
+    selectedGeo = null;
+    chip.hide();
+    draw();
   }
 
-  function addGeoPoint(at: { x: number; y: number }): GeoPoint {
-    const point: GeoPoint = { kind: 'point', id: `p-${++geoSeq}`, at: { x: at.x, y: at.y } };
-    geoPoints.push(point);
-    return point;
+  /** 撤销/重做几何操作后，把选中与提示对齐到恢复后的图元。 */
+  function reconcileGeoUi(): void {
+    if (geoMoving && !geo.points.some((p) => p.id === geoMoving)) geoMoving = null;
+    if (selectedGeo) {
+      const sel = selectedGeo;
+      const stale = sel.kind === 'point'
+        ? !geo.points.some((p) => p.id === sel.id)
+        : !geo.segments.some((s) => s.id === sel.id);
+      if (stale) selectedGeo = null;
+    }
+    syncGeoChip();
+    refreshHint();
   }
 
   /**
-   * 几何模式下手势结束：点一下空白放一个点；从一个点拖到另一个点（或空白处）
-   * 连成线段，拖到空白处会先在终点放一个点。
+   * 改过几何图元后记一步时间线（快照前后对比），并重画。
+   * 增删、移动、清空都走这里，撤销/重做靠整份快照恢复。
    */
-  function commitGeoGesture(drag: {
-    fromId: string | null;
-    start: { x: number; y: number };
-    points: readonly { x: number; y: number }[];
-  }): void {
-    const last = drag.points[drag.points.length - 1]!;
-    const moved = Math.hypot(last.x - drag.start.x, last.y - drag.start.y);
-    const created: GeoPoint[] = [];
-    const cleanup = (): void => {
-      for (const point of created) {
-        const at = geoPoints.indexOf(point);
-        if (at >= 0) geoPoints.splice(at, 1);
-      }
-    };
-    let from = drag.fromId ? geoPoints.find((p) => p.id === drag.fromId) : geoPointAt(drag.start);
-    if (!from && drag.fromId) {
-      draw();
-      return;
-    }
-    if (!from) {
-      if (moved <= TAP_SLOP) {
-        // 点一下空白：放一个点
-        created.push(addGeoPoint(drag.start));
-        timeline.push({
-          label: '放一个点',
-          undo: () => {
-            const p = created[0]!;
-            const at = geoPoints.indexOf(p);
-            if (at >= 0) geoPoints.splice(at, 1);
-          },
-          redo: () => {
-            const p = created[0]!;
-            if (!geoPoints.includes(p)) geoPoints.push(p);
-          },
-        });
-        updateButtons();
-        draw();
-        flushDraw();
-        setStatus('已放一个点：从一个点拖到另一个点连成线段', 'done');
-        return;
-      }
-      from = addGeoPoint(drag.start);
-      created.push(from);
-    }
-    if (moved <= TAP_SLOP) {
-      draw();
-      return;
-    }
-    let to = geoPointAt(last);
-    if (to && to.id === from.id) {
-      cleanup();
-      draw();
-      flushDraw();
-      setStatus('起点和终点是同一个点', 'warn');
-      return;
-    }
-    if (!to) {
-      to = addGeoPoint(last);
-      created.push(to);
-    }
-    const exists = geoSegments.some(
-      (s) => (s.from === from!.id && s.to === to!.id) || (s.from === to!.id && s.to === from!.id),
-    );
-    if (exists) {
-      cleanup();
-      draw();
-      flushDraw();
-      setStatus('这两个点之间已经有线段了', 'warn');
-      return;
-    }
-    const segment: GeoSegment = { kind: 'segment', id: `s-${++geoSeq}`, from: from.id, to: to.id };
-    geoSegments.push(segment);
+  function pushGeoChange(label: string, before: GeoSnapshot): void {
+    const after = geo.snapshot();
     timeline.push({
-      label: '连成线段',
+      label,
       undo: () => {
-        const at = geoSegments.indexOf(segment);
-        if (at >= 0) geoSegments.splice(at, 1);
-        for (const p of created) {
-          if (geoSegments.some((s) => s.from === p.id || s.to === p.id)) continue;
-          const i = geoPoints.indexOf(p);
-          if (i >= 0) geoPoints.splice(i, 1);
-        }
+        geo.restore(before);
+        reconcileGeoUi();
       },
       redo: () => {
-        for (const p of created) if (!geoPoints.includes(p)) geoPoints.push(p);
-        if (!geoSegments.includes(segment)) geoSegments.push(segment);
+        geo.restore(after);
+        reconcileGeoUi();
       },
     });
     updateButtons();
+    publishDebug();
     draw();
     flushDraw();
+  }
+
+  function beginGeoMove(id: string): void {
+    if (!geo.points.some((p) => p.id === id)) return;
+    selectedGeo = { kind: 'point', id };
+    geoMoving = id;
+    chip.hide();
+    refreshHint();
+    setStatus('拖动这个点到新的位置（Esc 取消）', 'done');
+    draw();
+  }
+
+  function deleteGeoPoint(id: string): void {
+    const point = geo.points.find((p) => p.id === id);
+    if (!point) return;
+    const label = point.label;
+    const before = geo.snapshot();
+    geo.removePoint(id);
+    if (geoMoving === id) geoMoving = null;
+    selectedGeo = null;
+    chip.hide();
+    pushGeoChange('删除点', before);
+    refreshHint();
+    setStatus(`已删除点 ${label}`, 'done');
+  }
+
+  function deleteGeoSegment(id: string): void {
+    if (!geo.segments.some((s) => s.id === id)) return;
+    const before = geo.snapshot();
+    geo.removeSegment(id);
+    selectedGeo = null;
+    chip.hide();
+    pushGeoChange('删除线段', before);
+    refreshHint();
+    setStatus('已删除线段', 'done');
+  }
+
+  function clearGeo(): void {
+    if (!geo.points.length && !geo.segments.length) return;
+    const before = geo.snapshot();
+    geo.clear();
+    geoMoving = null;
+    selectedGeo = null;
+    chip.hide();
+    pushGeoChange('清空几何', before);
+    refreshHint();
+    setStatus('几何已清空', 'done');
+  }
+
+  /** 几何层：点、线段、标签、选中与手势预览。 */
+  function drawGeo(): void {
+    if (!geo.points.length && !geo.segments.length && !geoDrag) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const seg of geo.segments) {
+      const a = geo.points.find((p) => p.id === seg.from);
+      const b = geo.points.find((p) => p.id === seg.to);
+      if (!a || !b) continue;
+      const selected = selectedGeo?.kind === 'segment' && selectedGeo.id === seg.id;
+      ctx.strokeStyle = selected ? PRINT_COLOR : INK_COLOR;
+      ctx.lineWidth = selected ? 3 : 2;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    for (const point of geo.points) {
+      const selected = selectedGeo?.kind === 'point' && selectedGeo.id === point.id;
+      ctx.fillStyle = selected ? PRINT_COLOR : INK_COLOR;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, selected ? 7 : 5, 0, Math.PI * 2);
+      ctx.fill();
+      // 点的字母标在右上角，小字灰色，不抢图形的注意力
+      ctx.fillStyle = '#8a94a3';
+      ctx.font = '12px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(point.label, point.x + 9, point.y - 9);
+    }
+    // 连线手势：虚线预览；终点吸到现成的点上时画一圈光晕
+    if (geoDrag && geoDrag.moving === null && geoDrag.points.length > 1) {
+      const current = geoDrag.points[geoDrag.points.length - 1]!;
+      const snap = geo.pointAt(current, geoRadius());
+      const end = snap ?? current;
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = PRINT_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(geoDrag.start.x, geoDrag.start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (snap) {
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.strokeStyle = PRINT_COLOR;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(snap.x, snap.y, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 几何模式下手势结束。
+   *
+   * - 移动点：实时预览过，落点有效就记一步移动；与另一个点重合时退回原位并提示。
+   * - 点一下：点 → 选中并弹「移动 / 删除」；线段 → 选中并弹「删除」；空白 → 放一个点。
+   * - 从点拖出去：连线；拖到空白处先补一个点再连上。
+   */
+  function commitGeoGesture(drag: {
+    fromId: string | null;
+    segmentId: string | null;
+    start: { x: number; y: number };
+    points: readonly { x: number; y: number }[];
+    moving: string | null;
+    movingBefore?: GeoSnapshot;
+    movingOffset: { x: number; y: number };
+  }): void {
+    const radius = geoRadius();
+    const last = drag.points[drag.points.length - 1]!;
+    const moved = Math.hypot(last.x - drag.start.x, last.y - drag.start.y);
+
+    if (drag.moving) {
+      const id = drag.moving;
+      const before = drag.movingBefore ?? geo.snapshot();
+      const target = { x: last.x - drag.movingOffset.x, y: last.y - drag.movingOffset.y };
+      geo.restore(before);
+      const point = geo.points.find((p) => p.id === id);
+      if (!point) {
+        geoMoving = null;
+        syncGeoChip();
+        refreshHint();
+        draw();
+        return;
+      }
+      if (moved <= TAP_SLOP) {
+        // 只是点了一下：位置不变，仍停在移动状态等下一次拖动
+        draw();
+        return;
+      }
+      if (!geo.movePoint(id, target)) {
+        setStatus('那里已经有另一个点', 'warn');
+        refreshHint();
+        draw();
+        return;
+      }
+      const label = point.label;
+      geoMoving = null;
+      selectedGeo = { kind: 'point', id };
+      pushGeoChange('移动点', before);
+      syncGeoChip();
+      refreshHint();
+      setStatus(`已移动点 ${label}`, 'done');
+      return;
+    }
+
+    if (moved <= TAP_SLOP) {
+      if (drag.segmentId) {
+        selectedGeo = { kind: 'segment', id: drag.segmentId };
+        syncGeoChip();
+        refreshHint();
+        draw();
+        flushDraw();
+        setStatus('已选中线段：可以删除', 'done');
+        return;
+      }
+      const hit = drag.fromId ? geo.points.find((p) => p.id === drag.fromId) : geo.pointAt(drag.start, radius);
+      if (hit) {
+        selectedGeo = { kind: 'point', id: hit.id };
+        syncGeoChip();
+        refreshHint();
+        draw();
+        flushDraw();
+        setStatus(`已选中点 ${hit.label}：可以移动或删除`, 'done');
+        return;
+      }
+      // 点一下空白：放一个点，并取消选中
+      const before = geo.snapshot();
+      geo.addPoint(drag.start);
+      selectedGeo = null;
+      chip.hide();
+      pushGeoChange('放一个点', before);
+      refreshHint();
+      setStatus('已放一个点：从一个点拖到另一个点连成线段', 'done');
+      return;
+    }
+
+    // 从线段上拖出去不做事：线段不能当连线的起点
+    if (drag.segmentId) {
+      draw();
+      return;
+    }
+
+    const before = geo.snapshot();
+    let from = drag.fromId ? geo.points.find((p) => p.id === drag.fromId) : geo.pointAt(drag.start, radius);
+    if (!from) from = geo.addPoint(drag.start);
+    const result = geo.connect(from.id, last, radius);
+    if ('error' in result) {
+      geo.restore(before);
+      draw();
+      flushDraw();
+      if (result.error === 'same') setStatus('起点和终点是同一个点', 'warn');
+      else if (result.error === 'exists') setStatus('这两个点之间已经有线段了', 'warn');
+      return;
+    }
+    selectedGeo = null;
+    chip.hide();
+    pushGeoChange('连成线段', before);
+    refreshHint();
     setStatus('已连成线段', 'done');
   }
+
+  onEscape(() => {
+    if (mode !== 'geo') return false;
+    if (geoMoving) {
+      if (geoDrag?.moving) {
+        geo.restore(geoDrag.movingBefore ?? geo.snapshot());
+        geoDrag = null;
+      }
+      geoMoving = null;
+      syncGeoChip();
+      refreshHint();
+      draw();
+      setStatus('已取消移动', 'done');
+      return true;
+    }
+    if (selectedGeo) {
+      clearGeoSelection();
+      return true;
+    }
+    return false;
+  });
+
+  onDelete(() => {
+    if (mode !== 'geo' || !selectedGeo || geoMoving) return false;
+    const sel = selectedGeo;
+    if (sel.kind === 'point') deleteGeoPoint(sel.id);
+    else deleteGeoSegment(sel.id);
+    return true;
+  });
 
   /** 注释层：圈 / 划线的标记、箭头与副本文字，以及注释模式下的可见反馈。 */
   function drawNotes(): void {
@@ -1973,13 +2172,45 @@ export function mount(root: HTMLElement): void {
   canvas.addEventListener('pointerdown', (e) => {
     if (mode === 'geo') {
       const point = canvasPoint(e);
-      const hit = geoPointAt(point);
+      const radius = geoRadius();
+      if (geoMoving) {
+        const movingPoint = geo.points.find((p) => p.id === geoMoving);
+        if (movingPoint) {
+          const near = Math.hypot(point.x - movingPoint.x, point.y - movingPoint.y) <= radius;
+          geoDrag = {
+            id: e.pointerId,
+            fromId: null,
+            segmentId: null,
+            start: point,
+            points: [point],
+            moving: geoMoving,
+            movingBefore: geo.snapshot(),
+            movingOffset: near ? { x: point.x - movingPoint.x, y: point.y - movingPoint.y } : { x: 0, y: 0 },
+          };
+          try { canvas.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+          e.preventDefault();
+          return;
+        }
+        geoMoving = null;
+        refreshHint();
+      }
+      const hit = geo.pointAt(point, radius);
+      const seg = hit ? undefined : geo.segmentAt(point, radius);
       geoDrag = {
         id: e.pointerId,
         fromId: hit?.id ?? null,
-        start: hit ? { ...hit.at } : point,
+        segmentId: seg?.id ?? null,
+        start: hit ? { x: hit.x, y: hit.y } : point,
         points: [point],
+        moving: null,
+        movingOffset: { x: 0, y: 0 },
       };
+      // 开始新手势先取消选中：点空白放点、或拖出一条新线段时旧选中都不该留着
+      if (selectedGeo) {
+        selectedGeo = null;
+        chip.hide();
+        draw();
+      }
       try { canvas.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
       e.preventDefault();
       return;
@@ -2035,7 +2266,17 @@ export function mount(root: HTMLElement): void {
       return;
     }
     if (geoDrag && e.pointerId === geoDrag.id) {
-      geoDrag.points.push(canvasPoint(e));
+      const drag = geoDrag;
+      const point = canvasPoint(e);
+      drag.points.push(point);
+      if (drag.moving) {
+        // 实时预览：直接挪，松手再判落点、记时间线
+        const target = geo.points.find((p) => p.id === drag.moving);
+        if (target) {
+          target.x = point.x - drag.movingOffset.x;
+          target.y = point.y - drag.movingOffset.y;
+        }
+      }
       draw();
       return;
     }
@@ -3514,9 +3755,11 @@ export function mount(root: HTMLElement): void {
       hasSettings: false,
       compact: () => {},
       full: (host) => {
+        host.appendChild(clearGeoButton());
         const note = document.createElement('p');
         note.className = 'field-note';
-        note.textContent = '点一下空白放一个点；从一个点拖到另一个点连成线段，拖到空白处会先放一个点再连上';
+        note.textContent =
+          '点一下空白放一个点；从一个点拖到另一个点连成线段，拖到空白处会先放一个点再连上；点一下点或线段可以移动、删除';
         host.appendChild(note);
       },
     },
@@ -3742,7 +3985,10 @@ export function mount(root: HTMLElement): void {
       canvas.removeAttribute('aria-label');
     }
     graphDrag = null;
+    if (geoDrag?.moving) geo.restore(geoDrag.movingBefore ?? geo.snapshot());
     geoDrag = null;
+    geoMoving = null;
+    selectedGeo = null;
     pendingGraphAxis = null;
     pendingGraphChoice = null;
     selectedGraphId = null;
@@ -3861,6 +4107,16 @@ export function mount(root: HTMLElement): void {
     if (mode !== 'note') return false;
     return deleteSelectedNote();
   });
+
+  /** 清空几何：可以撤销，撤销把清掉的点与线段都还回来。 */
+  function clearGeoButton(): HTMLElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mode-btn';
+    btn.textContent = '清空几何';
+    btn.addEventListener('click', () => { clearGeo(); });
+    return btn;
+  }
 
   function eraserToggle(): HTMLElement {
     const btn = document.createElement('button');
