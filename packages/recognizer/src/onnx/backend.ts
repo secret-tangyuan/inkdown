@@ -17,7 +17,7 @@ import { attachColumns } from '../region.js';
 import { refineSegments, type Segment, type SymbolClassifier, type SyntaxInfo } from '../decode.js';
 import { rasterizeStrokes } from '../raster.js';
 import { toInternalSymbol } from '../symbols.js';
-import type { ColumnInfo, RecognizedLine, RecognizedToken, Recognizer } from '../types.js';
+import type { ColumnInfo, RecognizedLine, RecognizedToken, Recognizer, RecognizeOptions } from '../types.js';
 
 export interface OnnxBackendOptions {
   /** 模型文件地址 */
@@ -186,10 +186,10 @@ export async function createOnnxSymbolRecognizer(options: OnnxBackendOptions): P
 
   return {
     read: readRow,
-    async recognize(strokes: readonly Stroke[]): Promise<{ lines: RecognizedLine[] }> {
+    async recognize(strokes: readonly Stroke[], options?: RecognizeOptions): Promise<{ lines: RecognizedLine[] }> {
       const lines: RecognizedLine[] = [];
 
-      for (const row of analyzePage(strokes)) {
+      for (const row of analyzePage(strokes, options?.rowEdits)) {
         if (row.strokes.length === 0) continue;
         const line = await readRow(row);
         if (line.tokens.length === 0) continue;

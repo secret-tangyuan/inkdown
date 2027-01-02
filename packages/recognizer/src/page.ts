@@ -70,43 +70,42 @@ function charHeightOf(boxes: readonly Box[]): number {
   return heights.length ? heights[heights.length >> 1]! : 0;
 }
 
-/** 把垂直方向相接的笔画并成一条带。 */
+/**
+ * 把垂直方向相接的笔画并成一条带。
+ *
+ * 两两比较是 O(n²)：笔画一多，分析一页就要扫一大片。
+ * 垂直间隙是区间连接问题，按顶边排序后扫一遍就够 ——
+ * 维护当前这条带的合并包围盒底边，下一笔的顶边离它不超过容差就并进去，
+ * 否则另起一条带。连通关系与两两比较完全一致（包括通过中间笔画连上的传递关系）。
+ *
+ * 返回的下标是原笔画顺序（每条带内升序、带按最小下标排），
+ * 与以前的并查集输出同一个顺序 —— 行的顺序与行内笔画顺序都不变。
+ */
 function clusterByVerticalGap(boxes: readonly Box[], tolerance: number): number[][] {
   const n = boxes.length;
-  const parent: number[] = Array.from({ length: n }, (_, i) => i);
+  if (n === 0) return [];
 
-  const find = (start: number): number => {
-    let root = start;
-    while (parent[root] !== root) root = parent[root]!;
-    let cur = start;
-    while (parent[cur] !== root) {
-      const next = parent[cur]!;
-      parent[cur] = root;
-      cur = next;
-    }
-    return root;
-  };
+  const order = Array.from({ length: n }, (_, i) => i)
+    .sort((a, b) => boxes[a]!.y - boxes[b]!.y || a - b);
 
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const a = boxes[i]!;
-      const b = boxes[j]!;
-      const gap = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
-      if (gap > tolerance) continue;
-      const ra = find(i);
-      const rb = find(j);
-      if (ra !== rb) parent[rb] = ra;
+  const bands: number[][] = [];
+  let bottom = -Infinity;
+  for (const i of order) {
+    const box = boxes[i]!;
+    const top = box.y;
+    const base = box.y + box.h;
+    if (bands.length > 0 && top - bottom <= tolerance) {
+      bands[bands.length - 1]!.push(i);
+      if (base > bottom) bottom = base;
+    } else {
+      bands.push([i]);
+      bottom = base;
     }
   }
 
-  const buckets = new Map<number, number[]>();
-  for (let i = 0; i < n; i++) {
-    const root = find(i);
-    const list = buckets.get(root) ?? [];
-    list.push(i);
-    buckets.set(root, list);
-  }
-  return [...buckets.values()];
+  for (const band of bands) band.sort((a, b) => a - b);
+  bands.sort((a, b) => a[0]! - b[0]!);
+  return bands;
 }
 
 /** 一行笔画的签名：笔画 id 串。 */
@@ -115,11 +114,74 @@ export function signatureOf(strokes: readonly Stroke[]): string {
 }
 
 /**
+ * 手动改分行的操作。
+ *
+ * 自动分行会把相邻的行并成一行，也会把一个式子切成两行 ——
+ * 用户框一下、拖一条线来纠正。分行只有 `analyzePage` 这一处实现，
+ * 改行的操作也放在这里，界面与识别后端看到的是同一批行。
+ */
+export type RowEdit =
+  | { kind: 'merge'; ids: string[] }
+  | { kind: 'split'; id: string; x: number };
+
+function makeRow(strokes: Stroke[]): Row {
+  return { id: signatureOf(strokes), strokes, box: boxOf(strokes) };
+}
+
+/** 对当前的行套一条改行操作；套不上（引用的行已不存在、线没切到两边）返回 null。 */
+function applyOneEdit(rows: Row[], edit: RowEdit): Row[] | null {
+  if (edit.kind === 'merge') {
+    const ids = new Set(edit.ids);
+    const picked = rows.filter((r) => ids.has(r.id));
+    if (picked.length < 2) return null;
+    const rest = rows.filter((r) => !ids.has(r.id));
+    const strokes = picked.flatMap((r) => r.strokes);
+    return [...rest, makeRow(strokes)];
+  }
+  const row = rows.find((r) => r.id === edit.id);
+  if (!row) return null;
+  const left: Stroke[] = [];
+  const right: Stroke[] = [];
+  for (const s of row.strokes) {
+    const b = pointsBox(s.points);
+    const center = b.x + b.w / 2;
+    if (center < edit.x) left.push(s);
+    else right.push(s);
+  }
+  // 线没切到两边：什么也不改
+  if (left.length === 0 || right.length === 0) return null;
+  const rest = rows.filter((r) => r.id !== edit.id);
+  return [...rest, makeRow(left), makeRow(right)];
+}
+
+/** 把一组手动改分行的操作依次套到行上；引用的行已不存在（笔迹改了）时忽略。 */
+export function applyRowEdits(rows: readonly Row[], edits: readonly RowEdit[]): Row[] {
+  let current = rows.slice();
+  for (const edit of edits) {
+    current = applyOneEdit(current, edit) ?? current;
+  }
+  return current.sort((a, b) => a.box.y - b.box.y);
+}
+
+/** 只留下还套得上的改行操作：笔迹变了，引用的行没了就自动作废。 */
+export function pruneRowEdits(rows: readonly Row[], edits: readonly RowEdit[]): RowEdit[] {
+  let current = rows.slice();
+  const kept: RowEdit[] = [];
+  for (const edit of edits) {
+    const next = applyOneEdit(current, edit);
+    if (!next) continue;
+    current = next;
+    kept.push(edit);
+  }
+  return kept;
+}
+
+/**
  * 把笔画按纵向位置分成行。
  *
  * 行之间按纵向位置排序，保证输出顺序与书写顺序一致。
  */
-export function analyzePage(strokes: readonly Stroke[]): Row[] {
+export function analyzePage(strokes: readonly Stroke[], edits: readonly RowEdit[] = []): Row[] {
   if (strokes.length === 0) return [];
   // 分行的间隙阈值按标准字高算，坐标最后还回去
   const work = toStandardScale(strokes);
@@ -132,7 +194,7 @@ export function analyzePage(strokes: readonly Stroke[]): Row[] {
     .map((band, i) => ({ i, top: Math.min(...band.map((k) => boxes[k]!.y)) }))
     .sort((a, b) => a.top - b.top);
 
-  return order.map((o) => {
+  const rows = order.map((o) => {
     const rowStrokes = bands[o.i]!.map((k) => strokes[k]!);
     return {
       id: signatureOf(rowStrokes),
@@ -140,6 +202,7 @@ export function analyzePage(strokes: readonly Stroke[]): Row[] {
       box: boxOf(rowStrokes),
     };
   });
+  return edits.length ? applyRowEdits(rows, edits) : rows;
 }
 
 /** 一组笔画的包围盒（纸面坐标）。 */

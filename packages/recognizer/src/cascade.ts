@@ -64,10 +64,10 @@ export function createCascadeRecognizer(options: CascadeOptions): Recognizer {
 
   return {
     read: readRow,
-    async recognize(strokes) {
+    async recognize(strokes, options) {
       const lines: RecognizedLine[] = [];
       const notes: string[] = [];
-      for (const row of analyzePage(strokes)) {
+      for (const row of analyzePage(strokes, options?.rowEdits)) {
         if (row.strokes.length === 0) continue;
         try {
           const line = await readRow(row);

@@ -54,6 +54,12 @@ export class InkCapture {
    * 清空更是抹掉全部笔迹，两者都得能退回去。
    */
   private history: Stroke[][] = [];
+  /**
+   * 重做栈：撤销下来的"之后的笔迹"。
+   *
+   * 新的改动一进来就清空 —— 撤回去之后又写了新的，原来那条分叉就作废了。
+   */
+  private future: Stroke[][] = [];
   private active: Stroke | null = null;
   private activePointerId: number | null = null;
   /**
@@ -98,7 +104,18 @@ export class InkCapture {
   undo(): boolean {
     const previous = this.history.pop();
     if (!previous) return false;
+    this.future.push([...this.strokes]);
     this.strokes = previous;
+    this.emitChange();
+    return true;
+  }
+
+  /** 重做上一次撤销，没有可重做的返回 false。 */
+  redo(): boolean {
+    const next = this.future.pop();
+    if (!next) return false;
+    this.history.push([...this.strokes]);
+    this.strokes = next;
     this.emitChange();
     return true;
   }
@@ -108,10 +125,20 @@ export class InkCapture {
     return this.history.length > 0;
   }
 
+  /** 是否还有可重做的操作。 */
+  get canRedo(): boolean {
+    return this.future.length > 0;
+  }
+
+  /** 撤销栈里存了几步。界面层的框选、改分行与笔画共用一条撤销路径时，靠它判断最后一步是不是笔画。 */
+  get historySize(): number {
+    return this.history.length;
+  }
+
   /** 清空纸面。清空本身也可以撤销。 */
   clear(): void {
     if (this.strokes.length === 0) return;
-    this.history.push([...this.strokes]);
+    this.snapshot();
     this.strokes = [];
     this.emitChange();
   }
@@ -120,9 +147,10 @@ export class InkCapture {
     this.opts.onChange?.([...this.strokes]);
   }
 
-  /** 记录一次改动前的状态，供撤销使用。 */
+  /** 记录一次改动前的状态，供撤销使用；新的改动让重做栈作废。 */
   private snapshot(): void {
     this.history.push([...this.strokes]);
+    this.future = [];
   }
 
   private sourceOf(e: PointerEvent): InputSource {

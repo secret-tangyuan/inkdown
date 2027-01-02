@@ -86,6 +86,11 @@ packages/core   lex → parse（递归下降）→ evaluate → formatNumber / e
   见 `apps/web/src/viewport.ts`）。`InkCapture` 用 `offset()` 把屏幕坐标换回世界坐标，
   用 `enabled()` 在点选/拖动模式下不收笔画；拖动只改视野，不改已有笔迹。
   笔、橡皮、点选、拖动四种模式互斥，再点一次当前模式回到笔。
+- **撤销/重做是一条统一时间线**：笔迹与题区/注释/图象/几何的操作按发生顺序排
+  （`apps/web/src/undo.ts` 的 `Timeline`），重做只在重做栈非空时可用；
+  采集层的撤销栈只负责恢复笔迹，什么时候算一步由界面层定。
+  调试用的 `data-*`（`strokes` / `recognized` 等）只在自动化
+  （`navigator.webdriver` 为真）下写，生产环境不每帧改 DOM。
 - **分行只有一处**：`packages/recognizer/src/page.ts` 的 `analyzePage` 把笔画分成行，
   界面（`apps/web/src/app.ts` 的 `computeRows`）与识别后端用的是同一批行 ——
   以前两边各分一次，靠 bbox 重叠对回来，边界笔画可能归错行。
@@ -752,6 +757,8 @@ python models/eval_symbols.py --model models/out/symbols.pt --split test
   `1 - 1` 会被切成 `- 1`。不足 1 像素宽的笔画也要占一列。
   同理，完全水平的笔画包围盒高度为 0，界面按面积算重叠时会判成"和谁都不重叠"，
   识别结果对不回纸面。
+- **`RowEdit` 拆行时，竖线穿过的那一笔整笔归到一侧**：按笔画中心在线的哪边分左右，
+  不会按交点把一笔切开 —— 拆完可能一边多一笔、另一边少一笔（已知限制）。
 - **端侧词表里的方括号、花括号求值层不认**：模型的词表是 LaTeX 标签，
   `[ ] \{ \} \times \div` 都被"认对了"，但 `packages/core` 只认 `(` `)` `x` `/`，
   于是整行作废并触发多模态复核。标签在分类器出口就要对齐

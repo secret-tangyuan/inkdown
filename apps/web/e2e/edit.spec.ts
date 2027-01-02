@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { useTool, waitRecognized, waitRecognizing, withoutGuide, withoutVlm } from './support';
+import { useTool, waitFrame, waitRecognized, waitRecognizing, withoutGuide, withoutVlm } from './support';
 
 test.beforeEach(async ({ page }) => {
   await withoutVlm(page);
@@ -171,7 +171,10 @@ test('长减号规整后盖住原来那么长', async ({ page }) => {
   await waitRecognized(page);
 
   // 减号写在页面 y=210（画布内 y=160），x 110–170
-  const runs = await inkRuns(page, 100, 182, 145, 175);
+  // 扫描区右边界取 176：减号原墨迹到 170、规整后的字形墨迹不超出 172，
+  // 而第二个「1」的字形左缘最坏约 180.6（贴着 182 偶尔会扫进来变成 2 段），
+  // 两边各留一点余量
+  const runs = await inkRuns(page, 100, 176, 145, 175);
   expect(runs).toHaveLength(1);
   expect(runs[0]![1] - runs[0]![0]).toBeGreaterThanOrEqual(54);
 });
@@ -262,6 +265,8 @@ test('覆盖原位：规整后的符号贴合原来写的位置', async ({ page 
   await page.goto('/');
   await write(page, [one(60, 180), plus(110, 210), one(170, 180)]);
   await waitRecognized(page);
+  // 纸面是下一帧才画的：等这一帧画完再量，不然量到的是识别前的旧画面
+  await waitFrame(page);
 
   // 只看式子这一段（结果"= 2"接在右边），量规整后墨迹的包围盒
   const ink = await page.evaluate(() => {
