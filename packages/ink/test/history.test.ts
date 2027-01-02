@@ -109,3 +109,75 @@ describe('撤销栈', () => {
     expect(capture.getStrokes()[0]!.r).toBe(0.08);
   });
 });
+
+describe('重做栈', () => {
+  it('写两笔、撤销、重做之后状态与当初一致', () => {
+    const { capture, write } = setup();
+    write([[10, 10], [20, 20]]);
+    write([[40, 40], [50, 50]]);
+    const ids = capture.getStrokes().map((s) => s.id);
+
+    expect(capture.canRedo).toBe(false);
+    expect(capture.undo()).toBe(true);
+    expect(capture.getStrokes()).toHaveLength(1);
+    expect(capture.canRedo).toBe(true);
+
+    expect(capture.redo()).toBe(true);
+    expect(capture.getStrokes().map((s) => s.id)).toEqual(ids);
+    expect(capture.canRedo).toBe(false);
+  });
+
+  it('撤销后再撤销，重做按撤销的逆序恢复', () => {
+    const { capture, write } = setup();
+    write([[10, 10], [20, 20]]);
+    write([[40, 40], [50, 50]]);
+    capture.undo();
+    capture.undo();
+    expect(capture.getStrokes()).toHaveLength(0);
+    capture.redo();
+    expect(capture.getStrokes()).toHaveLength(1);
+    capture.redo();
+    expect(capture.getStrokes()).toHaveLength(2);
+    expect(capture.canRedo).toBe(false);
+  });
+
+  it('撤销后新写一笔，重做栈清空', () => {
+    const { capture, write } = setup();
+    write([[10, 10], [20, 20]]);
+    write([[40, 40], [50, 50]]);
+    capture.undo();
+    expect(capture.canRedo).toBe(true);
+    write([[80, 80], [90, 90]]);
+    expect(capture.canRedo).toBe(false);
+    expect(capture.redo()).toBe(false);
+    expect(capture.getStrokes()).toHaveLength(2);
+  });
+
+  it('撤销后清空纸面，重做栈也清空', () => {
+    const { capture, write } = setup();
+    write([[10, 10], [20, 20]]);
+    write([[40, 40], [50, 50]]);
+    capture.undo();
+    expect(capture.canRedo).toBe(true);
+    capture.clear();
+    expect(capture.getStrokes()).toHaveLength(0);
+    expect(capture.canRedo).toBe(false);
+    capture.undo();
+    expect(capture.getStrokes()).toHaveLength(1);
+  });
+
+  it('撤销与重做都会触发 onChange', () => {
+    const el = new FakeCanvas();
+    const seen: number[] = [];
+    const capture = new InkCapture(el as unknown as HTMLElement, {
+      onChange: (strokes) => seen.push(strokes.length),
+    });
+    capture.attach();
+    el.emit('pointerdown', pointer(10, 10));
+    el.emit('pointermove', pointer(20, 20));
+    el.emit('pointerup', pointer(20, 20));
+    capture.undo();
+    capture.redo();
+    expect(seen).toEqual([1, 0, 1]);
+  });
+});

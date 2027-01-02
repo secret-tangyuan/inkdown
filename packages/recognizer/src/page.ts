@@ -70,43 +70,42 @@ function charHeightOf(boxes: readonly Box[]): number {
   return heights.length ? heights[heights.length >> 1]! : 0;
 }
 
-/** 把垂直方向相接的笔画并成一条带。 */
+/**
+ * 把垂直方向相接的笔画并成一条带。
+ *
+ * 两两比较是 O(n²)：笔画一多，分析一页就要扫一大片。
+ * 垂直间隙是区间连接问题，按顶边排序后扫一遍就够 ——
+ * 维护当前这条带的合并包围盒底边，下一笔的顶边离它不超过容差就并进去，
+ * 否则另起一条带。连通关系与两两比较完全一致（包括通过中间笔画连上的传递关系）。
+ *
+ * 返回的下标是原笔画顺序（每条带内升序、带按最小下标排），
+ * 与以前的并查集输出同一个顺序 —— 行的顺序与行内笔画顺序都不变。
+ */
 function clusterByVerticalGap(boxes: readonly Box[], tolerance: number): number[][] {
   const n = boxes.length;
-  const parent: number[] = Array.from({ length: n }, (_, i) => i);
+  if (n === 0) return [];
 
-  const find = (start: number): number => {
-    let root = start;
-    while (parent[root] !== root) root = parent[root]!;
-    let cur = start;
-    while (parent[cur] !== root) {
-      const next = parent[cur]!;
-      parent[cur] = root;
-      cur = next;
-    }
-    return root;
-  };
+  const order = Array.from({ length: n }, (_, i) => i)
+    .sort((a, b) => boxes[a]!.y - boxes[b]!.y || a - b);
 
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const a = boxes[i]!;
-      const b = boxes[j]!;
-      const gap = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
-      if (gap > tolerance) continue;
-      const ra = find(i);
-      const rb = find(j);
-      if (ra !== rb) parent[rb] = ra;
+  const bands: number[][] = [];
+  let bottom = -Infinity;
+  for (const i of order) {
+    const box = boxes[i]!;
+    const top = box.y;
+    const base = box.y + box.h;
+    if (bands.length > 0 && top - bottom <= tolerance) {
+      bands[bands.length - 1]!.push(i);
+      if (base > bottom) bottom = base;
+    } else {
+      bands.push([i]);
+      bottom = base;
     }
   }
 
-  const buckets = new Map<number, number[]>();
-  for (let i = 0; i < n; i++) {
-    const root = find(i);
-    const list = buckets.get(root) ?? [];
-    list.push(i);
-    buckets.set(root, list);
-  }
-  return [...buckets.values()];
+  for (const band of bands) band.sort((a, b) => a - b);
+  bands.sort((a, b) => a[0]! - b[0]!);
+  return bands;
 }
 
 /** 一行笔画的签名：笔画 id 串。 */

@@ -84,8 +84,12 @@ import { centerOn, toWorld, type Viewport } from './viewport';
 import { describePhase as describeInferencePhase } from './inference-state';
 import { canInstallInPlace, currentPlatform, formatSize, isNewer, pickDownload } from './update';
 import type { InferenceStatus, ResourceStatus, UpdateDownload, UpdateStatus } from './types';
+import { Timeline, type TimelineEntry } from './undo';
+import { createActionChip } from './popover';
+import { createModeHint } from './hint';
 
 import arrowBackUp from '@tabler/icons/outline/arrow-back-up.svg?raw';
+import arrowForwardUp from '@tabler/icons/outline/arrow-forward-up.svg?raw';
 import eraserIcon from '@tabler/icons/outline/eraser.svg?raw';
 import settingsIcon from '@tabler/icons/outline/settings.svg?raw';
 import pencilIcon from '@tabler/icons/outline/pencil.svg?raw';
@@ -169,8 +173,8 @@ const INK_COLOR = '#17202e';
 const PRINT_COLOR = '#2A4EC4';
 const DANGER_COLOR = '#c0392b';
 
-/** 纸面上的四种模式，互斥 */
-type Mode = 'pen' | 'eraser' | 'select' | 'pan' | 'region';
+/** 纸面上的几种模式，互斥 */
+type Mode = 'pen' | 'eraser' | 'select' | 'pan' | 'region' | 'note' | 'graph' | 'geo';
 type EditAction = 'replace' | 'before' | 'after';
 
 interface LineOutcome {
@@ -261,13 +265,16 @@ interface BlockDef {
   full: (host: HTMLElement) => void;
 }
 
+/** 各功能自己登记的键盘动作：Esc 取消、Delete 删除选中。返回 true 表示处理过了。 */
+export const escapeHandlers: Array<() => boolean> = [];
+export const deleteHandlers: Array<() => boolean> = [];
+export function onEscape(fn: () => boolean): void { escapeHandlers.push(fn); }
+export function onDelete(fn: () => boolean): void { deleteHandlers.push(fn); }
+
 export function mount(root: HTMLElement): void {
-  // 笔迹数与"识别到第几批笔迹"：E2E 靠它判断结果是不是当前的
-  root.dataset.strokes = '0';
-  root.dataset.recognized = '0';
   const sheet = root.querySelector<HTMLElement>('.sheet')!;
   const canvas = root.querySelector<HTMLCanvasElement>('#ink')!;
-  const hint = root.querySelector<HTMLElement>('#hint')!;
+  const paperHint = root.querySelector<HTMLElement>('#hint')!;
   const statusPill = root.querySelector<HTMLElement>('#status')!;
   const statusText = root.querySelector<HTMLElement>('#status-text')!;
   const badge = root.querySelector<HTMLElement>('#input-badge')!;
@@ -293,6 +300,10 @@ export function mount(root: HTMLElement): void {
   const toolPopBody = root.querySelector<HTMLElement>('#tool-pop-body')!;
   /** 初次上手的引导：顶栏的问号随时能再叫回来 */
   const guide = createGuide(root);
+  /** 当前模式怎么用的提示条（顶栏下方） */
+  const modeHint = createModeHint(sheet);
+  /** 选中对象旁的小按钮条（注释、图象模块、几何点/线段用） */
+  const chip = createActionChip(sheet);
 
   const ctx = canvas.getContext('2d')!;
   /**
@@ -346,7 +357,7 @@ export function mount(root: HTMLElement): void {
    *
    * 框里的行是一道题，框外同一竖带里的行是上下文 ——
    * 上下文里的等式（比如 x = 3）给题里的式子提供变量的值。
-   * 框、改分行的操作与笔画共用一条撤销路径（见 `opHistory` 与 `undoLast`）。
+   * 框、改分行的操作与笔画共用一条时间线（见 `timeline`）。
    */
   const regions: Box[] = [];
   /** 正在拖的框（也可能是并/拆行的拖线手势） */
@@ -358,19 +369,19 @@ export function mount(root: HTMLElement): void {
    * 操作本身交给 `analyzePage` 套到自动分行的结果上（分行只有那一处实现）。
    */
   let rowEdits: RowEdit[] = [];
-  /**
-   * 界面层的操作记录，与采集层的笔画撤销栈合成一条路径。
-   *
-   * `strokesAt` 记下操作那一刻采集层撤销栈的长度：
-   * 撤销时采集层的栈比它长，说明最后一步是笔画，否则就是这个界面操作。
-   */
-  const opHistory: (
-    | { kind: 'region-add'; box: Box; strokesAt: number }
-    | { kind: 'region-remove'; box: Box; strokesAt: number }
-    | { kind: 'regions-clear'; boxes: Box[]; strokesAt: number }
-    | { kind: 'row-edit'; edit: RowEdit; strokesAt: number }
-  )[] = [];
   let strokes: Stroke[] = [];
+  /** 最近一次识别完时的笔迹数：E2E 靠它判断"结果是不是当前的" */
+  let recognizedCount = 0;
+  /**
+   * 调试用的 data-* 只在自动化（Playwright 下 navigator.webdriver 为真）里写。
+   *
+   * 生产环境里每帧改 DOM 没有意义，还会让页面看起来一直在变。
+   */
+  function publishDebug(): void {
+    if (!navigator.webdriver) return;
+    root.dataset.strokes = String(strokes.length);
+    root.dataset.recognized = String(recognizedCount);
+  }
   let active: Stroke | null = null;
   let frame = 0;
   let timer = 0;
@@ -421,12 +432,15 @@ export function mount(root: HTMLElement): void {
     onChange: (next) => {
       strokes = next;
       active = null;
-      hint.hidden = next.length > 0;
+      paperHint.hidden = next.length > 0;
       // 笔迹变了，引用的行可能没了：改分行的操作跟着作废
       rowEdits = pruneRowEdits(analyzePage(strokes), rowEdits);
-      // 笔迹变了，之前的结果就过期了：E2E 靠这两个数判断"结果是不是当前的"
-      root.dataset.strokes = String(next.length);
+      // 这一步是新写的/新擦的/清空的就记进时间线；
+      // 回放撤销/重做时采集层的变化不算新操作，不然重做会被再记一遍
+      if (!stepping && capture.historySize > seenHistory) timeline.push(strokeEntry());
+      seenHistory = capture.historySize;
       updateButtons();
+      publishDebug();
       draw();
       scheduleRecognize();
     },
@@ -437,42 +451,80 @@ export function mount(root: HTMLElement): void {
   });
   capture.attach();
 
+  /**
+   * 撤销/重做的时间线：笔迹与题区、改分行等界面操作按发生的先后排在一起。
+   */
+  const timeline = new Timeline();
+  /** 采集层撤销栈上一次见到的长度 */
+  let seenHistory = capture.historySize;
+  /** 正在回放时间线里的一步：采集层此时的变化不算新操作 */
+  let stepping = false;
+  const strokeEntry = (): TimelineEntry => ({
+    label: '笔迹',
+    undo: () => { capture.undo(); },
+    redo: () => { capture.redo(); },
+  });
+  publishDebug();
+
   function updateButtons(): void {
     const undo = toolbar.querySelector<HTMLButtonElement>('[data-block="undo"]');
-    if (undo) undo.disabled = !(capture.canUndo || opHistory.length > 0);
+    if (undo) undo.disabled = !timeline.canUndo;
+    const redo = toolbar.querySelector<HTMLButtonElement>('[data-block="redo"]');
+    if (redo) redo.disabled = !timeline.canRedo;
   }
   updateButtons();
 
+  /** 各模式的提示条文案：对应的功能落地时自己填。 */
+  function noteHint(): string | null { return null; }
+  function graphHint(): string | null { return null; }
+  function geoHint(): string | null { return null; }
+  function refreshHint(): void {
+    modeHint.set(mode === 'note' ? noteHint() : mode === 'graph' ? graphHint() : mode === 'geo' ? geoHint() : null);
+  }
+
+  function cancelScheduledRecognize(): void {
+    window.clearTimeout(timer);
+  }
+
   /**
-   * 撤销上一步：笔画（采集层的栈）与界面操作（框、改分行）合成一条路径。
+   * 回放时间线里的一步。
    *
-   * 采集层的栈比上一条界面操作记录的 `strokesAt` 长，说明最后一步是笔画；
-   * 否则弹掉最后一条界面操作并回放它的反面。
+   * 采集层的撤销/重做也会触发 onChange，那一次不算"新写了一笔" ——
+   * 所以回放期间用 stepping 挡住，否则重做会把刚取回来的那一步又记一遍，
+   * 重做栈还跟着被清空。
    */
-  function undoLast(): void {
-    const top = opHistory[opHistory.length - 1];
-    if (capture.canUndo && (!top || capture.historySize > top.strokesAt)) {
-      capture.undo();
-      updateButtons();
-      return;
+  function replay(entry: TimelineEntry, forward: boolean): void {
+    stepping = true;
+    try {
+      if (forward) entry.redo();
+      else entry.undo();
+    } finally {
+      stepping = false;
     }
-    if (!top) return;
-    opHistory.pop();
-    if (top.kind === 'region-add') {
-      const at = regions.indexOf(top.box);
-      if (at >= 0) regions.splice(at, 1);
-    } else if (top.kind === 'region-remove') {
-      regions.push(top.box);
-    } else if (top.kind === 'regions-clear') {
-      regions.push(...top.boxes);
-    } else {
-      const at = rowEdits.indexOf(top.edit);
-      if (at >= 0) rowEdits.splice(at, 1);
-    }
-    rebuildOutcomes();
-    draw();
+    afterStep(entry);
+  }
+
+  function stepBack(): void {
+    const e = timeline.undo();
+    if (!e) return;
+    replay(e, false);
+  }
+
+  function stepForward(): void {
+    const e = timeline.redo();
+    if (!e) return;
+    replay(e, true);
+  }
+
+  function afterStep(e: TimelineEntry): void {
+    // 必须同步重画：以前撤销后立刻读界面状态会读到上一帧
+    flushDraw();
     renderDetails(computeRows());
     updateButtons();
+    if (e.recognize) {
+      cancelScheduledRecognize();
+      void recognize();
+    }
   }
 
   // ---------- 行划分 ----------
@@ -567,8 +619,8 @@ export function mount(root: HTMLElement): void {
    * 用户刚改完一个符号就点下一个，命中的还是改之前的那个。
    */
   function flushDraw(): void {
-    if (!frame) return;
-    cancelAnimationFrame(frame);
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
     paint();
   }
 
@@ -602,6 +654,7 @@ export function mount(root: HTMLElement): void {
     if (active && mode === 'pen') renderStrokes(ctx, [active], { color: settings.penColor, referenceHeight: activeRef });
     if (mode === 'eraser') drawEraserCursor();
     drawSelection();
+    publishDebug();
   }
 
   /** 符号的展示写法：内部记号换成印刷体。 */
@@ -1098,7 +1151,18 @@ export function mount(root: HTMLElement): void {
   /** 记一条改分行的操作并马上按新行重读。 */
   function addRowEdit(edit: RowEdit): void {
     rowEdits.push(edit);
-    opHistory.push({ kind: 'row-edit', edit, strokesAt: capture.historySize });
+    timeline.push({
+      label: edit.kind === 'merge' ? '把两行并成一行' : '把一行拆成两行',
+      undo: () => {
+        const at = rowEdits.indexOf(edit);
+        if (at >= 0) rowEdits.splice(at, 1);
+      },
+      redo: () => {
+        if (!rowEdits.includes(edit)) rowEdits.push(edit);
+      },
+      // 改过分行，撤销/重做后必须重新识别，否则结果还是按旧分行算的
+      recognize: true,
+    });
     updateButtons();
     void recognize();
   }
@@ -1129,7 +1193,18 @@ export function mount(root: HTMLElement): void {
       }
       const at = regions.indexOf(hit);
       if (at >= 0) regions.splice(at, 1);
-      opHistory.push({ kind: 'region-remove', box: hit, strokesAt: capture.historySize });
+      timeline.push({
+        label: '删掉题区',
+        undo: () => {
+          if (!regions.includes(hit)) regions.push(hit);
+          rebuildOutcomes();
+        },
+        redo: () => {
+          const i = regions.indexOf(hit);
+          if (i >= 0) regions.splice(i, 1);
+          rebuildOutcomes();
+        },
+      });
       updateButtons();
       rebuildOutcomes();
       draw();
@@ -1177,7 +1252,18 @@ export function mount(root: HTMLElement): void {
     }
 
     regions.push(box);
-    opHistory.push({ kind: 'region-add', box, strokesAt: capture.historySize });
+    timeline.push({
+      label: '框选题区',
+      undo: () => {
+        const i = regions.indexOf(box);
+        if (i >= 0) regions.splice(i, 1);
+        rebuildOutcomes();
+      },
+      redo: () => {
+        if (!regions.includes(box)) regions.push(box);
+        rebuildOutcomes();
+      },
+    });
     updateButtons();
     rebuildOutcomes();
     draw();
@@ -1338,7 +1424,8 @@ export function mount(root: HTMLElement): void {
       closeEditor();
       renderDetails([]);
       setStatus(null);
-      root.dataset.recognized = '0';
+      recognizedCount = 0;
+      publishDebug();
       draw();
       return;
     }
@@ -1362,12 +1449,14 @@ export function mount(root: HTMLElement): void {
       renderDetails(computeRows());
       setStatus(`识别完成 · ${formatElapsed(elapsed)}`, result.note ? 'warn' : 'done');
       // 这一批笔迹的结果出来了：E2E 靠它判断结果是不是当前的
-      root.dataset.recognized = String(strokes.length);
+      recognizedCount = strokes.length;
+      publishDebug();
     } catch (error) {
       const elapsed = performance.now() - started;
       lastElapsed = elapsed;
       setStatus(`识别失败 · ${formatElapsed(elapsed)}`, 'error');
-      root.dataset.recognized = String(strokes.length);
+      recognizedCount = strokes.length;
+      publishDebug();
       console.error('识别失败', error);
     } finally {
       recognizing = false;
@@ -1700,6 +1789,14 @@ export function mount(root: HTMLElement): void {
       full: () => {},
     },
     {
+      id: 'redo',
+      title: BLOCK_LABELS.redo,
+      icon: arrowForwardUp,
+      hasSettings: false,
+      compact: () => {},
+      full: () => {},
+    },
+    {
       id: 'pen',
       title: BLOCK_LABELS.pen,
       icon: pencilIcon,
@@ -1945,6 +2042,8 @@ export function mount(root: HTMLElement): void {
     if (next === 'select') setStatus('点一下规整后的符号就能改', 'done');
     if (next === 'pan') setStatus('拖动纸面可以移到任意位置', 'done');
     if (next === 'region') setStatus('拖一个框圈题区；点框删除，横线并行、竖线拆行', 'done');
+    refreshHint();
+    chip.hide();
   }
 
   /** 清空题区：可以撤销，撤销把清掉的框都还回来。 */
@@ -1955,9 +2054,20 @@ export function mount(root: HTMLElement): void {
     btn.textContent = '清空题区';
     btn.addEventListener('click', () => {
       if (regions.length) {
-        opHistory.push({ kind: 'regions-clear', boxes: regions.slice(), strokesAt: capture.historySize });
+        const boxes = regions.slice();
+        regions.length = 0;
+        timeline.push({
+          label: '清空题区',
+          undo: () => {
+            regions.push(...boxes);
+            rebuildOutcomes();
+          },
+          redo: () => {
+            regions.length = 0;
+            rebuildOutcomes();
+          },
+        });
       }
-      regions.length = 0;
       updateButtons();
       rebuildOutcomes();
       draw();
@@ -2187,7 +2297,11 @@ export function mount(root: HTMLElement): void {
     btn.addEventListener('click', () => {
       noteUsage(id);
       if (id === 'undo') {
-        undoLast();
+        stepBack();
+        return;
+      }
+      if (id === 'redo') {
+        stepForward();
         return;
       }
       setMode(id === mode ? 'pen' : id);
@@ -2881,6 +2995,37 @@ export function mount(root: HTMLElement): void {
     e.preventDefault();
   });
 
+  // 统一撤销/重做：Ctrl/Cmd+Z 撤销；Ctrl+Y 或 Ctrl+Shift+Z 重做。
+  // 焦点在输入框/文本域里时不拦，那是文字输入自己的撤销
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (isTextInput(e.target)) return;
+    const key = e.key.toLowerCase();
+    if (key === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      stepBack();
+    } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+      e.preventDefault();
+      stepForward();
+    }
+  });
+
+  // 各功能登记的 Esc/Delete：逆序问过去，第一个接住为止
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTextInput(e.target)) return;
+    // 修改浮层开着时，Esc/Delete 归它自己处理
+    if (!editPop.hidden) return;
+    const handlers = e.key === 'Escape' ? escapeHandlers : e.key === 'Delete' || e.key === 'Backspace' ? deleteHandlers : null;
+    if (!handlers) return;
+    for (let i = handlers.length - 1; i >= 0; i--) {
+      if (handlers[i]!()) {
+        e.preventDefault();
+        return;
+      }
+    }
+  });
+
   // ---------- 本地推理服务 ----------
 
   /**
@@ -3535,4 +3680,12 @@ function formatElapsed(ms: number): string {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+/** 焦点是不是在文字输入控件里（输入框、文本域、可编辑区）。 */
+function isTextInput(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return true;
+  return el.isContentEditable === true;
 }
